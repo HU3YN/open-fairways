@@ -33,7 +33,7 @@ func _build(theme: Dictionary, quality: int) -> void:
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.radiance_size = Sky.RADIANCE_SIZE_256 if quality >= 2 else Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 
 	env = Environment.new()
@@ -46,10 +46,19 @@ func _build(theme: Dictionary, quality: int) -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.05
 	env.tonemap_white = 9.0
-	env.ssao_enabled = quality == 1
+	# Ambient occlusion darkens creases and contact points (golfer's feet,
+	# under trees). Ultra adds indirect light bounce (SSIL): green light
+	# bouncing off the turf onto the golfer and tree trunks.
+	env.ssao_enabled = quality >= 1
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 1.6
 	env.ssao_power = 1.4
+	env.ssao_detail = 0.6
+	env.ssil_enabled = quality >= 2
+	env.ssil_radius = 6.0
+	env.ssil_intensity = 0.7
+	env.ssil_sharpness = 0.98
+
 	env.glow_enabled = true
 	env.glow_intensity = 0.35
 	env.glow_strength = 0.9
@@ -61,9 +70,11 @@ func _build(theme: Dictionary, quality: int) -> void:
 	var fc: Color = theme["fog"]
 	env.fog_light_color = fc
 	env.fog_light_energy = 1.0
-	env.fog_sun_scatter = 0.18
+	env.fog_sun_scatter = 0.25
 	env.fog_density = float(theme["fog_density"])
-	env.fog_aerial_perspective = 0.55
+	# Aerial perspective: far hills and tree lines take on the sky colour,
+	# which is what makes distance read as distance.
+	env.fog_aerial_perspective = 0.8
 	env.fog_sky_affect = 0.0
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.98
@@ -78,12 +89,15 @@ func _build(theme: Dictionary, quality: int) -> void:
 	sun.light_energy = float(theme["sun_energy"])
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 260.0 if quality == 1 else 160.0
+	sun.directional_shadow_max_distance = [160.0, 260.0, 340.0][clampi(quality, 0, 2)]
+	sun.directional_shadow_split_1 = 0.06
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.45
 	sun.directional_shadow_blend_splits = true
 	sun.shadow_blur = 1.2
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
-	sun.light_angular_distance = 0.6
+	sun.light_angular_distance = 0.5
 	var el := deg_to_rad(float(theme["sun_elev"]))
 	var az := deg_to_rad(float(theme["sun_az"]))
 	sun.rotation = Vector3(-el, az, 0.0)

@@ -41,6 +41,11 @@ uniform bool grid_on = false;
 uniform vec2 grid_center;
 uniform float grid_radius = 18.0;
 
+#include "res://shaders/cloud_shadow.gdshaderinc"
+
+// Off when the 3D cup model is placed at the pin.
+uniform bool draw_cup = true;
+
 varying vec3 wpos;
 varying vec3 wnorm;
 
@@ -101,8 +106,16 @@ void fragment() {
 	vec2 p = wpos.xz;
 	float dist_cam = length(wpos - CAMERA_POSITION_WORLD);
 
-	// Shape distances.
-	float fw = fairway_sdf(p);
+	// Shared noise.
+	float n_big = texture(noise_tex, p * 0.0071).r;
+	float n_mid = texture(noise_tex, p * 0.041 + vec2(0.3, 0.7)).r;
+	float n_fine = texture(noise_tex, p * 0.37).r;
+	float n_tiny = texture(noise_tex, p * 2.3).r;
+	float n_huge = texture(noise_tex, p * 0.0023 + vec2(0.61, 0.17)).r;
+
+	// Shape distances. The fairway edge gets a little noise so the mown
+	// line isn't a perfect vector curve, as real mowing never is.
+	float fw = fairway_sdf(p) + (n_fine - 0.5) * 0.35 + (n_mid - 0.5) * 0.5;
 	float gd = min(ellipse_sdf(p, green_e[0], green_a[0]), ellipse_sdf(p, green_e[1], green_a[1]));
 	float bd = 1e9;
 	for (int i = 0; i < 24; i++) {
@@ -116,15 +129,16 @@ void fragment() {
 	}
 	float td = tee_sdf(p);
 
-	// Shared noise.
-	float n_big = texture(noise_tex, p * 0.0071).r;
-	float n_mid = texture(noise_tex, p * 0.041 + vec2(0.3, 0.7)).r;
-	float n_fine = texture(noise_tex, p * 0.37).r;
-	float n_tiny = texture(noise_tex, p * 2.3).r;
 
 	// Rough: patchy, two tones.
 	vec3 col = mix(rough_col, rough2_col, smoothstep(0.35, 0.75, n_big));
 	col *= 0.86 + 0.22 * n_mid + 0.08 * (n_tiny - 0.5);
+	// Broad dry and lush patches, tens of metres across, like real turf
+	// that gets uneven water. Dry leans straw-yellow, lush leans deep green.
+	float dry = smoothstep(0.55, 0.78, n_huge);
+	float lush = 1.0 - smoothstep(0.22, 0.42, n_huge);
+	col = mix(col, col * vec3(1.1, 1.04, 0.76), dry * 0.3);
+	col = mix(col, col * vec3(0.86, 0.96, 0.84), lush * 0.4);
 	float rough_amt = 1.0;
 
 	// Desert waste areas.
@@ -148,15 +162,20 @@ void fragment() {
 	float stripe_fade = 1.0 - smoothstep(120.0, 400.0, dist_cam) * 0.5;
 
 	// First cut (a slightly shorter ring of rough around the fairway).
-	float first_cut = inside(fw - 1.8);
+	float first_cut = inside(fw - 1.8 + (n_mid - 0.5) * 0.9);
 	col = mix(col, mix(rough_col, fairway_col, 0.55) * (0.93 + 0.12 * n_mid), first_cut * 0.9);
 
 	// Fairway.
 	float fm = inside(fw);
-	vec3 fcol = fairway_col * (0.94 + 0.1 * n_mid + 0.05 * (n_tiny - 0.5));
-	fcol *= 1.0 + 0.1 * stripe * (0.55 + 0.45 * vlook) * stripe_fade;
+	vec3 fcol = fairway_col * (0.92 + 0.13 * n_mid + 0.08 * (n_fine - 0.5) + 0.06 * (n_tiny - 0.5));
+	// Mown turf is a touch less saturated than the raw paint colour.
+	fcol = mix(vec3(dot(fcol, vec3(0.3, 0.59, 0.11))), fcol, 0.93) * 0.96;
+	fcol *= 1.0 + 0.15 * stripe * (0.5 + 0.5 * vlook) * stripe_fade;
 	// Slightly darker, longer grass along the fairway edge.
 	fcol *= mix(0.9, 1.0, smoothstep(0.0, 1.6, -fw));
+	// Fairways get the same broad watering patches, more gently.
+	fcol = mix(fcol, fcol * vec3(1.08, 1.03, 0.8), dry * 0.3);
+	fcol = mix(fcol, fcol * vec3(0.9, 0.97, 0.88), lush * 0.3);
 	col = mix(col, fcol, fm);
 	rough_amt = mix(rough_amt, 0.0, max(fm, first_cut * 0.5));
 
@@ -168,13 +187,15 @@ void fragment() {
 
 	// Fringe and green, with finer stripes the other way.
 	float frm = inside(gd - fringe_w);
-	col = mix(col, mix(fairway_col, green_col, 0.4) * (0.96 + 0.08 * n_mid), frm);
+	// Collar: a lighter, slightly longer ring around the green.
+	col = mix(col, mix(fairway_col, green_col, 0.4) * 1.04 * (0.96 + 0.08 * n_mid), frm);
 	float gm = inside(gd);
 	float gband = sin(dot(p, sperp) * 3.14159 / 2.6);
 	float gstripe = smoothstep(-0.2, 0.2, gband) * 2.0 - 1.0;
 	float glook = dot(normalize(view_dir.xz + vec2(1e-4)), sperp);
-	vec3 gcol = green_col * (0.97 + 0.05 * n_mid + 0.03 * (n_tiny - 0.5));
-	gcol *= 1.0 + 0.045 * gstripe * (0.5 + 0.5 * glook);
+	vec3 gcol = green_col * (0.95 + 0.07 * n_mid + 0.05 * (n_fine - 0.5) + 0.04 * (n_tiny - 0.5));
+	gcol = mix(vec3(dot(gcol, vec3(0.3, 0.59, 0.11))), gcol, 0.93) * 0.95;
+	gcol *= 1.0 + 0.075 * gstripe * (0.45 + 0.55 * glook);
 	col = mix(col, gcol, gm);
 	rough_amt = mix(rough_amt, 0.0, frm);
 
@@ -182,12 +203,13 @@ void fragment() {
 	float bm = inside(bd);
 	// Grass lip: a shadowed ring just outside the sand.
 	float lip = (1.0 - smoothstep(0.0, 0.7, bd)) * (1.0 - bm);
-	col *= 1.0 - 0.28 * lip;
-	vec3 scol = sand_col * 0.93 * (0.93 + 0.1 * n_fine + 0.06 * (n_tiny - 0.5));
+	col *= 1.0 - 0.34 * lip;
+	vec3 scol = sand_col * 0.88 * (0.9 + 0.14 * n_fine + 0.08 * (n_tiny - 0.5) + 0.08 * (n_mid - 0.5));
 	// The face under the lip is in shade; the floor is bright.
-	scol *= mix(0.74, 1.0, smoothstep(0.0, 1.8, -bd));
-	// Faint rake lines.
-	scol *= 1.0 + 0.035 * sin(dot(p, sdir) * 14.0 + n_fine * 7.0) * (1.0 - smoothstep(20.0, 60.0, dist_cam));
+	scol *= mix(0.62, 1.0, smoothstep(0.0, 2.2, -bd));
+	// Rake lines and footprint-like dimples.
+	scol *= 1.0 + 0.06 * sin(dot(p, sdir) * 14.0 + n_fine * 7.0) * (1.0 - smoothstep(20.0, 70.0, dist_cam));
+	scol *= 1.0 - 0.06 * smoothstep(0.62, 0.72, texture(noise_tex, p * 0.9).r);
 	col = mix(col, scol, bm);
 
 	// Pond banks: darker damp ground near the water.
@@ -205,10 +227,14 @@ void fragment() {
 	float wet_beach = 1.0 - smoothstep(-0.2, 0.5, wpos.y);
 	col = mix(col, col * 0.55, wet_beach);
 
-	// The cup: dark hole with a white liner ring.
-	float cd = length(p - pin);
-	col = mix(col, vec3(0.92), (1.0 - smoothstep(0.054, 0.058, cd)) * smoothstep(0.044, 0.048, cd));
-	col = mix(col, vec3(0.02), 1.0 - smoothstep(0.044, 0.047, cd));
+	// The cup: dark hole with a white liner ring (only when there's no
+	// 3D cup model sitting on top).
+	if (draw_cup) {
+		float cd = length(p - pin);
+		col = mix(col, vec3(0.92), (1.0 - smoothstep(0.054, 0.058, cd)) * smoothstep(0.044, 0.048, cd));
+		col = mix(col, vec3(0.02), 1.0 - smoothstep(0.044, 0.047, cd));
+	}
+	col *= cloud_light(wpos);
 
 	// Putting read overlay.
 	vec3 emission = vec3(0.0);
@@ -235,8 +261,10 @@ void fragment() {
 
 	ALBEDO = col;
 	EMISSION = emission;
-	ROUGHNESS = mix(0.86, 0.97, rough_amt);
-	SPECULAR = 0.18;
+	// Greens are cut very short and catch a soft sheen; sand and rough
+	// stay matte.
+	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.78, gm);
+	SPECULAR = mix(0.18, 0.24, gm);
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	vec3 nm = texture(detail_nm, p * 0.55).rgb;
 	NORMAL_MAP = nm;

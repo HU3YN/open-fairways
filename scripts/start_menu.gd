@@ -8,7 +8,7 @@ extends Node3D
 signal play(course: int, mode: int, quality: int)
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
-const QUALITY := ["Balanced", "High"]
+const QUALITY := ["Balanced", "High", "Ultra"]
 
 var course_i := 0
 var mode := 0

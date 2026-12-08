@@ -238,14 +238,17 @@ func _build_club_card() -> void:
 
 
 func _build_meter() -> void:
-	# The vertical swing meter sits on the left, between the hole card and
-	# the club card.
+	# The vertical swing meter sits just right of the middle of the screen.
+	# The golfer stands left of centre and the fairway runs up the middle, so
+	# your eyes stay on the shot while you watch the bar.
 	meter = SwingMeter.new()
 	meter.hud = self
 	meter.anchor_top = 0.5
 	meter.anchor_bottom = 0.5
-	meter.offset_left = 40
-	meter.offset_right = 250
+	meter.anchor_left = 0.6
+	meter.anchor_right = 0.6
+	meter.offset_left = 0
+	meter.offset_right = 210
 	meter.offset_top = -330
 	meter.offset_bottom = 230
 	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE

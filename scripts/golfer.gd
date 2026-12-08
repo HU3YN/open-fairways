@@ -20,6 +20,24 @@ extends Node3D
 ##    and a wrist target, find where the elbow must be. Same for the knees.
 ## 4. Each bone is turned the shortest way from where its parent carried it
 ##    to point at its target. That keeps the twist natural.
+##
+## How the body moves (golf biomechanics in a nutshell)
+## -----------------------------------------------------
+## * Address: the golfer is never perfectly still. He breathes, his weight
+##   drifts a little between his feet, he waggles the club and glances down
+##   the target line. All of that fades out the instant the swing starts.
+## * Backswing: the shoulders turn about twice as far as the hips, weight
+##   moves into the trail (right) side and the lead knee kicks in a little.
+## * Downswing: the lower body goes first. The hips bump toward the target
+##   and start to open while the shoulders are still turned away ("hips lead
+##   shoulders"). The head stays back, behind the ball, until after impact.
+##   At impact the hands are slightly ahead of the ball (forward shaft lean).
+## * Finish: weight on the lead leg, trail heel up and the trail foot on its
+##   toe, chest facing the target. He holds it for about 1.5 s, then relaxes.
+##
+## Every body number (hip turn, chest turn, sideways shift...) is worked out
+## from smooth curves of time or swing angle, and each phase starts from
+## exactly where the last one ended, so the pose never jumps.
 
 signal impact
 
@@ -58,6 +76,8 @@ var len_thigh := 0.44
 var len_shin := 0.46
 var ankle_h := 0.095
 var finger_curl := {}               # bone index -> curl angle (rad)
+var _ball_off_r := Vector3.ZERO     # trail ankle -> ball of the foot, in the rest pose
+var _toe_r := {}                    # trail foot toe bones (first joint of each toe)
 
 # Club.
 var club_root: Node3D
@@ -87,8 +107,53 @@ var _wrist_l_target := Vector3.ZERO
 var _wrist_r_target := Vector3.ZERO
 var _foot_l := Vector3.ZERO
 var _foot_r := Vector3.ZERO
-var _finish_k := 0.0
-var _turn := 0.0
+
+# The body "state" for this frame. Every number here is set by
+# _update_body() from the swing phase and then turned into bone rotations by
+# _posture(). Keeping them in one place makes it easy to blend phases.
+var b_hip := 0.0        # hip turn, radians (+ = open toward the target)
+var b_chest := 0.0      # shoulder/chest turn, radians (+ = toward the target)
+var b_shift := 0.0      # pelvis slide along the target line, metres (+ = toward target)
+var b_side := 0.0       # side bend of the spine, radians (+ = lead shoulder up)
+var b_stand := 0.0      # 0 = athletic address posture, 1 = standing tall (finish)
+var b_heel := 0.0       # trail heel lift, 0..1 (1 = up on the toe)
+var b_post := 0.0       # pelvis rises as the lead leg straightens ("posting"), metres
+var b_knee_in := 0.0    # lead knee kicks in toward the ball in the backswing, 0..1
+var b_hold := 1.0       # how firmly the head is held still, 0..1
+var b_lean := 0.0       # forward shaft lean at impact, radians
+var b_breath := 0.0     # chest rise from breathing, -1..1
+var b_head_back := 0.0  # how far behind its address spot the head may drift, metres
+var b_look_target := 0.0 # 0 = eyes on the ball, 1 = eyes down the target line
+
+# Snapshots of the body at the top and at impact, so the next phase can start
+# from exactly where the last one left off.
+var _top := {}
+var _imp := {}
+var _fin := {}
+var _neck_ref_x := 0.0   # where the neck sits along the target line at address
+var _calibrating := false
+var debug_reach := 0.0   # how far the lead wrist target is beyond the arm's length (m)
+var _spine_chain: PackedInt32Array = []  # root -> ... -> neck01 bone indices
+var _chains := {}                         # bone index -> its chain from the root
+var _reach_target := Vector3.ZERO         # where the lead wrist must get to
+var _reach_fix_w := 1.0                   # 0..1, bend over a little more if it can't
+
+# Address idle: breathing, weight drift, waggles and glances.
+var idle_w := 0.0        # 0..1, how much of the idle motion is shown
+var _idle_rng := RandomNumberGenerator.new()
+var _idle_event := ""    # "", "waggle" or "glance"
+var _idle_event_t := 0.0 # seconds since the current event began
+var _idle_next := 0.8    # idle_t at which the next event starts
+var _idle_last := "glance"
+var _glance := 0.0       # 0..1 head turn toward the target line
+var _wag_a := 0.0        # waggle: extra arm swing (rad)
+var _wag_b := 0.0        # waggle: extra wrist hinge (rad)
+
+# Finish and relax.
+var _fin_alpha := 0.0
+var _fin_beta := 0.0
+const FINISH_HOLD := 1.5   # seconds the finish is held before relaxing
+const RELAX_TIME := 1.4    # seconds to blend into the relaxed pose
 
 
 func _ready() -> void:
@@ -112,6 +177,11 @@ func _ready() -> void:
 	len_thigh = _rest_pos("upperleg01.L").distance_to(_rest_pos("lowerleg01.L"))
 	len_shin = _rest_pos("lowerleg01.L").distance_to(_rest_pos("foot.L"))
 	ankle_h = _rest_pos("foot.L").y
+	# The trail foot pivots on the ball of the foot when the heel comes up.
+	_ball_off_r = _rest_pos("toe3-1.R") - _rest_pos("foot.R")
+	for f in range(1, 6):
+		if bi.has("toe%d-1.R" % f):
+			_toe_r[bi["toe%d-1.R" % f]] = true
 	# Fingers wrap around the grip; thumbs bend less.
 	for side in ["L", "R"]:
 		for f in range(1, 6):
@@ -120,6 +190,11 @@ func _ready() -> void:
 				if bi.has(nm):
 					# Negative turns about the bone's X axis bend toward the palm.
 					finger_curl[bi[nm]] = -(0.35 if f == 1 else [0.0, 1.05, 1.25, 0.95][k])
+	# The chain of bones from the hips up to the neck, used to find where the
+	# head is (so it can be held still through impact).
+	for nm in ["root", "spine05", "spine04", "spine03", "spine02", "spine01", "neck01"]:
+		_spine_chain.append(bi[nm])
+	_idle_rng.seed = 7151
 	_make_club()
 	set_club(club_index)
 	_apply_pose()
@@ -185,8 +260,11 @@ func set_club(index: int) -> void:
 	if not sk:
 		return
 	# Work out where the shoulders are at address, then put the ball where
-	# arms plus club just reach it.
-	_posture(0.0, 0.0)
+	# arms plus club just reach it. The idle motion is switched off while
+	# measuring, so the ball is placed for the plain address pose.
+	_calibrating = true
+	_address_body()
+	_posture()
 	_solve_trunk_only()
 	var sl := G[bi["upperarm01.L"]].origin
 	var sr := G[bi["upperarm01.R"]].origin
@@ -225,6 +303,10 @@ func set_club(index: int) -> void:
 		var h := club_head.position + hb * head_sweet - hb.z * 0.022
 		aim_offset = Vector3(h.x - tip.x, 0.0, h.z - tip.z)
 		ball_local = Vector3(h.x if not is_putter else maxf(h.x, 0.0), 0.02, h.z)
+	# Remember where the neck is at address: the head is held near here
+	# until after impact.
+	_neck_ref_x = _neck_point().x
+	_calibrating = false
 	alpha = keep[0]
 	beta = keep[1]
 	phase = keep[2]
@@ -305,13 +387,24 @@ func address() -> void:
 	alpha = 0.0
 	beta = 0.0
 	power = 0.0
+	t = 0.0
 	impact_sent = false
 	visible = true
+	# Start the idle calm; the first waggle comes a moment later.
+	idle_w = 0.0
+	_idle_event = ""
+	_idle_next = idle_t + _idle_rng.randf_range(0.7, 1.3)
+	_glance = 0.0
+	_wag_a = 0.0
+	_wag_b = 0.0
 
 
 func begin_backswing() -> void:
 	phase = Phase.BACKSWING
 	impact_sent = false
+	# The idle motion stops now; idle_w fades out over a few frames so the
+	# head and club do not jump.
+	_idle_event = ""
 
 
 ## During the backswing the power meter drives the pose directly.
@@ -320,6 +413,10 @@ func set_backswing(p: float) -> void:
 
 
 func begin_downswing(finish_size: float) -> void:
+	# Take a snapshot of the body at the top so the downswing starts exactly
+	# from here (no jump), then start the downswing clock.
+	_update_body()
+	_top = _snapshot()
 	phase = Phase.DOWNSWING
 	t = 0.0
 	down_from_alpha = alpha
@@ -332,26 +429,59 @@ func top_alpha() -> float:
 
 
 ## Freezes the golfer in one pose (used by tools/view_golfer.gd).
+## For DOWNSWING the swing angle also sets how far through the downswing he
+## is (a_deg = 0 is the moment of impact).
 func debug_pose(a_deg: float, b_deg: float, ph := Phase.BACKSWING) -> void:
 	frozen = true
+	idle_w = 0.0
+	_glance = 0.0
+	_wag_a = 0.0
+	_wag_b = 0.0
+	if ph == Phase.DOWNSWING:
+		phase = Phase.BACKSWING
+		alpha = top_alpha()
+		beta = 0.0 if is_putter else deg_to_rad(120.0)
+		power = 1.0
+		begin_downswing(1.0)
+		t = clampf(1.0 - deg_to_rad(a_deg) / top_alpha(), 0.0, 1.0)
 	phase = ph
 	alpha = deg_to_rad(a_deg)
 	beta = deg_to_rad(b_deg)
 	if ph == Phase.FINISH:
 		follow_target = 1.0
-		t = 1.0
+		t = 0.0
+		_fin_alpha = alpha
+		_fin_beta = beta
+		_imp = _impact_body(1.0)
+		_fin = _finish_body(1.0)
 	_apply_pose()
+
+
+## Runs the golfer's clock forward by dt seconds without the scene tree.
+## tools/view_golfer.gd uses it to render frames of the idle and the swing.
+func debug_advance(dt: float) -> void:
+	_tick(dt)
 
 
 func _process(dt: float) -> void:
 	if frozen:
 		return
+	_tick(dt)
+
+
+func _tick(dt: float) -> void:
 	idle_t += dt
+	# Fade the idle in slowly at address and out fast once the swing starts.
+	if phase == Phase.ADDRESS:
+		idle_w = move_toward(idle_w, 1.0, dt * 1.5)
+	else:
+		idle_w = lerpf(idle_w, 0.0, 1.0 - exp(-dt * 18.0))
+	_update_idle(dt)
 	match phase:
 		Phase.ADDRESS:
-			# A small waggle so he doesn't look frozen.
-			alpha = sin(idle_t * 1.3) * 0.015
-			beta = 0.0
+			# Only the waggle moves the club at address.
+			alpha = _wag_a * idle_w
+			beta = _wag_b * idle_w
 		Phase.BACKSWING:
 			var a_target := power * top_alpha()
 			var b_target := 0.0 if is_putter else deg_to_rad(120.0) * smoothstep(0.15, 0.85, power)
@@ -368,6 +498,9 @@ func _process(dt: float) -> void:
 			if k >= 1.0:
 				alpha = 0.0
 				beta = 0.0
+				_update_body()
+				_imp = _snapshot()
+				_fin = _finish_body(follow_target)
 				phase = Phase.FOLLOW
 				t = 0.0
 				if not impact_sent:
@@ -378,50 +511,366 @@ func _process(dt: float) -> void:
 			t += dt / dur
 			var k := clampf(t, 0.0, 1.0)
 			var e := 1.0 - pow(1.0 - k, 2.4)
-			var fa := -(deg_to_rad(28.0) if is_putter else deg_to_rad(160.0)) * follow_target
-			var fb := 0.0 if is_putter else -deg_to_rad(75.0) * follow_target
-			alpha = lerpf(0.0, fa, e)
-			beta = lerpf(0.0, fb, smoothstep(0.1, 0.9, k))
+			alpha = lerpf(0.0, _follow_alpha(), e)
+			beta = lerpf(0.0, _follow_beta(), smoothstep(0.1, 0.9, k))
 			if k >= 1.0:
 				phase = Phase.FINISH
+				t = 0.0
+				_fin_alpha = alpha
+				_fin_beta = beta
 		Phase.FINISH:
-			# A slow breath while holding the finish.
-			pass
+			# Hold the finish; _apply_pose() then blends into a relaxed pose.
+			t += dt
+			alpha = _fin_alpha
+			beta = _fin_beta
 	_apply_pose()
+
+
+func _follow_alpha() -> float:
+	return -(deg_to_rad(28.0) if is_putter else deg_to_rad(160.0)) * follow_target
+
+
+func _follow_beta() -> float:
+	return 0.0 if is_putter else -deg_to_rad(75.0) * follow_target
+
+
+## 0..1: how far the golfer has relaxed out of his finish.
+func _relax_k() -> float:
+	if phase != Phase.FINISH:
+		return 0.0
+	return smoothstep(0.0, 1.0, (t - FINISH_HOLD) / RELAX_TIME)
+
+
+# ---------------------------------------------------------------------------
+# Address idle
+# ---------------------------------------------------------------------------
+
+## Schedules the little things a golfer does while settling over the ball:
+## a couple of waggles of the club, then a glance down the target line, and
+## so on, with a random pause between them.
+func _update_idle(dt: float) -> void:
+	if phase != Phase.ADDRESS or _calibrating:
+		# Eyes back to the ball quickly but smoothly (about a tenth of a second).
+		_glance = lerpf(_glance, 0.0, 1.0 - exp(-dt * 9.0))
+		_wag_a = 0.0
+		_wag_b = 0.0
+		return
+	if _idle_event == "" and idle_t >= _idle_next:
+		_idle_event = "glance" if _idle_last == "waggle" else "waggle"
+		_idle_event_t = 0.0
+	_glance = 0.0
+	_wag_a = 0.0
+	_wag_b = 0.0
+	if _idle_event == "":
+		return
+	_idle_event_t += dt
+	var s := _idle_event_t
+	var length := 0.0
+	if _idle_event == "waggle":
+		# Two waggles: mostly a hinge of the wrists that takes the club head
+		# back a hand's width, with a little arm swing, then a small forward press.
+		length = 1.5
+		var w := 0.0
+		if s < 1.3:
+			w = pow(sin(PI * fmod(s, 0.65) / 0.65), 2.0)
+		var press := sin(PI * clampf((s - 1.25) / 0.25, 0.0, 1.0)) * 0.6
+		_wag_a = 0.03 * w - 0.015 * press
+		_wag_b = (0.0 if is_putter else 0.2) * w
+	else:
+		# Turn the head (not lift it) to look down the target line, hold,
+		# then look back at the ball.
+		length = 2.0
+		_glance = smoothstep(0.0, 0.45, s) * (1.0 - smoothstep(1.35, 1.9, s)) * idle_w
+	if s >= length:
+		_idle_last = _idle_event
+		_idle_event = ""
+		_idle_next = idle_t + _idle_rng.randf_range(1.2, 2.8)
+
+
+# ---------------------------------------------------------------------------
+# Body curves for each phase
+# ---------------------------------------------------------------------------
+
+func _snapshot() -> Dictionary:
+	return {"hip": b_hip, "chest": b_chest, "shift": b_shift, "side": b_side,
+		"stand": b_stand, "heel": b_heel, "post": b_post, "knee_in": b_knee_in,
+		"lean": b_lean, "head_back": b_head_back}
+
+
+func _set_body(d: Dictionary) -> void:
+	b_hip = d["hip"]
+	b_chest = d["chest"]
+	b_shift = d["shift"]
+	b_side = d["side"]
+	b_stand = d["stand"]
+	b_heel = d["heel"]
+	b_post = d["post"]
+	b_knee_in = d["knee_in"]
+	b_lean = d["lean"]
+	b_head_back = d["head_back"]
+
+
+## Blends two body snapshots (w = 0 gives a, 1 gives b).
+func _mix(a: Dictionary, b: Dictionary, w: float) -> Dictionary:
+	var out := {}
+	for key in a:
+		out[key] = lerpf(a[key], b[key], w)
+	return out
+
+
+func _address_body() -> void:
+	b_hip = 0.0
+	b_chest = 0.0
+	b_shift = 0.0
+	b_side = 0.0
+	b_stand = 0.0
+	b_heel = 0.0
+	b_post = 0.0
+	b_knee_in = 0.0
+	b_hold = 1.0
+	b_lean = 0.0
+	b_breath = 0.0
+	b_head_back = 0.0
+	b_look_target = 0.0
+
+
+## Body at the backswing angle a: the chest turns away about 0.74 times the
+## arm swing, the hips about half as much, weight moves to the trail side.
+func _backswing_body(a: float) -> void:
+	var back_k := clampf(a / deg_to_rad(118.0), 0.0, 1.0)
+	if is_putter:
+		# Putting is a rocking of the shoulders; the hips stay quiet.
+		b_chest = clampf(-a * 0.12, -0.1, 0.1)
+		b_hip = 0.0
+		b_shift = 0.0
+		return
+	b_chest = -a * 0.74
+	b_hip = b_chest * 0.45
+	# Pelvis slides a touch to the trail side; the pressure goes there too.
+	b_shift = -0.022 * smoothstep(0.0, 0.8, back_k)
+	# Upper body tilts away from the target at the top.
+	b_side = 0.08 * back_k
+	b_knee_in = smoothstep(0.1, 0.9, back_k)
+	b_head_back = 0.025 * back_k
+
+
+## Body at impact for a swing of size pw (0..1).
+func _impact_body(pw: float) -> Dictionary:
+	if is_putter:
+		return {"hip": 0.0, "chest": 0.0, "shift": 0.0, "side": 0.0, "stand": 0.0,
+			"heel": 0.0, "post": 0.0, "knee_in": 0.0, "lean": 0.03, "head_back": 0.0}
+	return {
+		"hip": 0.62 * pw,        # hips about 35 degrees open
+		"chest": 0.2 * pw,       # shoulders only just open
+		"shift": 0.085 * pw,     # pelvis bumped toward the target
+		"side": -0.02 * pw,
+		"stand": 0.0,
+		"heel": 0.18 * pw,       # trail heel just starting to peel off the ground
+		"post": 0.02 * pw,       # lead leg straightening
+		"knee_in": 0.0,
+		"lean": (0.05 if club_index == 0 else 0.11) * pw,  # hands ahead of the ball
+		"head_back": 0.02 * pw,
+	}
+
+
+## Body at the finish for a finish size ft (0..1, small for chips).
+func _finish_body(ft: float) -> Dictionary:
+	if is_putter:
+		var d := _impact_body(0.0)
+		d["lean"] = 0.0
+		return d
+	return {
+		"hip": 1.42 * ft,        # belt buckle facing the target
+		"chest": 1.78 * ft,      # chest facing (a little past) the target
+		"shift": 0.12 * ft,      # weight right over the lead foot
+		"side": -0.03 * ft,
+		"stand": ft,
+		"heel": ft,              # up on the trail toe
+		"post": 0.02 * ft,
+		"knee_in": 0.0,
+		"lean": 0.0,
+		"head_back": 0.0,
+	}
+
+
+## Works out the body numbers for this frame from the phase and its clock.
+func _update_body() -> void:
+	b_hold = 1.0
+	b_look_target = 0.0
+	match phase:
+		Phase.ADDRESS:
+			_address_body()
+		Phase.BACKSWING:
+			_address_body()
+			_backswing_body(alpha)
+		Phase.DOWNSWING:
+			var k := clampf(t, 0.0, 1.0)
+			var pw := clampf(down_from_alpha / top_alpha(), 0.25, 1.0)
+			var imp := _impact_body(pw)
+			if _top.is_empty():
+				_top = imp
+			# How far the arms have come down (0 at the top, 1 at impact).
+			var e_arms := 1.0 - alpha / maxf(down_from_alpha, 0.001)
+			var d := _mix(_top, imp, e_arms)
+			# The hips and the slide toward the target start first and get
+			# there early; the chest only follows the arms.
+			var e_hips := 1.0 - pow(1.0 - k, 2.5)
+			var e_bump := 1.0 - pow(1.0 - k, 3.2)
+			d["hip"] = lerpf(_top["hip"], imp["hip"], e_hips)
+			d["shift"] = lerpf(_top["shift"], imp["shift"], e_bump)
+			d["post"] = imp["post"] * smoothstep(0.5, 1.0, k)
+			d["heel"] = imp["heel"] * smoothstep(0.6, 1.0, k)
+			d["lean"] = imp["lean"] * smoothstep(0.45, 1.0, k)
+			d["knee_in"] = _top["knee_in"] * (1.0 - e_hips)
+			_set_body(d)
+		Phase.FOLLOW:
+			var k := clampf(t, 0.0, 1.0)
+			var e := 1.0 - pow(1.0 - k, 2.4)
+			var d := _mix(_imp, _fin, e)
+			d["hip"] = lerpf(_imp["hip"], _fin["hip"], 1.0 - pow(1.0 - k, 2.8))
+			d["stand"] = _fin["stand"] * smoothstep(0.25, 1.0, e)
+			d["heel"] = lerpf(_imp["heel"], _fin["heel"], smoothstep(0.0, 0.7, k))
+			d["lean"] = _imp["lean"] * (1.0 - smoothstep(0.0, 0.3, k))
+			_set_body(d)
+			# Head stays down through the strike, then turns to watch the ball.
+			b_hold = 1.0 - smoothstep(0.08, 0.45, k)
+			b_look_target = 0.0 if is_putter else smoothstep(0.15, 0.6, k)
+		Phase.FINISH:
+			_set_body(_fin)
+			b_hold = 0.0
+			b_look_target = 1.0
+			if is_putter:
+				# A putter's head stays down, then turns to follow the roll.
+				b_hold = 1.0 - smoothstep(0.3, 0.8, t)
+				b_look_target = smoothstep(0.3, 0.9, t)
+			# Relax: the chest unwinds a little and the weight settles.
+			var r := _relax_k()
+			b_chest = lerpf(b_chest, b_chest * 0.82, r)
+			b_hip = lerpf(b_hip, b_hip * 0.92, r)
+			b_shift = lerpf(b_shift, b_shift * 0.85, r)
+			b_heel = lerpf(b_heel, b_heel * 0.85, r)
+	# Breathing: a slow rise and fall of the chest at address and while
+	# holding the finish.
+	var breath_w := idle_w
+	if phase == Phase.FINISH:
+		breath_w = smoothstep(0.2, 0.9, t)
+	if _calibrating:
+		breath_w = 0.0
+	b_breath = sin(idle_t * TAU / 4.3) * breath_w
+	# Tiny drift of weight between the feet at address.
+	if not _calibrating:
+		b_shift += idle_w * (0.0055 * sin(idle_t * 0.43) + 0.0025 * sin(idle_t * 1.13 + 1.3))
 
 
 # ---------------------------------------------------------------------------
 # Posing
 # ---------------------------------------------------------------------------
 
-## Body numbers for a swing position: hip and chest rotation, pelvis place.
-func _posture(a: float, b: float) -> void:
+## Turns the body numbers into a pelvis rotation, a chest rotation and a
+## pelvis position.
+func _posture() -> void:
 	var x_hat := Vector3(1, 0, 0)
-	# Finish: 0 until the follow-through, 1 at a full finish.
-	_finish_k = 0.0 if is_putter else clampf(-a / deg_to_rad(160.0), 0.0, 1.0)
-	var back_k := clampf(a / deg_to_rad(118.0), 0.0, 1.0)
-	# Turning away from the target is a negative angle about +Y.
-	var turn := -a * (0.12 if is_putter else 0.74)
-	turn = clampf(turn, -1.6, 1.75)
-	if is_putter:
-		turn = clampf(turn, -0.1, 0.1)
-	_turn = turn
-	var hip_turn := turn * (0.45 if a > 0.0 else 0.8)
+	var stand := smoothstep(0.35, 1.0, b_stand)
 	# Bend from the hips at address, stand tall in the finish.
 	var hinge := 0.36 if not is_putter else 0.46
 	var chest_bend := 0.16 if not is_putter else 0.22
-	var stand := smoothstep(0.35, 1.0, _finish_k)
 	hinge = lerpf(hinge, 0.04, stand)
 	chest_bend = lerpf(chest_bend, -0.06, stand)
-	# A little side bend: away from the target at the top, toward the trail
-	# side through impact (the "reverse C" is avoided on purpose).
-	var side := 0.08 * back_k - 0.1 * clampf(-a / 1.2, 0.0, 1.0) * (1.0 - stand)
-	_r_pelvis = Basis(x_hat, hinge) * Basis(Vector3.UP, hip_turn)
-	_r_chest = Basis(x_hat, hinge + chest_bend) * Basis(Vector3.UP, turn) * Basis(Vector3(0, 0, 1), side)
-	var shift := 0.0 if is_putter else clampf(-a * 0.045, -0.025, 0.09)
+	# Breathing in lifts the chest: it straightens a touch.
+	chest_bend -= 0.012 * b_breath
+	_r_pelvis = Basis(x_hat, hinge) * Basis(Vector3.UP, b_hip)
+	_r_chest = Basis(x_hat, hinge + chest_bend) * Basis(Vector3.UP, b_chest) * Basis(Vector3(0, 0, 1), b_side)
 	var knee_drop := 0.05 if not is_putter else 0.04
-	knee_drop = lerpf(knee_drop, 0.015, stand)
-	_pelvis_pos = rest_global[0].origin + Vector3(shift, -knee_drop, -0.07 * (1.0 - stand) - 0.02)
+	knee_drop = lerpf(knee_drop, 0.015, stand) - b_post
+	_pelvis_pos = rest_global[0].origin + Vector3(b_shift, -knee_drop, -0.07 * (1.0 - stand) - 0.02)
+	# Keep the head still: tilt the upper body sideways (in the world's
+	# front-on plane) so the neck stays where it was at address, minus the
+	# small drift allowed by b_head_back. Two quick secant steps solve it.
+	if b_hold > 0.001 and not _calibrating:
+		var want := _neck_ref_x - b_head_back
+		var base := _r_chest
+		var c0 := 0.0
+		var x0 := _neck_point().x - want
+		var c1 := 0.08
+		_r_chest = Basis(Vector3(0, 0, 1), c1) * base
+		var x1 := _neck_point().x - want
+		for _i in 2:
+			if absf(x1 - x0) < 1e-6:
+				break
+			var c2 := c1 - x1 * (c1 - c0) / (x1 - x0)
+			c2 = clampf(c2, -0.35, 0.35)
+			c0 = c1
+			x0 = x1
+			c1 = c2
+			_r_chest = Basis(Vector3(0, 0, 1), c1) * base
+			x1 = _neck_point().x - want
+		_r_chest = Basis(Vector3(0, 0, 1), c1 * b_hold) * base
+	# Keep the lead arm able to reach the club. Turning the hips open, the
+	# slide toward the target and the tilt that keeps the head back all lift
+	# the lead shoulder away from the hands. Golfers stay "in their posture"
+	# through impact, so bend forward from the hips a little more until the
+	# lead wrist target is within the arm's reach again.
+	if _reach_fix_w > 0.0 and not _calibrating:
+		var sh: int = bi["upperarm01.L"]
+		# A few millimetres of slack: at address the arm is already as long
+		# as it can be, and the club simply hangs from the hand.
+		var arm := len_upper_arm + len_forearm + 0.006
+		var e0 := _trunk_point(sh).distance_to(_reach_target) - arm
+		if e0 > 0.0:
+			var base2 := _r_chest
+			var pel := _pelvis_pos
+			# Bend about the hip joint line (world X) and drop the pelvis a
+			# little (more knee flex), split between the two.
+			var bend := func(k: float) -> void:
+				_r_chest = Basis(Vector3(1, 0, 0), k) * base2
+				_pelvis_pos = pel + Vector3(0, -0.25 * k, 0)
+			var k0 := 0.0
+			var k1 := 0.06
+			bend.call(k1)
+			var e1 := _trunk_point(sh).distance_to(_reach_target) - arm
+			for _i in 3:
+				if absf(e1 - e0) < 1e-6:
+					break
+				var k2 := clampf(k1 - e1 * (k1 - k0) / (e1 - e0), 0.0, 0.25)
+				k0 = k1
+				e0 = e1
+				k1 = k2
+				bend.call(k1)
+				e1 = _trunk_point(sh).distance_to(_reach_target) - arm
+			bend.call(k1 * _reach_fix_w)
+
+
+## Where the neck (bottom of the head) is for the current pelvis and chest
+## rotations.
+func _neck_point() -> Vector3:
+	return _trunk_point(_spine_chain[_spine_chain.size() - 1])
+
+
+## Where bone i starts, for the current pelvis and chest rotations, found by
+## walking down from the hips through its parents. Only the trunk is posed
+## here (arms and legs hang as in the rest pose), which is all we need for
+## the neck and the shoulders.
+func _trunk_point(i: int) -> Vector3:
+	if not _chains.has(i):
+		var c: PackedInt32Array = []
+		var j := i
+		while j >= 0:
+			c.insert(0, j)
+			j = parent_of[j]
+		_chains[i] = c
+	var chain: PackedInt32Array = _chains[i]
+	var qp := _r_pelvis.get_rotation_quaternion()
+	var qc := _r_chest.get_rotation_quaternion()
+	var g := Transform3D(_r_pelvis * rest_global[0].basis, _pelvis_pos)
+	for n in range(1, chain.size()):
+		var b := chain[n]
+		var pos := g * rest_local[b].origin
+		var w := _spine_weight(b)
+		if w >= 0.0:
+			g = Transform3D(Basis(qp.slerp(qc, w)) * rest_global[b].basis, pos)
+		else:
+			g = Transform3D(g.basis * rest_local[b].basis, pos)
+	return g.origin
 
 
 ## Poses the trunk only (no limbs). Used to measure the shoulders.
@@ -451,34 +900,77 @@ func _apply_pose() -> void:
 	if not sk:
 		return
 	var x_hat := Vector3(1, 0, 0)
-	_posture(alpha, beta)
+	_update_body()
 
-	# Swing plane: arms then club, both turning in the plane of d and the target line.
+	# Swing plane: arms then club, both turning in the plane of d and the
+	# target line. Forward shaft lean at impact: the arms run a little ahead
+	# (toward the target) and the club tilts back by the matching amount so
+	# the head still meets the ball.
 	var d := (ball_local - aim_offset - pivot).normalized()
-	_hands = pivot + arm_reach * (cos(alpha) * d - sin(alpha) * x_hat)
-	_cdir = cos(alpha + beta) * d - sin(alpha + beta) * x_hat
-	# The swing plane flattens a touch at the top and in the finish so the
-	# hands go up over the shoulder instead of straight back.
+	var a_arms := alpha - b_lean
+	var lean_club := asin(clampf(arm_reach / club_len * sin(b_lean), -1.0, 1.0))
+	var a_club := alpha + beta + lean_club
+	# Lengthen the reach very slightly so the head is not short of the ball.
+	var reach := arm_reach
+	if b_lean > 0.0:
+		reach = (arm_reach + club_len - club_len * cos(lean_club)) / cos(b_lean)
+	_hands = pivot + reach * (cos(a_arms) * d - sin(a_arms) * x_hat)
+	_cdir = cos(a_club) * d - sin(a_club) * x_hat
+
+	# The body, made to keep the hands within reach (not needed once he is
+	# relaxing after the finish, where the hands move to the body instead).
+	_reach_target = _hands - _cdir * 0.07
+	# It only matters near the ball: in the middle of the swing nobody can
+	# see a centimetre, so the fix fades out as the arms swing up.
+	_reach_fix_w = (1.0 - _relax_k()) * (1.0 - smoothstep(0.2, 0.7, absf(alpha)))
+	_posture()
+
+	# Relax after the finish: the hands come down in front of the belt and
+	# the club hangs down toward the ground, held loosely. The hands travel
+	# on a slight outward curve so they pass in front of the face, not
+	# through it.
+	var r := _relax_k()
+	if r > 0.0 and not is_putter:
+		var fwd := Basis(Vector3.UP, b_chest) * Vector3(0, 0, 1)   # where the chest faces
+		var side := Basis(Vector3.UP, b_chest) * Vector3(1, 0, 0)  # his left
+		var belt := _pelvis_pos + Vector3(0, 0.08, 0)
+		var relax_hands := belt + fwd * 0.34 - side * 0.04
+		var relax_club := (fwd * 0.42 + Vector3.DOWN * 0.86 - side * 0.28).normalized()
+		_hands = _hands.lerp(relax_hands, r) + fwd * 0.12 * sin(PI * r)
+		_cdir = _cdir.slerp(relax_club, r).normalized()
+	elif r > 0.0:
+		_hands = _hands.lerp(pivot + arm_reach * (ball_local - pivot).normalized(), r * 0.5)
+		_cdir = _cdir.slerp((ball_local - pivot).normalized(), r * 0.5)
 	_wrist_l_target = _hands - _cdir * 0.07
 
-	# Feet: planted, toes turned out a little. The trail heel comes up in
-	# the finish and the foot rolls onto its toes.
+	# Feet: planted, toes turned out a little. The trail heel comes up after
+	# impact and the foot rolls onto its toes; the ankle swings up and toward
+	# the lead foot around the ball of the foot.
 	var stance := 0.17 if is_putter else 0.23
 	_foot_l = Vector3(stance, ankle_h, -0.02)
-	_foot_r = Vector3(-stance, ankle_h, -0.02) + Vector3(0.07, 0.09, 0.03) * _finish_k
+	# The trail foot turns about the ball of the foot, which stays planted:
+	# find where the ball is at address, then put the ankle where the
+	# rolled-up, turned foot needs it.
+	var ankle0 := Vector3(-stance, ankle_h, -0.02)
+	var ball_pt := ankle0 + Basis(Vector3.UP, _trail_yaw(0.0)) * _ball_off_r
+	_foot_r = ball_pt - _trail_foot_basis() * _ball_off_r
 
 	# Where the eyes look: at the ball until after impact, then down the
-	# target line.
+	# target line. At address, a glance turns the head to look along the
+	# target line too (golfers turn the head rather than lift it).
 	var head_guess := pivot + Vector3(0, 0.28, 0.05)
 	var to_ball := (ball_local - head_guess).normalized()
-	var follow_k := 0.0
-	if phase == Phase.FOLLOW:
-		follow_k = smoothstep(0.15, 0.6, t)
-	elif phase == Phase.FINISH:
-		follow_k = 1.0
+	# The glance turns the eyes about the (bent-over) spine, so the head
+	# rotates toward the target instead of lifting up.
+	var spine_up := _r_chest * Vector3.UP
+	var glance_dir := Basis(spine_up.normalized(), deg_to_rad(72.0)) * to_ball
+	# After a full swing the eyes follow the ball up into the sky; after a
+	# putt they follow it along the ground toward the hole.
+	var flight := Vector3(0.95, 0.12, 0.3).normalized()
 	if is_putter:
-		follow_k *= 0.0
-	_look = to_ball.lerp(Vector3(0.95, 0.12, 0.3).normalized(), follow_k).normalized()
+		flight = glance_dir.normalized()
+	_look = to_ball.slerp(glance_dir.normalized(), _glance)
+	_look = _look.lerp(flight, b_look_target).normalized()
 
 	_solve()
 	_place_club()
@@ -503,6 +995,10 @@ func _solve() -> void:
 			out = Transform3D(Basis(q) * rest_global[i].basis, carried.origin)
 		elif finger_curl.has(i):
 			out = G[p] * Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), finger_curl[i]), rest_local[i].origin)
+		elif _toe_r.has(i):
+			# The toes stay flat on the ground while the heel is up, so the
+			# shoe bends at the ball of the foot.
+			out = Transform3D(Basis(Vector3.UP, _trail_yaw(_heel_k())) * rest_global[i].basis, carried.origin)
 		else:
 			match nm:
 				"neck01":
@@ -513,6 +1009,7 @@ func _solve() -> void:
 				"head":
 					out = Transform3D(_face_basis(_look) * rest_global[i].basis, carried.origin)
 				"upperarm01.L":
+					debug_reach = carried.origin.distance_to(_wrist_l_target) - (len_upper_arm + len_forearm)
 					lead_elbow = _ik(carried.origin, _wrist_l_target, len_upper_arm, len_forearm,
 						Vector3.DOWN * 0.6 + _r_chest * Vector3(0.5, 0.0, -0.4))
 					out = _aim(carried, lead_elbow)
@@ -538,14 +1035,16 @@ func _solve() -> void:
 				"wrist.R":
 					out = _aim_dir(carried, _cdir, 0.35)
 				"upperleg01.L":
-					knee_l = _ik(carried.origin, _foot_l, len_thigh, len_shin, Vector3(0.25, 0.0, 1.0))
+					# The lead knee kicks in toward the ball in the backswing.
+					knee_l = _ik(carried.origin, _foot_l, len_thigh, len_shin, Vector3(0.25 - 0.75 * b_knee_in, 0.0, 1.0))
 					out = _aim(carried, knee_l)
 				"upperleg02.L":
 					out = _aim(carried, knee_l)
 				"lowerleg01.L", "lowerleg02.L":
 					out = _aim(carried, _foot_l)
 				"upperleg01.R":
-					knee_r = _ik(carried.origin, _foot_r, len_thigh, len_shin, Vector3(-0.25 + _finish_k * 0.9, 0.0, 1.0))
+					# In the finish the trail knee points at the lead knee.
+					knee_r = _ik(carried.origin, _foot_r, len_thigh, len_shin, Vector3(-0.25 + _heel_k() * 0.9, 0.0, 1.0))
 					out = _aim(carried, knee_r)
 				"upperleg02.R":
 					out = _aim(carried, knee_r)
@@ -554,12 +1053,30 @@ func _solve() -> void:
 				"foot.L":
 					out = Transform3D(Basis(Vector3.UP, 0.32) * rest_global[i].basis, carried.origin)
 				"foot.R":
-					var roll := Basis(Vector3(1, 0, 0), 1.0 * _finish_k)
-					out = Transform3D(Basis(Vector3.UP, -0.15 - 0.7 * _finish_k) * roll * rest_global[i].basis, carried.origin)
+					# Heel up, toe down: the foot rolls forward onto the ball of the
+					# foot and the toe turns to point toward the target.
+					out = Transform3D(_trail_foot_basis() * rest_global[i].basis, carried.origin)
 		G[i] = out
 		var local := out if p < 0 else G[p].affine_inverse() * out
 		sk.set_bone_pose_position(i, local.origin)
 		sk.set_bone_pose_rotation(i, local.basis.get_rotation_quaternion())
+
+
+## Trail heel lift, eased so the foot peels off the ground smoothly.
+func _heel_k() -> float:
+	return smoothstep(0.0, 1.0, b_heel)
+
+
+## Which way the trail foot points: turned out a little at address, toward
+## the target once the heel is up.
+func _trail_yaw(hk: float) -> float:
+	return -0.15 - 0.7 * hk
+
+
+## Rotation of the trail foot: rolled forward onto its toes, then turned.
+func _trail_foot_basis() -> Basis:
+	var hk := _heel_k()
+	return Basis(Vector3.UP, _trail_yaw(hk)) * Basis(Vector3(1, 0, 0), 1.05 * hk)
 
 
 ## Basis for the head looking along `f`: +Z forward, +X to his left.

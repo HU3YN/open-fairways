@@ -23,7 +23,7 @@ var solid_crown := PackedByteArray() # 1 = solid (cactus) instead of leaves
 var hash_cells := {}                 # Vector2i -> Array[int] (crowns), negative = trunk index-1
 const HASH := 12.0
 
-var quality := 1  # 0 = balanced, 1 = high
+var quality := 1  # 0 = balanced, 1 = high, 2 = ultra
 
 
 static func create(p_layout: HoleLayout, p_quality: int) -> HoleWorld:
@@ -97,6 +97,7 @@ func _build_ground() -> void:
 	terrain_mat.set_shader_parameter("waste_col", wc)
 	terrain_mat.set_shader_parameter("noise_tex", Textures.noise_tex)
 	terrain_mat.set_shader_parameter("detail_nm", Textures.detail_nm)
+	_cloud_params(terrain_mat)
 
 	for mesh in terrain.build_chunks():
 		var mi := MeshInstance3D.new()
@@ -190,6 +191,7 @@ func _build_trees() -> void:
 	foliage_mat.shader = load("res://shaders/foliage.gdshader")
 	Textures.ensure()
 	foliage_mat.set_shader_parameter("leaf_tex", Textures.leaf_tex)
+	_cloud_params(foliage_mat)
 	var leaf: Color = theme["leaf"]
 	var bark: Color = theme["bark"]
 	# Group placements by (type, variant) so each group is one MultiMesh.
@@ -209,7 +211,7 @@ func _build_trees() -> void:
 	if outer_dens > 0.0:
 		var types: Array = theme["tree_types"]
 		var b := layout.bbox.grow(260.0)
-		var step := 10.0 if quality == 1 else 14.0
+		var step: float = [14.0, 10.0, 8.0][clampi(quality, 0, 2)]
 		var x := b.position.x
 		while x < b.end.x:
 			var z := b.position.y
@@ -253,7 +255,7 @@ func _build_trees() -> void:
 		mmi.multimesh = mm
 		mmi.material_override = foliage_mat
 		if parts[2] == "lo":
-			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality == 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 
 
@@ -314,7 +316,7 @@ func _grass_clump() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
-	for b in 9:
+	for b in (9 if quality == 0 else 12):
 		var ang := rng.randf() * TAU
 		var off := Vector3(rng.randf_range(-0.35, 0.35), 0.0, rng.randf_range(-0.35, 0.35))
 		var h := rng.randf_range(0.18, 0.38)
@@ -345,16 +347,25 @@ func _build_grass() -> void:
 	var gt: Color = theme["grass_tip"]
 	grass_mat.set_shader_parameter("base_col", gb)
 	grass_mat.set_shader_parameter("tip_col", gt)
+	_cloud_params(grass_mat)
+	# Blades shrink away between these distances (further on better settings).
+	grass_mat.set_shader_parameter("fade_start", [45.0, 70.0, 110.0][clampi(quality, 0, 2)])
+	grass_mat.set_shader_parameter("fade_end", [85.0, 130.0, 190.0][clampi(quality, 0, 2)])
 	var density: float = theme["grass"]
-	var spacing := 1.05 if quality == 1 else 1.6
+	var q := clampi(quality, 0, 2)
+	var spacing: float = [1.6, 1.05, 0.8][q]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = layout.rng.seed + 77
-	var xforms: Array[Transform3D] = []
-	var tints := PackedFloat32Array()
+	# Grass is split into square chunks so the GPU only draws the chunks in
+	# view, and far chunks fade out. That is what lets High and Ultra afford
+	# far more blades than one big batch would.
+	const CHUNK := 40.0
+	var chunks := {}
+	var count := 0
 	var b := layout.bbox
-	var max_count := 140000 if quality == 1 else 50000
+	var max_count: int = [50000, 140000, 220000][q]
 	var z := b.position.y
-	while z < b.end.y and xforms.size() < max_count:
+	while z < b.end.y and count < max_count:
 		var x := b.position.x
 		while x < b.end.x:
 			var px := x + rng.randf_range(0.0, spacing)
@@ -374,25 +385,39 @@ func _build_grass() -> void:
 			if n.y < 0.75:
 				continue
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.0, rng.randf_range(0.75, 1.35), 1.0) * rng.randf_range(0.8, 1.2))
-			xforms.append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
-			tints.append(rng.randf_range(0.82, 1.12))
+			var key := Vector2i(floori(px / CHUNK), floori(pz / CHUNK))
+			if not chunks.has(key):
+				chunks[key] = [[], PackedFloat32Array()]
+			chunks[key][0].append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
+			# Tint follows the same patch noise, so colour comes in clumps
+			# rather than as random speckle.
+			chunks[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
+			count += 1
 		z += spacing
-	if xforms.is_empty():
+	if chunks.is_empty():
 		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = _grass_clump()
-	mm.instance_count = xforms.size()
-	for i in xforms.size():
-		mm.set_instance_transform(i, xforms[i])
-		var t := tints[i]
-		mm.set_instance_color(i, Color(t, t, t * 0.95))
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = grass_mat
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mmi)
+	var clump := _grass_clump()
+	var view_end: float = [90.0, 150.0, 210.0][q]
+	for key in chunks:
+		var xforms: Array = chunks[key][0]
+		var tints: PackedFloat32Array = chunks[key][1]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = clump
+		mm.instance_count = xforms.size()
+		for i in xforms.size():
+			mm.set_instance_transform(i, xforms[i])
+			var t := tints[i]
+			mm.set_instance_color(i, Color(t, t, t * 0.95))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = grass_mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = view_end
+		mmi.visibility_range_end_margin = 25.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		add_child(mmi)
 
 
 # ---------------------------------------------------------------------------
@@ -404,33 +429,33 @@ func _build_flag() -> void:
 	var py := terrain.height(layout.pin.x, layout.pin.y)
 	flag_root.position = Vector3(layout.pin.x, py, layout.pin.y)
 	add_child(flag_root)
-	var pole := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.0127
-	cm.bottom_radius = 0.0127
-	cm.height = 2.4
-	cm.radial_segments = 8
-	pole.mesh = cm
-	pole.position.y = 1.2 - 0.1
-	var pm := StandardMaterial3D.new()
-	pm.albedo_color = Color(0.95, 0.95, 0.92)
-	pm.roughness = 0.5
-	pole.material_override = pm
-	flag_root.add_child(pole)
+	# Modelled flagstick (stays visible from the tee) with the cloth hung
+	# between its two clips.
+	flag_root.add_child(Props.flagstick())
 	var cloth := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(0.56, 0.38)
+	var ch := Props.FLAG_TOP - Props.FLAG_BOTTOM
+	plane.size = Vector2(ch * 1.45, ch)
 	plane.subdivide_width = 14
 	plane.subdivide_depth = 4
 	plane.orientation = PlaneMesh.FACE_Z
 	cloth.mesh = plane
-	cloth.position = Vector3(0.28, 2.05, 0.0)
+	cloth.position = Vector3(ch * 1.45 * 0.5 + 0.012, (Props.FLAG_TOP + Props.FLAG_BOTTOM) * 0.5, 0.0)
 	flag_mat = ShaderMaterial.new()
 	flag_mat.shader = load("res://shaders/flag.gdshader")
 	var fc: Color = theme["flag"]
 	flag_mat.set_shader_parameter("flag_col", fc)
 	cloth.material_override = flag_mat
 	flag_root.add_child(cloth)
+	# The cup: a modelled hole that sits flush on the green, tilted to the
+	# slope. It replaces the painted circle in the ground shader.
+	var cup := Props.cup(theme["green"])
+	var n := terrain.normal(layout.pin.x, layout.pin.y)
+	var up := n.normalized()
+	var side := up.cross(Vector3.FORWARD).normalized()
+	cup.transform = Transform3D(Basis(side, up, side.cross(up)), Vector3(layout.pin.x, py + 0.001, layout.pin.y))
+	add_child(cup)
+	terrain_mat.set_shader_parameter("draw_cup", false)
 
 
 func _build_tee_markers() -> void:
@@ -438,19 +463,63 @@ func _build_tee_markers() -> void:
 	var r := HoleLayout.right_of(d)
 	var front := layout.tee_pos + d * 1.5
 	var fc: Color = theme["flag"]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = fc
-	mat.roughness = 0.45
-	for side in [-1.0, 1.0]:
-		var p: Vector2 = front + r * side * 3.6
-		var m := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.09
-		sm.height = 0.18
-		m.mesh = sm
-		m.material_override = mat
-		m.position = Vector3(p.x, terrain.height(p.x, p.y) + 0.06, p.y)
+	for sd in [-1.0, 1.0]:
+		var p: Vector2 = front + r * sd * 3.6
+		var m := Props.tee_marker(fc)
+		m.position = Vector3(p.x, terrain.height(p.x, p.y), p.y)
 		add_child(m)
+	_build_course_furniture(d, r)
+
+
+## Yardage posts along the fairway edge (distance to the middle of the
+## green), plus a bench and ball washer beside the tee.
+func _build_course_furniture(d: Vector2, r: Vector2) -> void:
+	var total := layout.route_cum[layout.route_cum.size() - 1]
+	for yd in [100, 150, 200]:
+		var want: float = yd * 0.9144
+		# Walk back from the green until the route is that far from it.
+		var s := total
+		while s > 0.0 and layout.route_point(s).distance_to(layout.green_c) < want:
+			s -= 1.0
+		if s < 60.0:
+			continue
+		var c := layout.route_point(s)
+		var rd := HoleLayout.right_of(layout.route_dir(s))
+		# Step out to just past the fairway edge on the right side.
+		var p := c
+		var off := 0.0
+		while off < 40.0 and layout.fairway_sdf(c + rd * off) < 1.2:
+			off += 0.5
+		p = c + rd * off
+		if off >= 40.0 or terrain.surface_cell(p.x, p.y) != HoleLayout.Surf.ROUGH or _near_tree(p, 2.5):
+			continue
+		var post := Props.yardage_marker(yd)
+		var y := terrain.height(p.x, p.y)
+		# Number faces back toward the tee.
+		var back := -layout.route_dir(s)
+		post.transform = Transform3D(Basis.looking_at(-Vector3(back.x, 0.0, back.y)), Vector3(p.x, y, p.y))
+		add_child(post)
+
+	# Bench and ball washer on the left of the tee, facing it.
+	var tc := Vector2(layout.tee_box.x, layout.tee_box.y)
+	var spot := tc - r * (layout.tee_box.z + 4.5) - d * 2.0
+	if terrain.surface_cell(spot.x, spot.y) == HoleLayout.Surf.ROUGH and terrain.normal(spot.x, spot.y).y > 0.93 and not _near_tree(spot, 2.5):
+		var to_tee := (tc - spot).normalized()
+		var bench := Props.bench()
+		bench.transform = Transform3D(Basis.looking_at(-Vector3(to_tee.x, 0.0, to_tee.y)), Vector3(spot.x, terrain.height(spot.x, spot.y), spot.y))
+		add_child(bench)
+		var wp := spot + d * 2.4
+		var washer := Props.ball_washer()
+		washer.transform = Transform3D(Basis.looking_at(-Vector3(to_tee.x, 0.0, to_tee.y)), Vector3(wp.x, terrain.height(wp.x, wp.y), wp.y))
+		add_child(washer)
+
+
+func _near_tree(p: Vector2, r: float) -> bool:
+	for t in layout.trees:
+		var tp: Vector2 = t["pos"]
+		if tp.distance_to(p) < r + 1.5 * float(t.get("scale", 1.0)):
+			return true
+	return false
 
 
 func _build_scenery() -> void:
@@ -550,8 +619,20 @@ func _mesa_mesh(rng: RandomNumberGenerator, radius: float, height: float, col: C
 # Runtime updates
 # ---------------------------------------------------------------------------
 
+## Cloud shadows: same texture and drift on every surface so they line up.
+func _cloud_params(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("cloud_shadow_tex", Textures.cloud_tex)
+	mat.set_shader_parameter("cloud_shadow_amount", float(theme.get("clouds", 0.3)))
+
+
 func set_wind(dir: Vector2, mph: float) -> void:
 	var strength := clampf(mph / 15.0, 0.0, 1.2)
+	# Clouds drift with the wind (they move faster than the breeze on the
+	# ground, so give them a head start).
+	var vel := dir.normalized() * (1.5 + mph * 0.35) if dir.length() > 0.01 else Vector2(1.2, 0.5)
+	for m in [terrain_mat, foliage_mat, grass_mat]:
+		if m:
+			m.set_shader_parameter("cloud_shadow_vel", vel)
 	foliage_mat.set_shader_parameter("wind_dir", dir)
 	foliage_mat.set_shader_parameter("wind_strength", strength)
 	if grass_mat:

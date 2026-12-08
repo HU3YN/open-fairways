@@ -6,7 +6,7 @@ var cam: Camera3D
 var world: HoleWorld
 var views: Array = []
 var vi := 0
-var out_dir := "/tmp/shots"
+var out_dir := OS.get_environment("SHOT_DIR") if OS.has_environment("SHOT_DIR") else "/tmp/shots"
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -17,9 +17,11 @@ func _init() -> void:
 	if args.size() > 3 and args[3] == "nograss":
 		lay.theme["grass"] = 0.0
 	var t0 := Time.get_ticks_msec()
-	world = HoleWorld.create(lay, 1)
+	var q := int(OS.get_environment("SHOT_Q")) if OS.has_environment("SHOT_Q") else 1
+	RenderingServer.directional_shadow_atlas_set_size(8192 if q >= 2 else 4096, true)
+	world = HoleWorld.create(lay, q)
 	print("built in ", Time.get_ticks_msec() - t0, " ms")
-	var we := WorldEnv.create(lay.theme, 1)
+	var we := WorldEnv.create(lay.theme, q)
 	root.add_child(we)
 	if args.size() > 3 and args[3] == "noshadow":
 		we.sun.shadow_enabled = false

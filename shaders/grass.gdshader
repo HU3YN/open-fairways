@@ -11,8 +11,13 @@ uniform float wind_strength = 0.4;
 uniform float fade_start = 45.0;
 uniform float fade_end = 85.0;
 
+#include "res://shaders/cloud_shadow.gdshaderinc"
+
+varying vec3 gwpos;
+
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	gwpos = wp;
 	float h = UV.y;
 	float d = length(wp - CAMERA_POSITION_WORLD);
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
@@ -27,11 +32,17 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 c = mix(base_col, tip_col, UV.y) * COLOR.rgb;
+	// Base to tip colour, with the roots darkened (they sit in the shade of
+	// the rest of the clump) and a slightly bleached tip.
+	vec3 c = mix(base_col, tip_col, smoothstep(0.0, 1.0, UV.y)) * COLOR.rgb;
+	c *= mix(0.45, 1.0, smoothstep(0.0, 0.55, UV.y));
+	c = mix(c, c * vec3(1.06, 1.04, 0.9), smoothstep(0.8, 1.0, UV.y) * 0.35);
+	c *= cloud_light(gwpos);
 	ALBEDO = c;
-	ROUGHNESS = 0.88;
-	SPECULAR = 0.2;
-	BACKLIGHT = c * 0.4;
+	ROUGHNESS = 0.82;
+	SPECULAR = 0.25;
+	// Thin blades glow when the sun is behind them.
+	BACKLIGHT = c * 0.65;
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}

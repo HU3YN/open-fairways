@@ -28,7 +28,7 @@ right of the file view). More pictures are in [`screenshots/`](screenshots).
 Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
 
-If it runs slowly, choose Graphics: Balanced on the start screen.
+Graphics has three levels. Ultra (best on a strong graphics card) adds bounced light, longer and sharper shadows, smoother edges and the densest grass. High is the middle ground. If it runs slowly, choose Balanced.
 
 ### Linux
 
@@ -56,7 +56,7 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 
 ### The swing
 
-The power bar stands upright on the left of the screen.
+The power bar stands upright just right of the middle of the screen, so you can watch it and still see down the fairway.
 
 1. Click once. The golfer starts his backswing and a marker climbs the bar.
 2. Click again to lock the power. The faint flag mark shows the power that

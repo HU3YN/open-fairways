@@ -24,3 +24,13 @@ Fonts: Barlow and Barlow Condensed, by The Barlow Project Authors
   See fonts/OFL.txt (Barlow-font-OFL.txt in the Windows zip).
 
 No music, art, names or course layouts from any other game are used.
+
+Course props (tee markers, flagstick, cup, yardage posts, bench, ball
+washer, sprinkler covers): modelled for this game in Blender by
+tools/blender_props.py; materials and the hole shader are in scripts/props.gd.
+
+Golfer eyes: MakeHuman's high-poly eye mesh and brown eye texture (recoloured
+by tools/build_golfer.py), by the MakeHuman Team, CC0 1.0 Universal. The
+golfer's shoes, belt, collar, cap brim and the skin, knit, twill, leather and
+hair detail textures (assets/golfer/*_n.png) are made for this game by
+tools/build_golfer.py.

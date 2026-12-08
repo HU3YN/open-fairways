@@ -74,5 +74,8 @@ void fragment() {
 	ROUGHNESS = mix(0.06, 0.6, foam);
 	METALLIC = 0.0;
 	SPECULAR = 0.6;
-	ALPHA = clamp(mix(0.65, 1.0, deep) + foam, 0.0, 1.0);
+	// Fresnel: looking across the water at a low angle it turns into a
+	// mirror of the sky, looking straight down you see into it.
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	ALPHA = clamp(mix(0.65, 1.0, deep) + foam + fres * 0.45, 0.0, 1.0);
 }

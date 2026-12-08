@@ -111,7 +111,12 @@ func _ready() -> void:
 	golfer.impact.connect(_on_impact)
 	env = WorldEnv.create(theme, quality)
 	add_child(env)
-	get_viewport().msaa_3d = Viewport.MSAA_4X if quality == 1 else Viewport.MSAA_2X
+	# Edge smoothing: 4x MSAA on High and Ultra; Ultra also smooths the thin
+	# grass blades and leaf edges with alpha-to-coverage style screen AA.
+	get_viewport().msaa_3d = Viewport.MSAA_4X if quality >= 1 else Viewport.MSAA_2X
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if quality >= 2 else Viewport.SCREEN_SPACE_AA_DISABLED
+	# Sharper sun shadows on Ultra (bigger shadow map).
+	RenderingServer.directional_shadow_atlas_set_size(8192 if quality >= 2 else 4096, true)
 	sfx.set_ambience(theme["ambience"])
 	start_round()
 
