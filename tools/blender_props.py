@@ -135,7 +135,7 @@ def lathe(name, profile, segments=32, angle_deg=40.0):
     return obj
 
 
-def rbox(name, sx, sy, sz, loc=(0, 0, 0), bevel=0.005, segs=2, mat="Wood", rot=(0, 0, 0)):
+def rbox(name, sx, sy, sz, loc=(0, 0, 0), bevel=0.005, segs=3, mat="Wood", rot=(0, 0, 0)):
     """A box sx * sy * sz (metres) with rounded edges, centred on loc."""
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0))
     o = bpy.context.active_object
@@ -157,7 +157,7 @@ def rbox(name, sx, sy, sz, loc=(0, 0, 0), bevel=0.005, segs=2, mat="Wood", rot=(
     return o
 
 
-def cyl(name, r, z0, z1, mat, segments=16):
+def cyl(name, r, z0, z1, mat, segments=24):
     """A simple upright tube from height z0 to z1 with slightly rounded ends."""
     prof = [(0.0, z0, mat), (r * 0.9, z0, mat), (r, z0 + 0.002, mat),
             (r, z1 - 0.002, mat), (r * 0.9, z1, mat), (0.0, z1, mat)]
@@ -228,7 +228,7 @@ def tee_marker():
             p.append((r2 - 0.003, z2 + 0.0012, "Paint"))
             p.append((r2 - 0.0005, z2 + 0.002, "Paint"))
     p[-1] = (0.0, z0 + H, "Paint")
-    return lathe("TeeMarker", p, segments=40, angle_deg=50.0)
+    return lathe("TeeMarker", p, segments=56, angle_deg=50.0)
 
 
 # ---------------------------------------------------------------------------
@@ -257,13 +257,13 @@ def flagstick():
     ]
     p += arc(0.0, 2.122, 0.0082, 0.008, -10, 90, 4, "Dark")[0:]
     p[-1] = (0.0, 2.13, "Dark")
-    pole = lathe("Flagstick_pole", p, segments=12, angle_deg=50.0)
+    pole = lathe("Flagstick_pole", p, segments=16, angle_deg=50.0)
     parts = [pole]
     for i, z in enumerate((FLAG_TOP - 0.006, FLAG_BOTTOM)):
         clip = lathe("clip%d" % i, [
             (0.0, z - 0.004, "Dark"), (0.0078, z - 0.004, "Dark"),
             (0.0085, z, "Dark"), (0.0078, z + 0.004, "Dark"), (0.0, z + 0.004, "Dark"),
-        ], segments=12)
+        ], segments=16)
         parts.append(clip)
     return join(parts, "Flagstick")
 
@@ -300,7 +300,7 @@ def cup():
 
 def yardage_post():
     w = 0.1
-    post = rbox("YP_post", w, w, 0.38, loc=(0, 0, 0.09), bevel=0.012, segs=3, mat="Paint")
+    post = rbox("YP_post", w, w, 0.38, loc=(0, 0, 0.09), bevel=0.012, segs=4, mat="Paint")
     # Slope the top: front edge lower than the back, so it faces up the fairway.
     bm = bmesh.new()
     bm.from_mesh(post.data)
@@ -309,9 +309,9 @@ def yardage_post():
             v.co.z += (v.co.y / w) * 0.05   # back (+Y) higher, front (-Y) lower
     bm.to_mesh(post.data)
     bm.free()
-    plate = rbox("YP_plate", 0.084, 0.008, 0.1, loc=(0, -w * 0.5 - 0.002, 0.18), bevel=0.004, segs=2, mat="Plate")
+    plate = rbox("YP_plate", 0.084, 0.008, 0.1, loc=(0, -w * 0.5 - 0.002, 0.18), bevel=0.004, segs=3, mat="Plate")
     # A dark band at the ground line, like a concrete footing collar.
-    collar = rbox("YP_collar", w + 0.02, w + 0.02, 0.03, loc=(0, 0, 0.0), bevel=0.008, segs=2, mat="Dark")
+    collar = rbox("YP_collar", w + 0.02, w + 0.02, 0.03, loc=(0, 0, 0.0), bevel=0.008, segs=3, mat="Dark")
     return join([post, plate, collar], "YardagePost")
 
 
@@ -326,21 +326,21 @@ def bench():
     parts = []
     # Seat slats (run along X), slightly spaced, seat height 0.45 m.
     for i, y in enumerate((-0.2, -0.11, -0.02, 0.07)):
-        parts.append(rbox("seat%d" % i, L, 0.072, 0.03, loc=(0, y, 0.445), bevel=0.007, segs=2))
+        parts.append(rbox("seat%d" % i, L, 0.072, 0.03, loc=(0, y, 0.445), bevel=0.007, segs=3))
     # Back slats, leaning back by 15 degrees.
     for i, z in enumerate((0.62, 0.75)):
         lean = (z - 0.47) * math.tan(math.radians(15))
-        parts.append(rbox("back%d" % i, L, 0.028, 0.095, loc=(0, 0.075 + lean, z), bevel=0.008, segs=2, rot=(-15, 0, 0)))
+        parts.append(rbox("back%d" % i, L, 0.028, 0.095, loc=(0, 0.075 + lean, z), bevel=0.008, segs=3, rot=(-15, 0, 0)))
     # End frames: front leg, back leg that carries on up as the back support,
     # a seat rail and an arm rest.
     for side in (-1.0, 1.0):
         x = side * (L * 0.5 - 0.12)
-        parts.append(rbox("legF", 0.05, 0.05, 0.43, loc=(x, -0.18, 0.215), bevel=0.01, segs=2, mat="Iron", rot=(-4, 0, 0)))
-        parts.append(rbox("legB", 0.05, 0.05, 0.86, loc=(x, 0.12, 0.43), bevel=0.01, segs=2, mat="Iron", rot=(-12, 0, 0)))
-        parts.append(rbox("rail", 0.05, 0.38, 0.04, loc=(x, -0.06, 0.41), bevel=0.008, segs=2, mat="Iron"))
-        parts.append(rbox("foot", 0.07, 0.4, 0.025, loc=(x, -0.03, 0.0125), bevel=0.008, segs=2, mat="Iron"))
-        parts.append(rbox("arm", 0.06, 0.42, 0.03, loc=(x + side * 0.02, -0.04, 0.66), bevel=0.012, segs=2, mat="Iron"))
-        parts.append(rbox("armpost", 0.035, 0.035, 0.2, loc=(x + side * 0.02, -0.2, 0.56), bevel=0.008, segs=2, mat="Iron"))
+        parts.append(rbox("legF", 0.05, 0.05, 0.43, loc=(x, -0.18, 0.215), bevel=0.01, segs=3, mat="Iron", rot=(-4, 0, 0)))
+        parts.append(rbox("legB", 0.05, 0.05, 0.86, loc=(x, 0.12, 0.43), bevel=0.01, segs=3, mat="Iron", rot=(-12, 0, 0)))
+        parts.append(rbox("rail", 0.05, 0.38, 0.04, loc=(x, -0.06, 0.41), bevel=0.008, segs=3, mat="Iron"))
+        parts.append(rbox("foot", 0.07, 0.4, 0.025, loc=(x, -0.03, 0.0125), bevel=0.008, segs=3, mat="Iron"))
+        parts.append(rbox("arm", 0.06, 0.42, 0.03, loc=(x + side * 0.02, -0.04, 0.66), bevel=0.012, segs=3, mat="Iron"))
+        parts.append(rbox("armpost", 0.035, 0.035, 0.2, loc=(x + side * 0.02, -0.2, 0.56), bevel=0.008, segs=3, mat="Iron"))
     return join(parts, "Bench")
 
 
@@ -354,8 +354,8 @@ def ball_washer():
     parts = []
     parts.append(lathe("BW_base", [
         (0.0, 0.0, "Iron"), (0.09, 0.0, "Iron"), (0.092, 0.006, "Iron"),
-        (0.088, 0.012, "Iron"), (0.04, 0.02, "Iron"), (0.0, 0.02, "Iron")], segments=24))
-    parts.append(cyl("BW_post", 0.024, 0.0, 0.86, "Paint", segments=16))
+        (0.088, 0.012, "Iron"), (0.04, 0.02, "Iron"), (0.0, 0.02, "Iron")], segments=40))
+    parts.append(cyl("BW_post", 0.024, 0.0, 0.86, "Paint", segments=28))
     # Housing: a fat, rounded drum, with a dark seam band where the lid sits.
     z0, H, R = 0.84, 0.2, 0.085
     prof = [(0.0, z0, "Paint"), (0.03, z0, "Paint")]
@@ -364,15 +364,15 @@ def ball_washer():
              (R + 0.003, z0 + H * 0.68, "Dark"), (R, z0 + H * 0.70, "Paint")]
     prof += arc(R - 0.025, z0 + H - 0.025, 0.025, 0.025, 0, 90, 4, "Paint")
     prof[-1] = (0.0, z0 + H, "Paint")
-    parts.append(lathe("BW_drum", prof, segments=32, angle_deg=45.0))
+    parts.append(lathe("BW_drum", prof, segments=48, angle_deg=45.0))
     # Plunger rod and a black knob.
-    parts.append(cyl("BW_rod", 0.007, z0 + H - 0.01, z0 + H + 0.1, "Metal", segments=12))
+    parts.append(cyl("BW_rod", 0.007, z0 + H - 0.01, z0 + H + 0.1, "Metal", segments=16))
     knob = lathe("BW_knob", [(0.0, z0 + H + 0.095, "Dark")]
                  + arc(0.0, z0 + H + 0.12, 0.024, 0.025, -80, 80, 8, "Dark")
-                 + [(0.0, z0 + H + 0.145, "Dark")], segments=20)
+                 + [(0.0, z0 + H + 0.145, "Dark")], segments=32)
     parts.append(knob)
     # A small towel hook sticking out the side of the post.
-    parts.append(rbox("BW_hook", 0.07, 0.012, 0.012, loc=(0.055, 0.0, 0.72), bevel=0.004, segs=2, mat="Metal"))
+    parts.append(rbox("BW_hook", 0.07, 0.012, 0.012, loc=(0.055, 0.0, 0.72), bevel=0.004, segs=3, mat="Metal"))
     return join(parts, "BallWasher")
 
 
@@ -386,7 +386,7 @@ def sprinkler():
          (0.054, 0.004, "Dark"), (0.05, 0.005, "Dark"), (0.046, 0.0035, "Plate"),
          (0.024, 0.0035, "Plate"), (0.022, 0.005, "Dark"), (0.019, 0.006, "Dark"),
          (0.0, 0.006, "Dark")]
-    return lathe("Sprinkler", p, segments=32, angle_deg=50.0)
+    return lathe("Sprinkler", p, segments=40, angle_deg=50.0)
 
 
 tee_marker()

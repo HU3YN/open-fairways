@@ -1,0 +1,498 @@
+class_name Caddy
+extends Node3D
+## The player's caddie: stands a few metres behind the golfer with the tour
+## bag beside him, walks to his spot, and reacts to shots (fist pump, claps,
+## head drop).
+##
+## He reuses the golfer's model and skeleton (GolferModel.instantiate()) with
+## his own colours: a dark shirt under a white caddie bib, khaki trousers, a
+## white cap, no glove (see shaders/caddy.gdshader). Like the golfer, there
+## are no animation files: every frame a few target points (where each hand,
+## elbow and foot should be, where to look) are worked out, and each bone is
+## turned the shortest way to point at its target.
+##
+## Usage:
+##     var c := Caddy.new()
+##     add_child(c)
+##     c.setup(world, quality)
+##     c.stand_by(golfer_pos, aim_dir)   # before each shot
+##     c.react("great")                  # after it
+##
+## Local frame: +Z is where he faces, +X is his left, +Y up (same as the
+## golfer model).
+
+const WALK_SPEED := 1.45
+const BAG_SIDE := Vector3(-0.46, 0.0, 0.08)   # bag stands at his right side
+
+var world: HoleWorld
+var quality := 1
+var model: Node3D
+var sk: Skeleton3D
+var bag: Node3D
+
+var rest_local: Array[Transform3D] = []
+var rest_global: Array[Transform3D] = []
+var parent_of := PackedInt32Array()
+var G: Array[Transform3D] = []
+var bi := {}
+var len_upper_arm := 0.27
+var len_forearm := 0.28
+var len_thigh := 0.44
+var len_shin := 0.46
+var ankle_h := 0.1
+var _fingers := {}            # bone index -> base curl
+var _hip_y := 0.99
+
+# Where he is and where he is going.
+var _target := Vector3.ZERO
+var _face_point := Vector3.ZERO
+var _walking := false
+var _walk_t := 0.0
+var _walk_w := 0.0
+var _yaw := 0.0
+var _placed := false
+
+# Gesture after a shot.
+var _gesture := ""
+var _gesture_t := 0.0
+var _idle_t := 0.0
+var look_at_point := Vector3.ZERO   # where he looks (the golfer by default)
+var _look_set := false
+
+static var _shader: Shader
+static var _shader_2s: Shader
+
+
+func setup(p_world: HoleWorld, p_quality: int) -> void:
+	world = p_world
+	quality = p_quality
+	model = GolferModel.instantiate()
+	model.scale = Vector3.ONE * 0.97
+	add_child(model)
+	sk = GolferModel.find_skeleton(model)
+	_recolour()
+	var n := sk.get_bone_count()
+	for i in n:
+		bi[sk.get_bone_name(i)] = i
+		parent_of.append(sk.get_bone_parent(i))
+		rest_local.append(sk.get_bone_rest(i))
+	for i in n:
+		var p := parent_of[i]
+		rest_global.append(rest_local[i] if p < 0 else rest_global[p] * rest_local[i])
+	G.resize(n)
+	len_upper_arm = _rest_pos("upperarm01.L").distance_to(_rest_pos("lowerarm01.L"))
+	len_forearm = _rest_pos("lowerarm01.L").distance_to(_rest_pos("wrist.L"))
+	len_thigh = _rest_pos("upperleg01.L").distance_to(_rest_pos("lowerleg01.L"))
+	len_shin = _rest_pos("lowerleg01.L").distance_to(_rest_pos("foot.L"))
+	ankle_h = _rest_pos("foot.L").y
+	_hip_y = rest_global[0].origin.y
+	for side in ["L", "R"]:
+		for f in range(1, 6):
+			for k in range(1, 4):
+				var nm := "finger%d-%d.%s" % [f, k, side]
+				if bi.has(nm):
+					_fingers[bi[nm]] = f
+	bag = _make_bag()
+	add_child(bag)
+	visible = false
+
+
+## Walk to (or appear at) a spot a few metres behind the golfer, on the side
+## of his back, out of the swing and out of the camera's line down the
+## target, then face him with the bag beside.
+func stand_by(golfer_pos: Vector3, aim_dir: Vector3) -> void:
+	if world == null:
+		return
+	var aim := Vector2(aim_dir.x, aim_dir.z)
+	aim = aim.normalized() if aim.length() > 0.01 else Vector2(0, 1)
+	var right := HoleLayout.right_of(aim)  # the golfer faces this way (toward the ball)
+	var g2 := Vector2(golfer_pos.x, golfer_pos.z)
+	# Candidate spots: [metres toward the golfer's back, metres back along the line].
+	var cands := [[3.1, 0.5], [2.6, 1.4], [3.4, -0.3], [2.0, 2.4], [3.6, 1.2], [2.8, -0.9]]
+	var spot := g2 - right * 3.1 - aim * 0.5
+	for c in cands:
+		var p: Vector2 = g2 - right * float(c[0]) - aim * float(c[1])
+		if _spot_ok(p) and _spot_ok(p + _bag_offset2(p, g2)):
+			spot = p
+			break
+	var y := world.terrain.height(spot.x, spot.y)
+	_target = Vector3(spot.x, y, spot.y)
+	_face_point = golfer_pos
+	if not _look_set:
+		look_at_point = golfer_pos + Vector3(0, 1.0, 0)
+	var dist := Vector2(position.x, position.z).distance_to(spot)
+	if not _placed or dist > 30.0 or not is_inside_tree():
+		position = _target
+		_yaw = _yaw_toward(golfer_pos, _target)
+		_walking = false
+		_walk_w = 0.0
+		_placed = true
+	else:
+		_walking = dist > 0.25
+	visible = true
+	_apply()
+
+
+## Where he looks (defaults to the golfer). Pass the ball in flight to make
+## him follow it.
+func set_focus(p: Vector3) -> void:
+	look_at_point = p
+	_look_set = true
+
+
+## Small gestures after a shot: "great", "birdie", "eagle", "holed" (fist
+## pump), "good", "par", "tee_off" (claps), "miss", "water", "bogey" (head
+## drops, hands on hips), "near_miss" (hands on head).
+func react(kind: String) -> void:
+	match kind:
+		"great", "birdie", "eagle", "holed":
+			_gesture = "pump"
+		"good", "par", "tee_off":
+			_gesture = "clap"
+		"miss", "water", "bogey":
+			_gesture = "drop"
+		"near_miss":
+			_gesture = "head"
+		_:
+			return
+	_gesture_t = 0.0
+
+
+func _process(dt: float) -> void:
+	if not visible or sk == null:
+		return
+	_idle_t += dt
+	if _gesture != "":
+		_gesture_t += dt
+		if _gesture_t > 3.2:
+			_gesture = ""
+	if _walking:
+		var to := _target - position
+		to.y = 0.0
+		var d := to.length()
+		var stepm := minf(d, WALK_SPEED * dt)
+		if d > 0.001:
+			position += to / d * stepm
+			_yaw = lerp_angle(_yaw, atan2(to.x, to.z), 1.0 - exp(-dt * 8.0))
+		position.y = world.terrain.height(position.x, position.z)
+		_walk_t += dt
+		_walk_w = minf(_walk_w + dt * 3.0, 1.0)
+		if d < 0.03:
+			_walking = false
+	else:
+		_walk_w = maxf(_walk_w - dt * 3.0, 0.0)
+		_yaw = lerp_angle(_yaw, _yaw_toward(_face_point, position), 1.0 - exp(-dt * 4.0))
+	_apply()
+
+
+func _yaw_toward(p: Vector3, from: Vector3) -> float:
+	var d := Vector2(p.x - from.x, p.z - from.z)
+	return atan2(d.x, d.y) if d.length() > 0.01 else _yaw
+
+
+func _spot_ok(p: Vector2) -> bool:
+	var s := world.terrain.surface_cell(p.x, p.y)
+	if s == HoleLayout.Surf.WATER or s == HoleLayout.Surf.SAND or s == HoleLayout.Surf.GREEN:
+		return false
+	if world.terrain.normal(p.x, p.y).y < 0.85:
+		return false
+	for t in world.trunks:
+		if Vector2(t.x, t.z).distance_to(p) < t.w + 0.7:
+			return false
+	return true
+
+
+func _bag_offset2(p: Vector2, g2: Vector2) -> Vector2:
+	# His left (+X) on the ground is (f.y, -f.x) when he faces f.
+	var f := (g2 - p).normalized()
+	return Vector2(f.y, -f.x) * BAG_SIDE.x
+
+
+# ---------------------------------------------------------------------------
+# Look
+# ---------------------------------------------------------------------------
+
+func _rest_pos(name: String) -> Vector3:
+	return rest_global[bi[name]].origin
+
+
+static func _get_shader(two_sided: bool) -> Shader:
+	if _shader == null:
+		var base: Shader = load("res://shaders/caddy.gdshader")
+		_shader = base
+		_shader_2s = Shader.new()
+		_shader_2s.code = base.code.replace("cull_back", "cull_disabled")
+	return _shader_2s if two_sided else _shader
+
+
+func _recolour() -> void:
+	var mi := GolferModel.find_mesh(model)
+	if mi == null:
+		return
+	for s in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(s)
+		var name: String = src.resource_name if src else ""
+		var m := GolferModel.material_for(name)
+		# Copy the golfer's settings onto the caddie shader.
+		var params := {}
+		for u in m.shader.get_shader_uniform_list():
+			var un: String = u["name"]
+			params[un] = m.get_shader_parameter(un)
+		var cm := ShaderMaterial.new()
+		cm.shader = _get_shader(name in ["Shirt", "Trousers", "Cap"])
+		for k in params:
+			if params[k] != null:
+				cm.set_shader_parameter(k, params[k])
+		match name:
+			"Shirt":
+				cm.set_shader_parameter("tint", Color(0.1, 0.14, 0.24))
+				cm.set_shader_parameter("tint_mix", 1.0)
+				cm.set_shader_parameter("bib", true)
+			"Trousers":
+				cm.set_shader_parameter("tint", Color(0.66, 0.58, 0.43))
+				cm.set_shader_parameter("tint_mix", 1.0)
+			"Cap":
+				cm.set_shader_parameter("tint", Color(0.94, 0.94, 0.91))
+				cm.set_shader_parameter("tint_mix", 0.92)
+			"Glove":
+				# No glove: the gloved hand gets a skin colour.
+				cm.set_shader_parameter("tint", Color(0.78, 0.58, 0.45))
+				cm.set_shader_parameter("tint_mix", 1.0)
+				cm.set_shader_parameter("roughness_base", 0.55)
+			"Skin":
+				cm.set_shader_parameter("color_mul", Vector3(0.88, 0.84, 0.8))
+			"Hair":
+				cm.set_shader_parameter("color_mul", Vector3(1.9, 1.85, 1.8))
+			"Shoes":
+				cm.set_shader_parameter("tint", Color(0.2, 0.15, 0.1))
+				cm.set_shader_parameter("tint_mix", 0.85)
+		mi.set_surface_override_material(s, cm)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
+func _make_bag() -> Node3D:
+	var root := Node3D.new()
+	root.name = "Bag"
+	var mi := MeshInstance3D.new()
+	mi.mesh = Gallery.mesh("GolfBag")
+	root.add_child(mi)
+	return root
+
+
+# ---------------------------------------------------------------------------
+# Pose
+# ---------------------------------------------------------------------------
+
+func _apply() -> void:
+	rotation = Vector3(0, _yaw, 0)
+	var t := _idle_t
+	var w := _walk_w
+	var ph := _walk_t * 5.6
+	var swing := sin(ph) * w
+	# Pelvis: a little sway when standing, a bob when walking.
+	var pelvis := Vector3(0.012 * sin(t * 0.5) * (1.0 - w), _hip_y - 0.012 - 0.025 * absf(sin(ph)) * w, 0.0)
+	var torso_turn := 0.0
+	# Feet: planted, or stepping.
+	var stride := 0.26
+	var foot_l := Vector3(0.11, ankle_h, 0.02 + stride * swing)
+	var foot_r := Vector3(-0.11, ankle_h, 0.02 - stride * swing)
+	foot_l.y += 0.07 * maxf(cos(ph), 0.0) * w
+	foot_r.y += 0.07 * maxf(-cos(ph), 0.0) * w
+
+	# Arms: relaxed at the sides, right hand resting on the bag.
+	var sh_l := Vector3(0.19, 1.47, 0.02)
+	var sh_r := Vector3(-0.19, 1.47, 0.02)
+	var wr_l := Vector3(0.24, 0.93, 0.06 - 0.12 * swing)
+	var el_l := Vector3(0.24, 1.18, -0.02)
+	var wr_r := Vector3(-0.41, 0.97, 0.06)
+	var el_r := Vector3(-0.33, 1.2, -0.06)
+	var fist_l := 0.2
+	var fist_r := 0.25
+	var head_pitch := 0.0
+	if w > 0.0:
+		# Walking: the bag is on his shoulder, the right hand holds the strap.
+		wr_r = wr_r.lerp(Vector3(-0.2, 1.38, 0.12), w)
+		el_r = el_r.lerp(Vector3(-0.3, 1.12, 0.05), w)
+		wr_l = wr_l.lerp(Vector3(0.24, 0.94, 0.06 - 0.16 * swing), w)
+		fist_r = lerpf(fist_r, 0.9, w)
+	# Gesture blend: in over 0.25 s, out over the last 0.6 s.
+	var gw := 0.0
+	if _gesture != "":
+		gw = smoothstep(0.0, 0.25, _gesture_t) * (1.0 - smoothstep(2.6, 3.2, _gesture_t)) * (1.0 - w)
+	if gw > 0.0:
+		match _gesture:
+			"pump":
+				# Two quick fist pumps with the right hand.
+				var pump := absf(sin(clampf(_gesture_t - 0.2, 0.0, 1.6) * PI * 1.9))
+				wr_r = wr_r.lerp(Vector3(-0.24, 1.32 + 0.22 * pump, 0.3), gw)
+				el_r = el_r.lerp(Vector3(-0.3, 1.13, 0.12), gw)
+				fist_r = lerpf(fist_r, 1.0, gw)
+				head_pitch = lerpf(0.0, -0.12, gw)
+			"clap":
+				var c := 0.5 + 0.5 * sin(_gesture_t * 5.5 * TAU)
+				wr_l = wr_l.lerp(Vector3(0.03 + 0.05 * c, 1.2, 0.3), gw)
+				wr_r = wr_r.lerp(Vector3(-0.03 - 0.05 * c, 1.2, 0.3), gw)
+				el_l = el_l.lerp(Vector3(0.26, 1.12, 0.06), gw)
+				el_r = el_r.lerp(Vector3(-0.26, 1.12, 0.06), gw)
+				fist_l = lerpf(fist_l, 0.05, gw)
+				fist_r = lerpf(fist_r, 0.05, gw)
+			"drop":
+				wr_l = wr_l.lerp(Vector3(0.2, 1.02, -0.02), gw)
+				wr_r = wr_r.lerp(Vector3(-0.2, 1.02, -0.02), gw)
+				el_l = el_l.lerp(Vector3(0.36, 1.18, -0.08), gw)
+				el_r = el_r.lerp(Vector3(-0.36, 1.18, -0.08), gw)
+				head_pitch = lerpf(0.0, 0.55, gw)
+				torso_turn = 0.0
+			"head":
+				wr_l = wr_l.lerp(Vector3(0.08, 1.78, 0.02), gw)
+				wr_r = wr_r.lerp(Vector3(-0.08, 1.78, 0.02), gw)
+				el_l = el_l.lerp(Vector3(0.36, 1.62, 0.03), gw)
+				el_r = el_r.lerp(Vector3(-0.36, 1.62, 0.03), gw)
+				head_pitch = lerpf(0.0, -0.25, gw)
+	# Where to look: the golfer (or what set_focus gave), in his own frame.
+	var look := Vector3(0, -0.2, 1)
+	var lp := to_local(look_at_point) if is_inside_tree() else Vector3(0, 1.2, 3)
+	var head_pos := Vector3(0, 1.65, 0.05)
+	if (lp - head_pos).length() > 0.3:
+		look = (lp - head_pos).normalized()
+	# Keep the head turn human (no owl turns), and add the nod/drop.
+	var yaw := clampf(atan2(look.x, look.z), -1.2, 1.2)
+	var pitch := clampf(asin(clampf(look.y, -1.0, 1.0)), -0.6, 0.5) - head_pitch
+	look = Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+	_solve(pelvis, foot_l, foot_r, el_l, wr_l, el_r, wr_r, look, fist_l, fist_r, torso_turn)
+	_place_bag(w)
+
+
+func _place_bag(w: float) -> void:
+	if bag == null:
+		return
+	# Standing: upright at his right side, leaning a touch. Walking: on the
+	# right shoulder, slanting down behind him.
+	var stand := Transform3D(Basis(Vector3(0, 0, 1), 0.08) * Basis(Vector3.UP, 0.4), BAG_SIDE)
+	var carry := Transform3D(Basis(Vector3(1, 0, 0), -0.95) * Basis(Vector3(0, 0, 1), 0.25) * Basis(Vector3.UP, 1.4), Vector3(-0.24, 0.62, -0.42))
+	var b := stand.basis.get_rotation_quaternion().slerp(carry.basis.get_rotation_quaternion(), w)
+	var tr := Transform3D(Basis(b), stand.origin.lerp(carry.origin, w))
+	if w <= 0.0 and world:
+		# Sit the bag on the ground where it stands.
+		var gp := to_global(BAG_SIDE) if is_inside_tree() else position + BAG_SIDE
+		tr.origin.y = world.terrain.height(gp.x, gp.z) - position.y
+	bag.transform = tr
+
+
+func _solve(pelvis: Vector3, foot_l: Vector3, foot_r: Vector3, el_l: Vector3, wr_l: Vector3, el_r: Vector3, wr_r: Vector3, look: Vector3, fist_l: float, fist_r: float, _turn: float) -> void:
+	var n := sk.get_bone_count()
+	var knee_l := Vector3.ZERO
+	var knee_r := Vector3.ZERO
+	var elbow_l := Vector3.ZERO
+	var elbow_r := Vector3.ZERO
+	var sc := model.scale.x
+	# Targets are in metres for him; the skeleton is in model units (scaled).
+	pelvis /= sc
+	foot_l /= sc
+	foot_r /= sc
+	el_l /= sc
+	wr_l /= sc
+	el_r /= sc
+	wr_r /= sc
+	for i in n:
+		var p := parent_of[i]
+		var carried: Transform3D = rest_local[i] if p < 0 else G[p] * rest_local[i]
+		var nm := sk.get_bone_name(i)
+		var out := carried
+		if i == 0:
+			out = Transform3D(rest_global[0].basis, pelvis)
+		elif _fingers.has(i):
+			var f: int = _fingers[i]
+			var curl := (fist_l if nm.ends_with(".L") else fist_r)
+			var a := (0.25 + 1.15 * curl) * (0.45 if f == 1 else 1.0)
+			out = G[p] * Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), -a), rest_local[i].origin)
+		else:
+			match nm:
+				"neck01":
+					var face := _face_basis(look)
+					var q := Quaternion.IDENTITY.slerp(face.get_rotation_quaternion(), 0.4)
+					out = Transform3D(Basis(q) * carried.basis, carried.origin)
+				"head":
+					out = Transform3D(_face_basis(look) * rest_global[i].basis, carried.origin)
+				"upperarm01.L":
+					elbow_l = _ik(carried.origin, wr_l, len_upper_arm, len_forearm, el_l - carried.origin)
+					out = _aim(carried, elbow_l)
+				"upperarm02.L":
+					out = _aim(carried, elbow_l)
+				"lowerarm01.L", "lowerarm02.L":
+					out = _aim(carried, wr_l)
+				"upperarm01.R":
+					elbow_r = _ik(carried.origin, wr_r, len_upper_arm, len_forearm, el_r - carried.origin)
+					out = _aim(carried, elbow_r)
+				"upperarm02.R":
+					out = _aim(carried, elbow_r)
+				"lowerarm01.R", "lowerarm02.R":
+					out = _aim(carried, wr_r)
+				"wrist.L", "wrist.R":
+					# Hands hang on from the forearm, palms in.
+					var fore := carried.origin - G[p].origin
+					out = _aim_dir(carried, fore, 0.0)
+				"upperleg01.L":
+					knee_l = _ik(carried.origin, foot_l, len_thigh, len_shin, Vector3(0.05, 0.0, 1.0))
+					out = _aim(carried, knee_l)
+				"upperleg02.L":
+					out = _aim(carried, knee_l)
+				"lowerleg01.L", "lowerleg02.L":
+					out = _aim(carried, foot_l)
+				"upperleg01.R":
+					knee_r = _ik(carried.origin, foot_r, len_thigh, len_shin, Vector3(-0.05, 0.0, 1.0))
+					out = _aim(carried, knee_r)
+				"upperleg02.R":
+					out = _aim(carried, knee_r)
+				"lowerleg01.R", "lowerleg02.R":
+					out = _aim(carried, foot_r)
+				"foot.L":
+					out = Transform3D(Basis(Vector3.UP, 0.18) * rest_global[i].basis, carried.origin)
+				"foot.R":
+					out = Transform3D(Basis(Vector3.UP, -0.18) * rest_global[i].basis, carried.origin)
+				_:
+					# Everything else (spine, face, toes) keeps its rest
+					# orientation relative to the world, carried by its parent.
+					if nm.begins_with("spine") or nm.begins_with("clavicle") or nm.begins_with("shoulder") or nm.begins_with("pelvis"):
+						out = Transform3D(rest_global[i].basis, carried.origin)
+		G[i] = out
+		var local := out if p < 0 else G[p].affine_inverse() * out
+		sk.set_bone_pose_position(i, local.origin)
+		sk.set_bone_pose_rotation(i, local.basis.get_rotation_quaternion())
+
+
+static func _face_basis(f: Vector3) -> Basis:
+	var left := Vector3.UP.cross(f).normalized()
+	return Basis(left, f.cross(left).normalized(), f.normalized())
+
+
+static func _aim(carried: Transform3D, target: Vector3) -> Transform3D:
+	return _aim_dir(carried, target - carried.origin, 0.0)
+
+
+static func _aim_dir(carried: Transform3D, dir: Vector3, twist: float) -> Transform3D:
+	var from := carried.basis.y.normalized()
+	var to := dir.normalized()
+	var b := carried.basis
+	if from.dot(to) < 0.9999:
+		var axis := from.cross(to)
+		if axis.length() < 1e-6:
+			axis = carried.basis.x.normalized()
+		b = Basis(axis.normalized(), from.angle_to(to)) * b
+	if twist != 0.0:
+		b = Basis(to, twist) * b
+	return Transform3D(b.orthonormalized(), carried.origin)
+
+
+## Two-bone IK: where the middle joint (elbow, knee) goes. hint points the
+## way it should bend.
+static func _ik(a: Vector3, c: Vector3, l1: float, l2: float, hint: Vector3) -> Vector3:
+	var ac := c - a
+	var dist := clampf(ac.length(), 0.01, l1 + l2 - 0.001)
+	var dir := ac.normalized()
+	var x := (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist)
+	var h := sqrt(maxf(l1 * l1 - x * x, 0.0))
+	var bend := hint - dir * hint.dot(dir)
+	if bend.length() < 1e-4:
+		bend = Vector3.UP.cross(dir)
+	return a + dir * x + bend.normalized() * h

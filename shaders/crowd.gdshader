@@ -1,0 +1,229 @@
+// Tournament spectators (scripts/gallery.gd, meshes from tools/blender_crowd.py).
+//
+// One mesh per kind of person is drawn thousands of times with a MultiMesh.
+// Everything that makes the crowd feel alive happens here, on the GPU,
+// without any per-person script work:
+//
+//  * Colours. Each face's UV.x says what it is (skin, shirt, trousers, hat,
+//    hair, shoes, dark trim, white trim). Each person's INSTANCE_CUSTOM holds
+//    palette numbers for shirt, trousers, hat, skin and hair, so one mesh can
+//    wear many outfits.
+//  * Body parts. Each face's UV.y says which part it belongs to (torso, head,
+//    upper/lower arm and leg, left and right). Parts are turned about their
+//    joints (shoulder, elbow, neck, hip, knee) like a very small skeleton.
+//  * Poses. Every arm pose (clapping, arms up, hands on head, folded arms,
+//    hands on hips...) is four angles: raise forward, raise sideways, elbow
+//    bend and forearm turn-in. They were found with a small fitting script so
+//    the hands land in the right place (clap: hands together in front of the
+//    chest). Poses blend smoothly into each other.
+//  * Reactions. The game sets one reaction (what to do, where it started and
+//    when). Each person starts a little later the further away they are, so
+//    applause and groans ripple outward through the gallery.
+//  * Looking. People turn their body and head toward `focus` (the golfer or
+//    the ball in the air).
+//  * Walking. INSTANCE_CUSTOM.w > 0 swings the legs and arms (the following
+//    gallery); the script moves the person.
+shader_type spatial;
+render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+
+uniform float now = 0.0;               // seconds, set by the script every frame
+uniform vec3 focus = vec3(0.0, 0.0, 100.0);
+uniform float focus_on = 1.0;          // 0 = everyone looks straight ahead
+uniform float body_drop = 0.0;         // seated people sit this much lower (m)
+uniform float body_turn_max = 0.9;     // how far the whole body may turn (rad)
+
+// Reaction: kind mix (x = cheer share, y = clap share, z = groan share,
+// w = hands-to-face share), where and when it started.
+uniform vec4 react_mix = vec4(0.0);
+uniform vec3 react_origin = vec3(0.0);
+uniform float react_time = -100.0;
+uniform float react_dur = 4.0;
+uniform float react_radius = 200.0;    // people further away don't react
+uniform float react_speed = 45.0;      // ripple speed (m/s)
+uniform float react_energy = 1.0;      // how hard they clap / jump
+
+uniform vec3 shirt_pal[16];
+uniform vec3 pants_pal[8];
+uniform vec3 hat_pal[16];
+uniform vec3 skin_pal[6];
+uniform vec3 hair_pal[6];
+
+// Joints for a standing 1.76 m person (left side; the right is mirrored).
+const vec3 SHOULDER = vec3(0.175, 1.43, -0.01);
+const vec3 ELBOW = vec3(0.215, 1.15, -0.02);
+const vec3 HIP = vec3(0.095, 0.93, 0.0);
+const vec3 KNEE = vec3(0.10, 0.51, 0.02);
+const float NECK_Y = 1.52;
+
+varying flat vec3 v_col;
+varying flat float v_rough;
+varying flat float v_rim;
+varying float v_shade;
+
+mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1, 0, 0), vec3(0, c, s), vec3(0, -s, c)); }
+mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0, -s), vec3(0, 1, 0), vec3(s, 0, c)); }
+mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0), vec3(-s, c, 0), vec3(0, 0, 1)); }
+
+float hash1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+
+// Arm poses in degrees: forward raise, sideways raise, elbow bend, forearm turn-in.
+const vec4 P_REST  = vec4(3.0, 4.0, 8.0, 0.0);
+const vec4 P_CLASP = vec4(0.5, -2.0, 45.0, 54.0);
+const vec4 P_FOLD  = vec4(25.0, -8.0, 76.0, 83.0);
+const vec4 P_HIPS  = vec4(-11.0, 37.0, 71.0, 78.0);
+const vec4 P_CLAP  = vec4(18.0, 1.0, 81.0, 40.0);
+const vec4 P_CHEER = vec4(6.0, 162.0, 6.0, -31.0);
+const vec4 P_HEAD  = vec4(9.0, 130.0, 109.0, -85.0);
+const vec4 P_FACE  = vec4(78.0, 18.0, 116.0, 33.0);
+
+void vertex() {
+	// glTF stores V flipped (1 - v), so the part is read from 1 - UV.y.
+	vec2 ids = floor(vec2(UV.x, 1.0 - UV.y) * vec2(8.0, 16.0));
+	int region = int(ids.x);
+	int part = int(ids.y);
+	float seed = INSTANCE_CUSTOM.z;
+	float walk = clamp(INSTANCE_CUSTOM.w, 0.0, 1.0);
+	vec3 origin = MODEL_MATRIX[3].xyz;
+
+	// ---- colours ----------------------------------------------------------
+	float cx = INSTANCE_CUSTOM.x;
+	float cy = INSTANCE_CUSTOM.y;
+	int i_shirt = int(mod(cx, 32.0));
+	int i_pants = int(mod(floor(cx / 32.0), 8.0));
+	int i_hat = int(mod(cy, 32.0));
+	int i_skin = int(mod(floor(cy / 32.0), 8.0));
+	int i_hair = int(mod(floor(cy / 256.0), 8.0));
+	vec3 col = skin_pal[min(i_skin, 5)];
+	float rough = 0.55;
+	float rim = 0.05;
+	if (region == 1) { col = shirt_pal[min(i_shirt, 15)]; rough = 0.85; rim = 0.25; }
+	else if (region == 2) { col = pants_pal[min(i_pants, 7)]; rough = 0.85; rim = 0.2; }
+	else if (region == 3) { col = hat_pal[min(i_hat, 15)]; rough = 0.8; rim = 0.2; }
+	else if (region == 4) { col = hair_pal[min(i_hair, 5)]; rough = 0.6; rim = 0.15; }
+	else if (region == 5) { col = mix(vec3(0.92, 0.91, 0.88), vec3(0.12, 0.1, 0.09), step(0.6, hash1(seed * 13.0))); rough = 0.5; }
+	else if (region == 6) { col = vec3(0.035, 0.032, 0.03); rough = 0.35; }
+	else if (region == 7) { col = vec3(0.9, 0.9, 0.88); rough = 0.85; }
+	v_col = col;
+	v_rough = rough;
+	v_rim = rim;
+	v_shade = COLOR.r;
+
+	// ---- reaction for this person -------------------------------------------
+	float dist_r = length(origin.xz - react_origin.xz);
+	float tr = now - react_time - dist_r / react_speed - hash1(seed * 3.1) * 0.45;
+	float dur = react_dur * (0.8 + 0.4 * hash1(seed * 5.7));
+	float renv = smoothstep(0.0, 0.3, tr) * (1.0 - smoothstep(dur - 0.9, dur, tr));
+	renv *= 1.0 - smoothstep(react_radius * 0.75, react_radius, dist_r);
+	float pick = hash1(seed * 7.77);
+	float w_cheer = step(pick, react_mix.x);
+	float w_clap = step(react_mix.x, pick) * step(pick, react_mix.x + react_mix.y);
+	float w_groan = step(react_mix.x + react_mix.y, pick) * step(pick, react_mix.x + react_mix.y + react_mix.z);
+	float w_face = step(react_mix.x + react_mix.y + react_mix.z, pick) * step(pick, react_mix.x + react_mix.y + react_mix.z + react_mix.w);
+	w_cheer *= renv; w_clap *= renv; w_groan *= renv; w_face *= renv;
+	float tt = now + seed * 17.0;
+
+	// ---- idle pose (each person has a habit) and walking ----------------------
+	float habit = hash1(seed * 11.3);
+	vec4 idle = P_REST;
+	if (habit < 0.18) idle = P_CLASP;
+	else if (habit < 0.30) idle = P_FOLD;
+	else if (habit < 0.38) idle = P_HIPS;
+	idle.x += 2.5 * sin(tt * 0.7);   // a little sway
+	idle = mix(idle, P_REST, walk);
+	float phase = now * 6.0 + seed * 40.0;   // ~0.95 steps per second per leg
+	float swing = sin(phase) * walk;
+
+	// Clap: forearms open and close a few times a second.
+	vec4 clap = P_CLAP;
+	float clap_rate = 4.2 + hash1(seed * 2.3) * 1.6;
+	clap.w += -11.0 * (0.5 + 0.5 * sin(tt * clap_rate * 6.2832)) * react_energy;
+	vec4 cheer = P_CHEER;
+	cheer.y += 9.0 * sin(tt * 4.5);
+	cheer.z += 12.0 * (0.5 + 0.5 * sin(tt * 4.5));
+
+	float w_idle = 1.0 - clamp(w_cheer + w_clap + w_groan + w_face, 0.0, 1.0);
+	vec4 pose_l = idle * w_idle + clap * w_clap + cheer * w_cheer + P_HEAD * w_groan + P_FACE * w_face;
+	vec4 pose_r = pose_l;
+	pose_l.x -= 18.0 * swing;   // arms swing against the legs when walking
+	pose_r.x += 18.0 * swing;
+	if (habit < 0.30 && habit >= 0.18) { pose_r.x += 4.0; }  // folded arms: one sits over the other
+	pose_l = radians(pose_l);
+	pose_r = radians(pose_r);
+
+	// ---- move the vertex ------------------------------------------------------
+	vec3 v = VERTEX;
+	vec3 n = NORMAL;
+	vec3 drop = vec3(0.0, -body_drop, 0.0);
+	if (part >= 2 && part <= 5) {
+		bool left = part <= 3;
+		float sx = left ? 1.0 : -1.0;
+		vec4 p = left ? pose_l : pose_r;
+		vec3 sh = vec3(SHOULDER.x * sx, SHOULDER.y, SHOULDER.z) + drop;
+		vec3 el = vec3(ELBOW.x * sx, ELBOW.y, ELBOW.z) + drop;
+		mat3 rs = rot_z(p.y * sx) * rot_x(-p.x);
+		if (part == 3 || part == 5) {
+			mat3 re = rot_y(-p.w * sx) * rot_x(-p.z);
+			v = el + re * (v - el);
+			n = re * n;
+		}
+		v = sh + rs * (v - sh);
+		n = rs * n;
+	} else if (part >= 6) {
+		bool left = part <= 7;
+		float sx = left ? 1.0 : -1.0;
+		float s = left ? swing : -swing;
+		vec3 hp = vec3(HIP.x * sx, HIP.y, HIP.z);
+		vec3 kn = vec3(KNEE.x * sx, KNEE.y, KNEE.z);
+		mat3 rh = rot_x(-0.42 * s);
+		if (part == 7 || part == 9) {
+			// Knee bends while the leg swings through behind the body.
+			float kb = (0.12 + 0.6 * max(cos(phase + (left ? 0.0 : 3.1416) - 0.8), 0.0)) * walk;
+			mat3 rk = rot_x(kb);
+			v = kn + rk * (v - kn);
+			n = rk * n;
+		}
+		v = hp + rh * (v - hp);
+		n = rh * n;
+	}
+
+	// Looking: the body turns part of the way, the head the rest.
+	vec3 fwd = normalize(vec3(MODEL_MATRIX[2].x, 0.0, MODEL_MATRIX[2].z));
+	vec3 to_f = focus - origin;
+	float fd = length(to_f.xz);
+	float ang = 0.0;
+	float pitch = 0.0;
+	if (fd > 0.5 && focus_on > 0.0) {
+		vec2 f2 = normalize(to_f.xz);
+		ang = atan(fwd.x * f2.y - fwd.z * f2.x, dot(fwd.xz, f2));
+		ang = -ang;   // +ang turns toward the person's left (+x)
+		pitch = clamp(atan(to_f.y - 1.6, fd), -0.45, 0.6);
+		ang *= focus_on;
+		pitch *= focus_on;
+	}
+	ang += 0.18 * sin(tt * 0.23) * (1.0 - walk);   // glancing around
+	float body_yaw = clamp(ang * 0.65, -body_turn_max, body_turn_max) * (1.0 - walk);
+	float head_yaw = clamp(ang - body_yaw, -1.1, 1.1) * (1.0 - walk * 0.7);
+	if (part == 1) {
+		vec3 nk = vec3(0.0, NECK_Y, 0.0) + drop;
+		// Groaning heads tip back, cheering heads lift.
+		float nod = pitch * 0.8 + 0.25 * w_groan + 0.15 * w_cheer + 0.06 * sin(tt * 0.9);
+		mat3 rh = rot_y(head_yaw) * rot_x(-nod);
+		v = nk + rh * (v - nk);
+		n = rh * n;
+	}
+	// Whole body: turn, weight shift, little bounce when cheering or walking.
+	mat3 rb = rot_y(body_yaw) * rot_z(0.018 * sin(tt * 0.45) * (1.0 - walk));
+	v = rb * v;
+	n = rb * n;
+	v.y += (0.05 * abs(sin(tt * 4.5)) * w_cheer + 0.025 * abs(sin(phase)) * walk) * react_energy;
+	VERTEX = v;
+	NORMAL = n;
+}
+
+void fragment() {
+	ALBEDO = v_col * v_shade;
+	ROUGHNESS = v_rough;
+	SPECULAR = 0.35;
+	RIM = v_rim;
+	RIM_TINT = 0.7;
+}

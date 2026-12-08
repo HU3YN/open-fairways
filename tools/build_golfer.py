@@ -4,6 +4,11 @@
 Run once (the result is committed with the game):
 
     python3 tools/build_golfer.py <makehuman/data folder> assets/golfer.glb
+    blender -b --python tools/blender_smooth_golfer.py -- assets/golfer.glb assets/golfer.glb
+
+The second step rounds off the coarse parts (polo, chinos, cap, arms) with
+Blender's Subdivision Surface; see tools/blender_smooth_golfer.py. It leaves
+the skeleton, node names and materials untouched.
 
 Where the body comes from
 -------------------------

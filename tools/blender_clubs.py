@@ -80,7 +80,7 @@ def join(objs, name):
 
 
 def hosel(x, h):
-    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.0062, depth=h, location=(x, 0.002, h * 0.5 + 0.004))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.0062, depth=h, location=(x, 0.002, h * 0.5 + 0.004))
     o = bpy.context.active_object
     o.rotation_euler = (0.0, math.radians(-28.0), 0.0)
     bpy.ops.object.transform_apply(rotation=True)
@@ -116,7 +116,7 @@ def iron(name, length, height, loft_deg, thick):
 
 def wood(name, size):
     """A rounded wood head: a flattened sphere with a flat face."""
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1.0)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=20, radius=1.0)
     o = bpy.context.active_object
     o.name = name + "_body"
     o.scale = (size * 0.56, size * 0.5, size * 0.3)
@@ -140,7 +140,7 @@ def wood(name, size):
 def putter(name):
     o = box(name + "_blade", 0.105, 0.026, 0.024)
     finish(o, 2, 0.004, [dark])
-    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.005, depth=0.05, location=(-0.02, 0.0, 0.035))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.005, depth=0.05, location=(-0.02, 0.0, 0.035))
     n = bpy.context.active_object
     finish(n, 1, 0.0, [steel])
     return join([o, n], name)

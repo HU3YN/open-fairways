@@ -8,6 +8,12 @@ extends Node3D
 ##   LOADING -> FLYOVER -> AIM -> BACKSWING (power) -> RETURN (accuracy)
 ##   -> SWING -> FLIGHT
 ##   -> RESULT -> (next shot: AIM) ... -> HOLED -> next hole / round over
+##
+## Championship mode (champ != null) adds: the simulated field and its
+## leaderboard (championship.gd), broadcast captions (broadcast_hud.gd),
+## the crowd and the caddy (gallery.gd and caddy.gd, loaded only if they
+## exist), caddy advice for each shot, tougher pins, a playoff, and the
+## results screen with the trophy (results_screen.gd, trophies.gd).
 
 signal exit_to_menu
 
@@ -71,12 +77,29 @@ var fast_forward := false
 var rmb_drag := false
 var hole_rng := RandomNumberGenerator.new()
 
+# Championship mode
+const GALLERY_PATH := "res://scripts/gallery.gd"
+const CADDY_PATH := "res://scripts/caddy.gd"
+const TROPHY_PATH := "res://scripts/trophies.gd"
+var champ: Championship = null
+var bcast: BroadcastHud
+var results: ResultsScreen
+var gallery: Node3D           # the crowd (another script; may not exist)
+var caddy3d: Node3D           # the caddy walking with you (may not exist)
+var podium: Node3D
+var spinners: Array[Node3D] = []
+var min_pin_d := 1e9          # closest the rolling ball came to the cup
+var shot_dist0 := 0.0         # distance to the pin before the shot
+var recorded_k := -1          # hole index already sent to the field
+var waiting_next_round := false
+
 
 func setup(p_course: int, mode: int, p_quality: int) -> void:
 	course_i = p_course
 	quality = p_quality
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
+	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
 	holes.clear()
 	var first := 0
 	var count := 18
@@ -88,6 +111,18 @@ func setup(p_course: int, mode: int, p_quality: int) -> void:
 	for i in count:
 		holes.append(first + i)
 	round_title = "%s  ·  %s" % [course["name"], ["18 holes", "Front 9", "Back 9"][mode]]
+
+
+## Championship instead of free play: the event decides course and holes.
+func setup_championship(c: Championship, p_quality: int) -> void:
+	champ = c
+	course_i = c.course_index()
+	quality = p_quality
+	course = CourseCatalog.get_course(course_i)
+	theme = course["theme"]
+	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
+	holes = champ.round_holes()
+	round_title = "%s  ·  %s" % [champ.event["name"], champ.round_title()]
 
 
 func _ready() -> void:
@@ -118,10 +153,28 @@ func _ready() -> void:
 	# Sharper sun shadows on Ultra (bigger shadow map).
 	RenderingServer.directional_shadow_atlas_set_size(8192 if quality >= 2 else 4096, true)
 	sfx.set_ambience(theme["ambience"])
+	if champ:
+		bcast = BroadcastHud.new()
+		bcast.setup(hud, champ.event["name"])
+		hud.play_ui.add_child(bcast)
+		results = ResultsScreen.new()
+		results.setup(hud)
+		hud.root.add_child(results)
+		(hud.pause_box.get_child(4) as Button).text = "RESTART EVENT"
+		_sfx_call("set_crowd_ambience", [0.7])
 	start_round()
 
 
 func start_round() -> void:
+	if champ:
+		holes = champ.round_holes()
+		round_title = "%s  ·  %s" % [champ.event["name"], champ.round_title()]
+		recorded_k = -1
+		waiting_next_round = false
+		if results:
+			results.visible = false
+		_clear_podium()
+		_update_board()
 	scores.clear()
 	for i in holes.size():
 		scores.append(null)
@@ -142,17 +195,32 @@ func load_hole() -> void:
 	hud.show_play(false)
 	hud.toast_t = 0.0
 	hud.toast_box.modulate.a = 0.0
-	hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards" % [spec["p"], spec["y"]])
+	if champ:
+		# Round header on the first hole of a round, hole card after that.
+		var top := "%s  ·  %s" % [String(champ.event["name"]).to_upper(), champ.round_label()]
+		if hole_k == 0:
+			var t := "Sudden-death playoff" if champ.in_playoff else champ.round_title()
+			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards" % [h + 1, spec["n"], spec["p"], spec["y"]])
+		else:
+			hud.show_loading(top, "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], course["name"]])
+	else:
+		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards" % [spec["p"], spec["y"]])
 	vis.hide_aim()
 	vis.clear_tracer()
 	vis.tracer_alpha = 0.0
 	# Let the loading card draw before the (slow) build starts.
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_free_crowd()
+	_clear_podium()
 	if world:
 		world.queue_free()
 		world = null
 	layout = HoleLayout.new(course_i, h)
+	if champ:
+		# A new tough pin every round (and every playoff hole).
+		var pin_round := champ.round_no + (10 + champ.playoff_holes if champ.in_playoff else 0)
+		layout.set_championship_pin(pin_round, champ.toughness())
 	world = HoleWorld.create(layout, quality)
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
@@ -160,7 +228,8 @@ func load_hole() -> void:
 	ball = BallPhysics.new(world)
 	hole_rng.randomize()
 	var wdir := Vector2.from_angle(hole_rng.randf() * TAU)
-	wind_mph = hole_rng.randf_range(float(theme["wind_min"]), float(theme["wind_max"]))
+	var wadd := champ.wind_add() if champ else 0.0
+	wind_mph = hole_rng.randf_range(float(theme["wind_min"]) + wadd, float(theme["wind_max"]) + wadd)
 	wind = Vector3(wdir.x, 0.0, wdir.y) * wind_mph * 0.447
 	world.set_wind(wdir, wind_mph)
 	strokes = 0
@@ -171,6 +240,8 @@ func load_hole() -> void:
 	hud.minimap.setup(layout, world.terrain)
 	hud.minimap.flight = PackedVector2Array()
 	_update_score_label()
+	_spawn_crowd()
+	_update_board()
 	_new_shot()
 	await get_tree().process_frame
 	hud.hide_loading()
@@ -195,9 +266,17 @@ func _start_flyover() -> void:
 	pts.append(ball_pos - Vector3(d0.x, 0, d0.y) * 10.0 + Vector3.UP * 7.0)
 	looks.append(ball_pos + d3 * 20.0)
 	var r3 := Vector3(-d3.z, 0.0, d3.x)
+	var dur := 5.0
+	if champ:
+		# Broadcast touch: a low, face-on look at the golfer on the tee
+		# before the camera settles behind for the shot.
+		pts.append(ball_pos + r3 * 3.4 + d3 * 3.2 + Vector3.UP * 1.25)
+		looks.append(ball_pos - r3 * 0.7 + Vector3.UP * 1.05)
+		dur = 7.0
+		_show_tee_caption()
 	pts.append(ball_pos - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95)
 	looks.append(ball_pos + d3 * 30.0 + Vector3.UP * 2.5)
-	cam.start_flyover(pts, looks, 5.0)
+	cam.start_flyover(pts, looks, dur)
 	_set_state(S.FLYOVER)
 	hud.hint("Press Space to skip")
 	golfer.visible = true
@@ -229,6 +308,9 @@ func _new_shot() -> void:
 	_update_club_hud()
 	var on_green := lie == HoleLayout.Surf.GREEN
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
+	if champ:
+		_crowd_new_shot()
+		bcast.set_caddy(_caddy_advice())
 
 
 func _dist_to_pin() -> float:
@@ -302,6 +384,18 @@ func _process(dt: float) -> void:
 		S.HOLE_DONE:
 			if state_t > 4.0 or (state_t > 0.8 and Input.is_action_just_pressed("swing")) or (autoplay and state_t > 1.5):
 				_next_hole()
+		S.ROUND_DONE:
+			if autoplay and waiting_next_round and state_t > 2.0:
+				_on_menu("next_round")
+	if champ and state != S.ROUND_DONE:
+		# The crowd and the caddy watch the ball in flight, the golfer otherwise.
+		var focus := ball.pos if state == S.FLIGHT else golfer.global_position
+		for n in [gallery, caddy3d]:
+			if n != null and is_instance_valid(n) and n.has_method("set_focus"):
+				n.call("set_focus", focus)
+	for t in spinners:
+		if is_instance_valid(t):
+			t.rotate_y(dt * 0.55)
 	_update_pin_label()
 	_update_wind_widget()
 	vis.set_ball(ball_pos if state != S.FLIGHT else ball.pos)
@@ -509,7 +603,14 @@ func _on_impact() -> void:
 	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range)
 	var dir := ShotMaker.rotate_dir(aim_dir, sp["dir_deg"])
 	shot_from = ball_pos
+	shot_dist0 = _dist_to_pin()
+	min_pin_d = 1e9
 	strokes += 1
+	if champ:
+		bcast.set_caddy("")
+		bcast.hide_lower_third()
+		if strokes == 1 and lie == HoleLayout.Surf.TEE:
+			_react("tee_off")
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
 	ball.launch(ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
 	_play_hit_sound()
@@ -557,6 +658,8 @@ func _flight_update(dt: float) -> void:
 	cam.ball_vel = ball.vel
 	if ball.state == BallPhysics.State.FLYING:
 		vis.add_tracer_point(ball.pos)
+	elif ball.state == BallPhysics.State.ROLLING:
+		min_pin_d = minf(min_pin_d, Vector2(ball.pos.x - layout.pin.x, ball.pos.z - layout.pin.y).length())
 	var p2 := Vector2(ball.pos.x, ball.pos.z)
 	if flight_track[-1].distance_to(p2) > 3.0:
 		flight_track.append(p2)
@@ -623,6 +726,8 @@ func _on_ball_stopped() -> void:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
 			hud.toast(HoleLayout.SURF_NAMES[s], sub, Hud.TEXT, 2.4)
 	_update_score_label()
+	if champ:
+		_react(_shot_reaction())
 	if strokes >= MAX_STROKES:
 		hud.toast("Picked up", "Maximum of %d strokes on a hole." % MAX_STROKES, Hud.DIM, 2.6)
 		_hole_finished(true)
@@ -672,12 +777,18 @@ func _hole_finished(picked_up: bool) -> void:
 			title = "Hole in one!"
 		var col := Hud.GOOD if diff < 0 else (Hud.TEXT if diff == 0 else Hud.ACCENT)
 		hud.toast(title, "%d strokes  ·  Total %s" % [strokes, Hud.to_par_text(_to_par())], col, 3.6)
+		if champ:
+			# The crowd and caddy cheer (their scripts play the crowd sound).
+			_react("holed")
+			_react("eagle" if diff <= -2 else ("birdie" if diff == -1 else ("par" if diff == 0 else "bogey")))
 		if diff < 0:
 			sfx.play("clap", -6)
 		else:
 			sfx.play("clap_small", -12)
 	_update_score_label()
 	hud.hint("Press Space to continue")
+	if champ:
+		_champ_after_hole()
 	if not autoplay:
 		await get_tree().create_timer(1.6).timeout
 		if state == S.HOLE_DONE:
@@ -687,7 +798,10 @@ func _hole_finished(picked_up: bool) -> void:
 func _next_hole() -> void:
 	_open_scorecard(false)
 	if hole_k + 1 >= holes.size():
-		_round_done()
+		if champ:
+			_champ_round_done()
+		else:
+			_round_done()
 		return
 	hole_k += 1
 	load_hole()
@@ -804,6 +918,8 @@ func _open_scorecard(on: bool) -> void:
 	if on:
 		var d := _score_data()
 		d["title"] = course["name"]
+		if champ:
+			d["title"] = "%s  ·  %s" % [champ.event["short"], champ.round_title()]
 		hud.show_scorecard(true, d)
 	else:
 		hud.show_scorecard(false)
@@ -824,11 +940,21 @@ func _on_menu(id: String) -> void:
 			_set_paused(false)
 		"restart_hole":
 			_set_paused(false)
+			if champ and recorded_k == hole_k:
+				hud.toast("Hole finished", "The field has played it too. Carry on to the next hole.", Hud.DIM, 2.6)
+				return
 			scores[hole_k] = null
 			load_hole()
-		"restart_round":
+		"restart_round", "restart_event":
 			_set_paused(false)
+			if champ:
+				champ.reset()
+				_update_board()
 			start_round()
+		"next_round":
+			if champ and waiting_next_round:
+				waiting_next_round = false
+				start_round()
 		"controls":
 			_set_paused(false)
 			_toggle_help(true)
@@ -857,3 +983,692 @@ func _auto_shot() -> void:
 	_auto_power = clampf(pin_power, 0.08, 0.98)
 	_auto_accuracy = randf_range(-0.04, 0.04)
 	_start_backswing()
+
+
+# ===========================================================================
+# Championship mode
+# ===========================================================================
+
+## Calls an optional Sfx method (crowd sounds are added by another script).
+func _sfx_call(m: String, args: Array) -> void:
+	if sfx and sfx.has_method(m):
+		sfx.callv(m, args)
+
+
+## The crowd and the caddy are separate scripts that may not exist yet,
+## so they are loaded by path and called by name.
+func _load_node3d(path: String) -> Node3D:
+	if not ResourceLoader.exists(path):
+		return null
+	var scr = load(path)
+	if scr == null or not (scr is Script) or not scr.can_instantiate():
+		return null
+	var inst = scr.new()
+	if inst is Node3D:
+		return inst
+	if inst is Node:
+		inst.queue_free()
+	return null
+
+
+func _spawn_crowd() -> void:
+	if champ == null:
+		return
+	gallery = _load_node3d(GALLERY_PATH)
+	if gallery:
+		gallery.name = "Gallery"
+		gallery.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(gallery)
+		if gallery.has_method("setup"):
+			gallery.call("setup", world, quality, sfx, 1.0)
+	caddy3d = _load_node3d(CADDY_PATH)
+	if caddy3d:
+		caddy3d.name = "Caddy"
+		caddy3d.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(caddy3d)
+		if caddy3d.has_method("setup"):
+			caddy3d.call("setup", world, quality)
+	# Louder galleries on the closing holes of the final round.
+	var h: int = holes[hole_k]
+	var level := 0.7
+	if champ.round_no == 4 and (h >= 13 or champ.in_playoff):
+		level = 1.0
+	_sfx_call("set_crowd_ambience", [level])
+
+
+func _free_crowd() -> void:
+	for n in [gallery, caddy3d]:
+		if n != null and is_instance_valid(n):
+			# Out of the tree now, so a new crowd never overlaps the old one.
+			if n.get_parent():
+				n.get_parent().remove_child(n)
+			n.queue_free()
+	gallery = null
+	caddy3d = null
+
+
+func _crowd_new_shot() -> void:
+	var pin3 := _v3(layout.pin)
+	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
+		gallery.call("on_new_shot", ball_pos, golfer.global_position, pin3)
+	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
+		caddy3d.call("stand_by", golfer.global_position, Vector3(aim_dir.x, 0.0, aim_dir.y))
+
+
+func _react(kind: String) -> void:
+	if kind == "":
+		return
+	for n in [gallery, caddy3d]:
+		if n != null and is_instance_valid(n) and n.has_method("react"):
+			n.call("react", kind)
+
+
+## How the crowd should react to the shot that just came to rest.
+func _shot_reaction() -> String:
+	if pending_result == "water":
+		return "water"
+	if pending_result == "oob":
+		return "miss"
+	var s := ball.surface_at(ball_pos)
+	var d := _dist_to_pin()
+	if club == Clubs.PUTTER:
+		# Lipped out, or a long putt that just stopped short.
+		if min_pin_d < 0.11 or (d < 0.45 and shot_dist0 > 2.0):
+			return "near_miss"
+		if d < 0.9 and shot_dist0 > 9.0:
+			return "good"
+		return ""
+	if strokes == 1 and layout.par >= 4:
+		var total_yd := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length() * ShotMaker.YD
+		if s == HoleLayout.Surf.FAIRWAY:
+			return "great" if total_yd >= 280.0 else "good"
+		if s == HoleLayout.Surf.SAND or s == HoleLayout.Surf.WASTE:
+			return "miss"
+		return ""
+	if s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
+		if min_pin_d < 0.11:
+			return "near_miss"
+		if d < 3.0:
+			return "great"
+		return "good" if s == HoleLayout.Surf.GREEN or d < 6.0 else ""
+	if s == HoleLayout.Surf.SAND:
+		return "miss"
+	return ""
+
+
+## The field plays the hole you just finished; the leaderboard moves.
+func _champ_after_hole() -> void:
+	if recorded_k == hole_k:
+		return
+	recorded_k = hole_k
+	var h: int = holes[hole_k]
+	if champ.in_playoff:
+		var res := champ.playoff_hole(strokes, wind_mph)
+		var parts: Array = []
+		for sc in res["scores"]:
+			parts.append("%s %s" % [sc[0], Hud.to_par_text(sc[1])])
+		var head := "Still tied"
+		var col := Hud.TEXT
+		if res["result"] == "win":
+			head = "You win the playoff!"
+			col = Hud.GOOD
+		elif res["result"] == "lose":
+			head = "Playoff lost"
+			col = Hud.BAD
+		hud.toast(head, "  ·  ".join(parts), col, 4.0)
+		_update_board()
+		if autoplay:
+			print("CHAMPIONSHIP playoff hole %d: %s (%s)" % [champ.playoff_holes, res["result"], ", ".join(parts)])
+		return
+	var r := champ.record_hole(h, strokes, wind_mph)
+	_update_board()
+	if autoplay:
+		print("CHAMPIONSHIP hole %d: %d strokes (par %d), position %s -> %s, total %s, nodes %d, mem %d MB" % [h + 1, strokes, layout.par, r["old_pos"], r["pos_text"], Hud.to_par_text(champ.player()["total"]), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), OS.get_static_memory_usage() / 1048576])
+	bcast.show_move(r["old_pos"], r["new_pos"], r["pos_text"], int(champ.player()["total"]))
+	bcast.push_news(r["news"])
+
+
+func _thru_text(e: Dictionary) -> String:
+	if e["cut"]:
+		return "CUT"
+	if champ.in_playoff or champ.finished:
+		return "F"
+	var t := int(e["thru"])
+	if t >= 18:
+		return "F"
+	if t == 0:
+		return "-"
+	return str(t)
+
+
+func _board_rows() -> Array:
+	var rows: Array = []
+	for e in champ.standings():
+		rows.append({
+			"pos_text": e["pos_text"], "name": e["name"], "full": e["full"], "cc": e["cc"],
+			"total": e["total"], "thru": _thru_text(e), "player": e["player"],
+			"rounds": e["rounds"].duplicate(), "cut": e["cut"],
+		})
+	return rows
+
+
+func _update_board() -> void:
+	if bcast == null:
+		return
+	var rows := _board_rows()
+	var prow := {}
+	for r in rows:
+		if r["player"]:
+			prow = r
+	var lab := "PLAYOFF" if champ.in_playoff else "ROUND %d" % champ.round_no
+	bcast.set_board(rows, lab, prow)
+	# The big leaderboard by the green (part of the gallery, if it has one).
+	if gallery and is_instance_valid(gallery) and gallery.has_method("set_leaderboard"):
+		var top: Array = []
+		for r in rows.slice(0, 6):
+			top.append([r["pos_text"], String(r["name"]).get_slice(" ", 1 if not r["player"] else 0).to_upper(), Hud.to_par_text(r["total"])])
+		gallery.call("set_leaderboard", top, "LEADERS")
+
+
+## "T3 at -5, two behind" for the lower third.
+func _standing_line() -> String:
+	var p := champ.player()
+	var st := champ.standings()
+	var best_other := 999
+	for e in st:
+		if not e["player"] and not e["cut"]:
+			best_other = mini(best_other, int(e["total"]))
+	var me := int(p["total"])
+	var gap := me - best_other
+	var rel := "tied for the lead"
+	if gap > 0:
+		rel = "%d behind the leader" % gap if gap > 1 else "one behind the leader"
+	elif gap < 0:
+		rel = "leads by %d" % -gap if gap < -1 else "leads by one"
+	var pt: String = p["pos_text"]
+	var where := ("tied %s" % Championship.ordinal(int(p["pos"]))) if pt.begins_with("T") else Championship.ordinal(int(p["pos"]))
+	return "You: %s at %s  ·  %s" % [where, Hud.to_par_text(me), rel]
+
+
+func _show_tee_caption() -> void:
+	var line2 := "%s  ·  %s  ·  %s" % [champ.event["name"], champ.round_label(), course["name"]]
+	bcast.show_lower_third(holes[hole_k] + 1, layout.hole_name, layout.par, layout.yards, line2, _standing_line())
+
+
+## All holes of a round (or a playoff hole) are done.
+func _champ_round_done() -> void:
+	if champ.finished:
+		_event_done()
+		return
+	if champ.in_playoff:
+		_start_playoff_hole()
+		return
+	var more := champ.end_round()
+	_update_board()
+	if more:
+		_show_round_summary()
+		return
+	if champ.player()["cut"]:
+		champ.finish_without_player()
+		_event_done()
+		return
+	var r := champ.finish_regulation()
+	if r == "playoff":
+		hud.toast("Sudden-death playoff", "Tied for the lead after %d holes. Back to the 18th tee." % (champ.last_round * 18 if champ.length_i == 2 else holes.size()), Hud.ACCENT, 3.6)
+		_start_playoff_hole()
+	else:
+		_event_done()
+
+
+func _start_playoff_hole() -> void:
+	holes = champ.round_holes()
+	scores.clear()
+	scores.append(null)
+	hole_k = 0
+	recorded_k = -1
+	_update_board()
+	load_hole()
+
+
+func _end_camera() -> void:
+	cam.mode = CameraRig.Mode.ORBIT
+	cam.orbit_center = _v3(layout.pin)
+	cam.orbit_r = 45.0
+	cam.orbit_h = 16.0
+	cam.orbit_look_h = 2.0
+	cam.orbit_look_side = 9.0
+	cam.orbit_speed = 0.035
+
+
+## Between rounds of a full event: standings and the cut.
+func _show_round_summary() -> void:
+	_set_state(S.ROUND_DONE)
+	hud.hint("")
+	hud.show_play(false)
+	_end_camera()
+	waiting_next_round = true
+	var done_round := champ.round_no - 1
+	var p := champ.player()
+	var sub := "You are %s at %s after %d holes." % [Championship.position_words(int(p["pos"]), p["pos_text"]), Hud.to_par_text(p["total"]), done_round * 18]
+	if done_round == 2:
+		sub += " You made the cut (%s)." % champ.cut_line_text()
+	results.show_results({
+		"kicker": "%s  ·  %s" % [champ.event["name"], course["name"]],
+		"title": "End of round %d" % done_round,
+		"sub": sub,
+		"rows": _board_rows(),
+		"player_row": _player_row(),
+		"buttons": [["Play %s" % champ.round_title(), "next_round", true], ["Main menu", "menu", false]],
+	})
+
+
+func _player_row() -> Dictionary:
+	for r in _board_rows():
+		if r["player"]:
+			return r
+	return {}
+
+
+## The event is over: save the result, show the standings and the trophy.
+func _event_done() -> void:
+	_set_state(S.ROUND_DONE)
+	waiting_next_round = false
+	hud.hint("")
+	hud.show_play(false)
+	_update_board()
+	var res := champ.result_summary()
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	var prog := Championship.load_progress(cfg)
+	var four_new := Championship.record_result(prog, champ.event_i, res)
+	Championship.save_progress(cfg, prog)
+	cfg.save(Championship.SETTINGS)
+	var lit: Array = []
+	var names: Array = []
+	for i in Championship.EVENTS.size():
+		lit.append(int(prog["won"][i]) > 0)
+		names.append(String(Championship.EVENTS[i]["short"]).split(" ")[0])
+	var title := "Champion"
+	var col := Hud.ACCENT
+	var sub := ""
+	var tname: String = champ.event["trophy_name"]
+	if res["won"]:
+		sub = "You win %s at %s. %s" % [tname, Hud.to_par_text(res["total"]), "Your name goes on it beside the greats." if not four_new else ""]
+	elif res["cut"]:
+		title = "Missed the cut"
+		col = Hud.BAD
+		sub = "%s wins %s at %s." % [res["winner"], tname, Hud.to_par_text(res["winner_total"])]
+	else:
+		title = "Finished %s" % res["pos_text"]
+		col = Hud.TEXT
+		sub = "%s wins %s at %s. You finished %s." % [res["winner"], tname, Hud.to_par_text(res["winner_total"]), Hud.to_par_text(res["total"])]
+	results.show_results({
+		"kicker": "%s  ·  Final results" % champ.event["name"],
+		"title": title, "title_col": col, "sub": sub.strip_edges(),
+		"rows": _board_rows(), "player_row": _player_row(),
+		"crowns": lit, "crown_names": names, "four_new": four_new,
+		"buttons": [["Play again", "restart_event", true], ["Main menu", "menu", false]],
+	})
+	if res["won"]:
+		_present_trophy(four_new)
+		sfx.play("clap", -2)
+		_react("birdie")
+	else:
+		_end_camera()
+	print("CHAMPIONSHIP RESULT: %s | %s | %s | you %s (%s) | winner %s %s | four crowns: %s%s" % [
+		champ.event["name"], Championship.LENGTHS[champ.length_i], Championship.LEVELS[champ.level_i],
+		res["pos_text"], Hud.to_par_text(res["total"]), res["winner"], Hud.to_par_text(res["winner_total"]),
+		prog["four_crowns"], " (NEW)" if four_new else ""])
+	print("CHAMPIONSHIP PROGRESS SAVED: won=%s best=%s best_to_par=%s played=%s" % [prog["won"], prog["best"], prog["best_to_par"], prog["played"]])
+
+
+# ---------------------------------------------------------------------------
+# Trophy presentation
+# ---------------------------------------------------------------------------
+
+func _clear_podium() -> void:
+	if podium and is_instance_valid(podium):
+		podium.queue_free()
+	podium = null
+	spinners.clear()
+
+
+## The trophy spins slowly on a podium by the green while the camera
+## circles it. With the Four Crowns all four trophies stand together.
+func _present_trophy(four: bool) -> void:
+	_clear_podium()
+	podium = Node3D.new()
+	podium.name = "Podium"
+	add_child(podium)
+	# On the green, a few metres short of the hole, on the approach side.
+	var p2 := layout.pin - layout.green_dir * 4.5
+	podium.position = Vector3(p2.x, world.terrain.height(p2.x, p2.y), p2.y)
+	var cloth := StandardMaterial3D.new()
+	cloth.albedo_color = Color(0.06, 0.16, 0.11)
+	cloth.roughness = 0.85
+	var trim := StandardMaterial3D.new()
+	trim.albedo_color = Color(0.85, 0.66, 0.28)
+	trim.metallic = 1.0
+	trim.roughness = 0.3
+	var list: Array = [champ.event_i]
+	if four:
+		list = [0, 1, 2, 3]
+	for k in list.size():
+		var ev: int = list[k]
+		var main := ev == champ.event_i
+		var h := 1.05 if main else 0.8
+		var off := Vector3.ZERO
+		if four and not main:
+			# The others stand in an arc behind the one just won.
+			var others: Array = list.filter(func(x): return x != champ.event_i)
+			var idx := others.find(ev)
+			var a := PI + (idx - 1) * 0.75
+			var back := Vector3(layout.green_dir.x, 0.0, layout.green_dir.y)
+			var side := Vector3(-back.z, 0.0, back.x)
+			off = back * (1.6 - absf(idx - 1) * 0.4) + side * sin(a - PI) * 2.2
+		var ped := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.27
+		cm.bottom_radius = 0.32
+		cm.height = h
+		ped.mesh = cm
+		ped.material_override = cloth
+		ped.position = off + Vector3(0, h * 0.5, 0)
+		podium.add_child(ped)
+		var ring := MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = 0.285
+		rm.bottom_radius = 0.285
+		rm.height = 0.04
+		ring.mesh = rm
+		ring.material_override = trim
+		ring.position = off + Vector3(0, h - 0.06, 0)
+		podium.add_child(ring)
+		var t := _make_trophy(String(Championship.EVENTS[ev]["trophy"]), 0.72 if main else 0.58)
+		t.position = off + Vector3(0, h, 0)
+		podium.add_child(t)
+		spinners.append(t)
+	_add_confetti(podium)
+	golfer.visible = false     # keeps the circling camera clear
+	cam.mode = CameraRig.Mode.ORBIT
+	cam.orbit_center = podium.position
+	cam.orbit_r = 5.2 if four else 3.7
+	cam.orbit_h = 1.75 if four else 1.6
+	cam.orbit_look_h = 1.15 if four else 1.38
+	cam.orbit_look_side = 2.0 if four else 1.2
+	cam.orbit_speed = 0.16
+	var gd := layout.green_dir
+	cam.orbit_a = atan2(-gd.y, -gd.x)
+	cam.snap()
+
+
+## A trophy from trophies.gd (another script, loaded by path), scaled to
+## the given height. Falls back to a simple gold cup if it isn't there.
+func _make_trophy(model: String, height: float) -> Node3D:
+	var n: Node3D = null
+	if ResourceLoader.exists(TROPHY_PATH):
+		var T = load(TROPHY_PATH)
+		if T is GDScript:
+			var has_make := false
+			for m in (T as GDScript).get_script_method_list():
+				if m["name"] == "make":
+					has_make = true
+			if has_make:
+				var made = T.make(model)
+				if made is Node3D:
+					n = made
+	if n != null and _aabb_of(n, Transform3D.IDENTITY).size.y <= 0.001:
+		n.queue_free()
+		n = null
+	if n == null:
+		n = _placeholder_trophy()
+	var holder := Node3D.new()
+	holder.add_child(n)
+	# Fit to the wanted height and stand it on the podium.
+	var box := _aabb_of(n, Transform3D.IDENTITY)
+	if box.size.y > 0.001:
+		var k := height / box.size.y
+		n.scale *= k
+		n.position = Vector3(-box.get_center().x * k, -box.position.y * k, -box.get_center().z * k)
+	return holder
+
+
+func _aabb_of(node: Node, xf: Transform3D) -> AABB:
+	var out := AABB()
+	var first := true
+	var t := xf
+	if node is Node3D:
+		t = xf * (node as Node3D).transform
+	if node is VisualInstance3D:
+		var b: AABB = t * (node as VisualInstance3D).get_aabb()
+		out = b
+		first = false
+	for c in node.get_children():
+		var cb := _aabb_of(c, t)
+		if cb.size == Vector3.ZERO and cb.position == Vector3.ZERO:
+			continue
+		if first:
+			out = cb
+			first = false
+		else:
+			out = out.merge(cb)
+	return out
+
+
+func _placeholder_trophy() -> Node3D:
+	var root := Node3D.new()
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(0.92, 0.72, 0.30)
+	gold.metallic = 1.0
+	gold.roughness = 0.22
+	var parts := [
+		[0.14, 0.16, 0.06, 0.03],    # base
+		[0.035, 0.05, 0.18, 0.15],   # stem
+		[0.17, 0.06, 0.2, 0.34],     # bowl
+	]
+	for pa in parts:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = pa[0]
+		cm.bottom_radius = pa[1]
+		cm.height = pa[2]
+		mi.mesh = cm
+		mi.material_override = gold
+		mi.position.y = pa[3]
+		root.add_child(mi)
+	return root
+
+
+func _add_confetti(parent: Node3D) -> void:
+	var p := CPUParticles3D.new()
+	p.amount = 220 if quality >= 1 else 120
+	p.lifetime = 5.0
+	p.preprocess = 2.0
+	p.position = Vector3(0, 6.0, 0)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(3.0, 0.3, 3.0)
+	p.direction = Vector3(0, -1, 0)
+	p.spread = 30.0
+	p.initial_velocity_min = 0.2
+	p.initial_velocity_max = 1.0
+	p.gravity = Vector3(0, -1.1, 0)
+	p.angular_velocity_min = -360.0
+	p.angular_velocity_max = 360.0
+	p.particle_flag_align_y = false
+	var q := QuadMesh.new()
+	q.size = Vector2(0.06, 0.04)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.6
+	q.material = m
+	p.mesh = q
+	var g := Gradient.new()
+	g.set_color(0, Color(0.96, 0.76, 0.33))
+	g.set_color(1, Color(0.97, 0.97, 0.95))
+	g.add_point(0.5, Color(0.85, 0.2, 0.18))
+	g.add_point(0.75, Color(0.2, 0.55, 0.3))
+	p.color_initial_ramp = g
+	parent.add_child(p)
+
+
+# ---------------------------------------------------------------------------
+# Caddy advice: distance, how it plays, which club and how hard
+# ---------------------------------------------------------------------------
+
+const CLUB_WORDS := ["driver", "3-wood", "5-wood", "4-iron", "5-iron", "6-iron", "7-iron", "8-iron",
+	"9-iron", "pitching wedge", "gap wedge", "sand wedge", "lob wedge", "putter"]
+
+
+## Carry in metres with this club and power toward dir, with the wind and
+## the real ground (an uphill green catches the ball earlier).
+func _carry_with_wind(c: int, power: float, dir: Vector2) -> Vector3:
+	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0)
+	return ShotMaker.carry_point(world, ball_pos, dir, sp, wind)
+
+
+func _flat(p: Vector3) -> float:
+	return Vector2(p.x - ball_pos.x, p.z - ball_pos.z).length()
+
+
+func _caddy_advice() -> String:
+	var dist := _dist_to_pin()
+	var from2 := Vector2(ball_pos.x, ball_pos.z)
+	var to_pin := (layout.pin - from2).normalized()
+	var right := HoleLayout.right_of(to_pin)
+	var wv := Vector2(wind.x, wind.z) / 0.447       # mph
+	var help := wv.dot(to_pin)                       # + = helping
+	var cross := wv.dot(right)                       # + = blowing to the right
+	var pin_h := world.terrain.height(layout.pin.x, layout.pin.y)
+	var dy := pin_h - (ball_pos.y - BallPhysics.RADIUS)
+	if club == Clubs.PUTTER or lie == HoleLayout.Surf.GREEN:
+		return _caddy_putt(dist, from2, right, dy)
+	var yds := roundi(dist * ShotMaker.YD)
+	# Shortest club that carries to the pin with this wind, lie and ground.
+	var pick := -1
+	var pick_carry := 0.0
+	var longest := -1
+	for i in range(Clubs.PUTTER - 1, -1, -1):
+		if not Clubs.allowed(lie, i):
+			continue
+		longest = i
+		var c := _flat(_carry_with_wind(i, 1.0, to_pin))
+		if c >= dist * 0.97:
+			pick = i
+			pick_carry = c
+			break
+	var lie_note := ""
+	if lie == HoleLayout.Surf.ROUGH:
+		lie_note = " from the rough"
+	elif lie == HoleLayout.Surf.SAND:
+		lie_note = " from the sand"
+	elif lie == HoleLayout.Surf.WASTE:
+		lie_note = " off the hardpan"
+	if pick < 0:
+		# Out of range: a tee shot or a long second. Talk about the hole.
+		var w := _wind_mph_words(help, cross)
+		var c_name: String = CLUB_WORDS[club]
+		var plan := ""
+		if lie == HoleLayout.Surf.TEE and layout.par >= 4:
+			var dog: float = layout.spec.get("d", 0.0)
+			var water: String = layout.spec.get("w", "")
+			if dog < -0.15:
+				plan = "the fairway bends left"
+			elif dog > 0.15:
+				plan = "the fairway bends right"
+			else:
+				plan = "straight away, just find the fairway"
+			if water == "side_l" or water == "side_r":
+				plan += ", water down the %s" % ("left" if water == "side_l" else "right")
+		else:
+			plan = "lay it up somewhere flat"
+			var water2: String = layout.spec.get("w", "")
+			if water2 == "front" or water2 == "creek":
+				plan = "lay up short of the water"
+		return "%d to the pin%s%s. %s, %s." % [yds, lie_note, w, _cap(c_name), plan]
+	var listed := float(ShotMaker.carry_yards(pick, lie)) / ShotMaker.YD
+	var plays := roundi(yds * listed / maxf(pick_carry, 1.0))
+	# Power that carries the pin with the wind, found the same way the
+	# game finds the flag on the power bar (halving the gap 7 times).
+	var lo := 0.0
+	var hi := 1.0
+	for k in 7:
+		var mid := (lo + hi) * 0.5
+		if _flat(_carry_with_wind(pick, mid, to_pin)) < dist:
+			lo = mid
+		else:
+			hi = mid
+	var pw := (lo + hi) * 0.5
+	var land := _carry_with_wind(pick, pw, to_pin)
+	var drift := Vector2(land.x - from2.x, land.z - from2.y).dot(right)   # + = lands right
+	var why: Array = []
+	if help < -2.5:
+		why.append("into the wind")
+	elif help > 2.5:
+		why.append("downwind")
+	if dy > 2.5:
+		why.append("uphill")
+	elif dy < -2.5:
+		why.append("downhill")
+	var head := "%d to the pin%s" % [yds, lie_note]
+	if absi(plays - yds) <= 3:
+		head += ", plays about that"
+	else:
+		head += ", plays %d" % plays
+		if not why.is_empty():
+			head += " " + " and ".join(why)
+	var strength := "Full" if pw >= 0.96 else ("Smooth" if pw >= 0.85 else "Easy")
+	var tip := "%s %s" % [strength, CLUB_WORDS[pick]]
+	if pw < 0.96:
+		tip += ", about %d%%" % roundi(pw * 100.0)
+	var aim := ""
+	var drift_yd := roundi(absf(drift) * ShotMaker.YD)
+	if drift_yd >= 3:
+		aim = " Aim %d yards %s, the wind moves it." % [drift_yd, "left" if drift > 0.0 else "right"]
+	return "%s. %s.%s" % [head, tip, aim]
+
+
+func _cap(t: String) -> String:
+	return t.substr(0, 1).to_upper() + t.substr(1)
+
+
+func _wind_mph_words(help: float, cross: float) -> String:
+	var mph := Vector2(help, cross).length()
+	if mph < 3.0:
+		return ", hardly any wind"
+	if absf(help) >= absf(cross) * 0.8:
+		return ", %d mph %s" % [roundi(mph), "into you" if help < 0.0 else "helping"]
+	return ", %d mph off the %s" % [roundi(mph), "left" if cross > 0.0 else "right"]
+
+
+func _caddy_putt(dist: float, from2: Vector2, right: Vector2, dy: float) -> String:
+	var ft := maxi(roundi(dist * 3.281), 1)
+	if ft <= 2:
+		return "Tap-in. Knock it in."
+	var mid := from2.lerp(layout.pin, 0.5)
+	var n := world.terrain.normal(mid.x, mid.y)
+	var side := Vector2(n.x, n.z).dot(right)     # the slope pulls this way: + = right
+	var slope := "flat"
+	if dy > 0.12:
+		slope = "uphill"
+	elif dy > 0.04:
+		slope = "slightly uphill"
+	elif dy < -0.12:
+		slope = "downhill"
+	elif dy < -0.04:
+		slope = "slightly downhill"
+	var brk := "straight"
+	if absf(side) >= 0.012:
+		brk = "breaks %s" % ("right" if side > 0.0 else "left")
+	elif absf(side) >= 0.005:
+		brk = "a touch %s" % ("right" if side > 0.0 else "left")
+	var tip := "Firm enough to hold the line."
+	if dist > 18.0:
+		tip = "Just lag it close."
+	elif dy > 0.12:
+		tip = "Be firm, it'll hold up."
+	elif dy < -0.12:
+		tip = "Gentle, let it die in."
+	if lie == HoleLayout.Surf.FRINGE:
+		tip = "From the fringe, give it a bit extra."
+	return "%d ft, %s, %s. %s" % [ft, slope, brk, tip]

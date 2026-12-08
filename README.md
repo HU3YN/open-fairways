@@ -1,13 +1,13 @@
 # Open Fairways
 
-An original 3D golf game made with Godot 4. It has three courses, rounds of
-9 or 18 holes, a three-click swing meter, a realistic golfer, wind, spin, and ball physics
+An original 3D golf game made with Godot 4. It has four courses, rounds of
+9 or 18 holes, a championship season with four original majors, a three-click swing meter, a realistic golfer, wind, spin, and ball physics
 based on real carry distances.
 
 Everything is made from scratch for this project: the courses, the golfer,
 the trees, the sounds and the menus. Nothing is copied from another game.
 
-![Open Fairways](screenshots/tee-swing.png)
+![Open Fairways](screenshots/round5/championship_seaboard_open.png)
 
 ## Download and play
 
@@ -23,7 +23,7 @@ right of the file view). More pictures are in [`screenshots/`](screenshots).
 
 1. Unzip `OpenFairways-windows.zip` anywhere.
 2. Double-click `OpenFairways.exe`.
-3. Pick a course, 9 or 18 holes and a graphics level, then press Play.
+3. Choose Free play or Championship, pick a course or an event, then press Play.
 
 Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
@@ -73,9 +73,55 @@ ranges and a grid that shows the slope.
 
 ## The courses
 
-- **Halcyon Bluffs:** clifftop links by the ocean. Wind, cliffs and pot bunkers.
-- **Cedar Hollow:** tree-lined parkland with ponds and a creek.
-- **Sunstone Canyon:** desert target golf with sandy waste areas and mesas.
+Each course is built on the classic formats of a different kind of big
+championship, using generic golf-design templates (no real course is copied):
+
+- **Halcyon Bluffs** (par 71, 6,941 yd): firm clifftop links. Small, deep pot
+  bunkers (some right in the fairway), wind, blind tee shots over ridges, a
+  Redan par 3 (a diagonal green falling away to the back left), a Biarritz par
+  3 (a long green with a swale through the middle), a Punchbowl green, a tiny
+  "postage stamp" par 3, a drivable par 4 and a burn crossing the 18th.
+- **Cedar Hollow** (par 72, 7,485 yd): an inland invitational. Tree-lined
+  doglegs, quick sloping greens and a back nine where water decides it: a long
+  par 4 with a pond by the green, a short par 3 over a creek, two reachable
+  par 5s with water in front and a par 3 over a pond.
+- **Sunstone Canyon** (par 70, 7,530 yd): a national-open setup in the desert.
+  Narrow fairways, punishing rough, long par 4s, a 245-yard par 3, a drivable
+  par 4, a Redan, and a Cape hole where you choose how much water to carry.
+- **Ironwood Ridge** (par 72, 7,730 yd): big mountain parkland among tall pines.
+  Long par 4s, big drops from the tees, a Cape hole, a drivable par 4, an island
+  green par 3 and snow-capped peaks on the horizon.
+
+## Championship mode
+
+Pick **Championship** on the start screen (the top row) to play for the
+**Four Crowns**, four original championships played in season order:
+
+| Championship | Course | Trophy |
+| --- | --- | --- |
+| The Founders Invitational | Cedar Hollow | the Founders Bowl |
+| The Summit Championship | Ironwood Ridge | the Summit Shield |
+| The Seaboard Open | Halcyon Bluffs | the Lighthouse Trophy |
+| The Continental Championship | Sunstone Canyon | the Continental Spire |
+
+Win all four to hold the Four Crowns. The card on the right of the start
+screen shows which you have won and your best finishes.
+
+- **Length:** *Final round* is 18 holes on Championship Sunday, starting a
+  couple of shots off the lead. *Quick 9* is Sunday's back nine. *Full event*
+  is four rounds of 18 with a cut (top 24 and ties) after round two.
+- **Field:** Amateur, Pro or Legend. About forty invented golfers play the
+  same holes as you; their scores are simulated hole by hole as you go.
+- **Championship setup:** tougher pin positions near the edges of the
+  greens (a new set each round), slightly steeper greens and more wind.
+- **On the course:** a live leaderboard, a caption on every tee, a news
+  ticker with the field's birdies and bogeys, your caddy's advice for every
+  shot ("152 to the pin, plays 160 into the wind. Smooth 8-iron, about 93%."),
+  crowds lining the holes and a caddy at your side.
+- A tie for the lead goes to a sudden-death playoff on the 18th. Win and the
+  trophy is presented on the green.
+
+Your titles and best finishes are saved with the settings.
 
 Each course is built from a fixed seed, so it is the same every time you play.
 
@@ -89,7 +135,10 @@ it. Every script has comments. The main pieces:
 | `scripts/main.gd` | Starts the game, shows the start menu, saves settings. |
 | `scripts/start_menu.gd` | The start screen with the course preview behind it. |
 | `scripts/game.gd` | The round: holes, turns, the swing, scoring. A state machine. |
-| `scripts/course_catalog.gd` | The three courses: hole lengths, pars, colours, trees. |
+| `scripts/course_catalog.gd` | The four courses: hole lengths, pars, colours, trees. |
+| `scripts/championship.gd` | Championship mode: the four events, the invented field, the hole-by-hole field simulation, the cut, playoffs and saved progress. |
+| `scripts/broadcast_hud.gd` | Championship HUD: live leaderboard, tee captions, news ticker, caddy advice line. |
+| `scripts/results_screen.gd` | End of a championship round or event: standings, the Four Crowns. |
 | `scripts/hole_layout.gd` | Turns a hole's description into fairway, green, bunkers, water. |
 | `scripts/terrain.gd` | Builds the ground heights and mesh. |
 | `scripts/hole_world.gd` | Puts the 3D hole together: ground, water, trees, grass, flag. |
@@ -109,6 +158,11 @@ it. Every script has comments. The main pieces:
 | `tools/build_golfer.py` | Builds `assets/golfer.glb` (body, skeleton, clothes) from MakeHuman's free base mesh. |
 | `tools/blender_clubs.py` | Blender script that models the smooth club heads in `assets/clubs.glb`. |
 | `tools/autotest.gd` | A computer player that plays every hole to check they work. |
+
+Command-line options for testing (start a championship straight away, let
+the game play itself, save screenshots) are listed at the top of
+`scripts/main.gd`, for example
+`godot --path . -- --championship 1 --length 1 --autoplay`.
 
 A good first file to read is `ball_physics.gd`: it's the heart of the game
 and is about real physics you can check against a launch monitor.

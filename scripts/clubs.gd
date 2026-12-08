@@ -32,6 +32,9 @@ const DRIVER := 0
 
 # Lie effects: how much of the club's power and spin you keep, and how
 # much a mishit is magnified. Wedges cope better with sand.
+## How punishing the rough is on the current course (theme "rough_sev").
+static var rough_severity := 1.0
+
 const LIE := {
 	HoleLayout.Surf.TEE: {"power": 1.0, "spin": 1.0, "error": 1.0},
 	HoleLayout.Surf.FAIRWAY: {"power": 1.0, "spin": 1.0, "error": 1.0},
@@ -63,6 +66,11 @@ static func lie_factor(lie: int, club: int) -> Dictionary:
 		f["power"] = 0.5
 	if lie == HoleLayout.Surf.ROUGH and kind == "wood":
 		f["power"] = 0.78
+	if lie == HoleLayout.Surf.ROUGH and rough_severity != 1.0:
+		# Championship-style long rough costs more distance and control.
+		f["power"] = 1.0 - (1.0 - float(f["power"])) * rough_severity
+		f["spin"] = clampf(1.0 - (1.0 - float(f["spin"])) * rough_severity, 0.2, 1.0)
+		f["error"] = 1.0 + (float(f["error"]) - 1.0) * rough_severity
 	return f
 
 

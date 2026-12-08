@@ -39,6 +39,9 @@ var orbit_center := Vector3.ZERO
 var orbit_r := 60.0
 var orbit_h := 22.0
 var orbit_a := 0.0
+var orbit_speed := 0.035     # radians per second
+var orbit_look_h := 2.0      # look this high above the centre
+var orbit_look_side := 0.0   # look this far to the camera's left, so the centre sits right of the middle
 
 
 func _ready() -> void:
@@ -148,9 +151,13 @@ func _update_targets(dt: float) -> void:
 			target_look = _sample(fly_looks, u)
 			follow_speed = 6.0
 		Mode.ORBIT:
-			orbit_a += dt * 0.035
+			orbit_a += dt * orbit_speed
 			target_pos = orbit_center + Vector3(cos(orbit_a) * orbit_r, orbit_h, sin(orbit_a) * orbit_r)
-			target_look = orbit_center + Vector3(0, 2.0, 0)
+			target_look = orbit_center + Vector3(0, orbit_look_h, 0)
+			if orbit_look_side != 0.0:
+				# Right of the camera, looking at the centre, is (-dz, 0, dx).
+				var right := Vector3(sin(orbit_a), 0.0, -cos(orbit_a))
+				target_look -= right * orbit_look_side
 			follow_speed = 2.0
 
 

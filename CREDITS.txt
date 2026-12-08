@@ -36,3 +36,23 @@ by tools/build_golfer.py), by the MakeHuman Team, CC0 1.0 Universal. The
 golfer's shoes, belt, collar, cap brim and the skin, knit, twill, leather and
 hair detail textures (assets/golfer/*_n.png) are made for this game by
 tools/build_golfer.py.
+
+Golfer smoothing: tools/blender_smooth_golfer.py subdivides the clothes and
+parts of the skin in Blender. Trees, rocks, mesas and hills are procedural
+meshes made for this game.
+
+Trophy models (Founders Bowl, Summit Shield, Lighthouse Trophy, Continental
+Spire): original designs modelled for this game in Blender by
+tools/blender_trophies.py.
+
+Spectators, grandstands, camera tower, ropes, leaderboard and the caddie's
+bag: modelled for this game in Blender by tools/blender_crowd.py. The caddie
+reuses the game's golfer model with new clothes.
+
+Crowd sounds (applause, cheers, groans, murmur): synthesized for this game by
+tools/make_crowd_sounds.py.
+
+Championships, courses, golfers' names and trophies are all invented for this
+game. The hole formats (Redan, Biarritz, Punchbowl, Cape, island green, pot
+bunkers, drivable par 4) are generic golf-design types, not copies of any
+real hole or course.

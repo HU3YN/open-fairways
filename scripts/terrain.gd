@@ -125,7 +125,11 @@ func normal(x: float, z: float) -> Vector3:
 	return Vector3(-dhdx / STEP, 1.0, -dhdz / STEP).normalized()
 
 
-## Smooth normal for lighting (central differences on the grid).
+## Smooth normal for lighting. Central differences on the grid, blended
+## with a 3 x 3 (Sobel) average of the slopes around the point, so the
+## light rolls smoothly over bunker lips and mounds instead of picking out
+## each 1 m triangle. Only the lighting changes: the mesh and the heights
+## the ball reads stay exactly the same.
 func _smooth_normal(i: int, j: int) -> Vector3:
 	var il := maxi(i - 1, 0)
 	var ir := mini(i + 1, nx - 1)
@@ -133,6 +137,10 @@ func _smooth_normal(i: int, j: int) -> Vector3:
 	var ju := mini(j + 1, nz - 1)
 	var dx := (heights[j * nx + ir] - heights[j * nx + il]) / ((ir - il) * STEP)
 	var dz := (heights[ju * nx + i] - heights[jd * nx + i]) / ((ju - jd) * STEP)
+	var sx := (heights[jd * nx + ir] - heights[jd * nx + il]) + (heights[ju * nx + ir] - heights[ju * nx + il])
+	var sz := (heights[ju * nx + il] - heights[jd * nx + il]) + (heights[ju * nx + ir] - heights[jd * nx + ir])
+	dx = dx * 0.75 + sx / ((ir - il) * STEP * 2.0) * 0.25
+	dz = dz * 0.75 + sz / ((ju - jd) * STEP * 2.0) * 0.25
 	return Vector3(-dx, 1.0, -dz).normalized()
 
 

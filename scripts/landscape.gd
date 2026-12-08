@@ -273,8 +273,12 @@ func _build_rocks() -> void:
 		meshes.append(_rock_mesh(rock, 200 + i))
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.92
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.88
+	mat.metallic_specular = 0.35
+	# Weathered stone catches a soft sheen where the light grazes it.
+	mat.rim_enabled = true
+	mat.rim = 0.12
+	mat.rim_tint = 0.8
 	var chunk_sets: Array = [{}, {}, {}, {}]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = layout.rng.seed + 433
@@ -314,9 +318,12 @@ func _build_rocks() -> void:
 		_add_chunked(chunk_sets[i], meshes[i], mat, [160.0, 260.0, 380.0][quality], quality >= 1)
 
 
-## A lumpy, slightly faceted stone about 1 m across with mottled colour.
+## A smooth, rounded, weathered stone about 1 m across with mottled colour:
+## a subdivided sphere pushed in and out by layered noise, with a few soft
+## flattened faces (like worn bedding planes) and a flat underside, shaded
+## with smooth normals. Ultra uses a finer sphere for rounder outlines.
 func _rock_mesh(col: Color, seed_v: int) -> ArrayMesh:
-	var ico: Array = TreeFactory._icosphere(2)
+	var ico: Array = TreeFactory._icosphere(3 if quality >= 2 else 2)
 	var verts: PackedVector3Array = ico[0]
 	var tris: PackedInt32Array = ico[1]
 	var noise := FastNoiseLite.new()
@@ -325,37 +332,55 @@ func _rock_mesh(col: Color, seed_v: int) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
 	var squash := Vector3(rng.randf_range(0.8, 1.2), 1.0, rng.randf_range(0.8, 1.2))
-	var pts: Array[Vector3] = []
-	var cols: Array[Color] = []
+	# Two or three worn flat faces, each a plane the stone is softly pressed
+	# against.
+	var planes: Array[Vector4] = []
+	for k in 3:
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.2, 1.0), rng.randf_range(-1, 1)).normalized()
+		planes.append(Vector4(dir.x, dir.y, dir.z, rng.randf_range(0.36, 0.44)))
+	var pts := PackedVector3Array()
+	var cols := PackedColorArray()
 	for v in verts:
 		var d: Vector3 = v
-		var r := 0.5 * (1.0 + noise.get_noise_3dv(d * 1.7) * 0.35)
+		var r := 0.5 * (1.0 + noise.get_noise_3dv(d * 1.7) * 0.32 + noise.get_noise_3dv(d * 4.3 + Vector3(5, 1, 3)) * 0.06)
 		var p := d * r * squash
-		# Flatter underside.
-		p.y = maxf(p.y, -0.15)
+		for pl in planes:
+			var n := Vector3(pl.x, pl.y, pl.z)
+			var over := p.dot(n) - pl.w
+			if over > 0.0:
+				# Soft clamp: squeezed toward the plane, never a hard edge.
+				p -= n * (over - 0.05 * (1.0 - exp(-over / 0.05)))
+		# Flatter underside, eased in so there is no crease.
+		if p.y < -0.1:
+			p.y = -0.1 + (p.y + 0.1) * 0.3
 		pts.append(p)
 		var m := 0.82 + 0.3 * (noise.get_noise_3dv(d * 5.0 + Vector3(9, 0, 0)) * 0.5 + 0.5)
 		var c := col * m
-		# A hint of lichen and darker, damper rock near the ground.
-		c = c.lerp(Color(0.55, 0.58, 0.42), 0.12 * smoothstep(0.1, 0.5, d.y))
+		# A hint of lichen on top and darker, damper rock near the ground.
+		c = c.lerp(Color(0.55, 0.58, 0.42), 0.12 * smoothstep(0.1, 0.5, d.y) * (0.6 + 0.8 * (noise.get_noise_3dv(d * 3.0 + Vector3(0, 7, 0)) * 0.5 + 0.5)))
 		c = c * lerpf(0.75, 1.0, smoothstep(-0.2, 0.25, d.y))
 		c.a = 1.0
 		cols.append(c)
+	# Smooth normals: each vertex averages the faces around it.
+	var nrm := PackedVector3Array()
+	nrm.resize(pts.size())
+	for t in range(0, tris.size(), 3):
+		var a := pts[tris[t]]
+		var b := pts[tris[t + 1]]
+		var c := pts[tris[t + 2]]
+		var fn := (b - a).cross(c - a)
+		if fn.dot(a + b + c) < 0.0:
+			fn = -fn
+		for k in 3:
+			nrm[tris[t + k]] += fn
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Flat (faceted) shading: one normal per triangle, pointing outward.
-	for t in range(0, tris.size(), 3):
-		var ids := [tris[t], tris[t + 1], tris[t + 2]]
-		var a: Vector3 = pts[ids[0]]
-		var b: Vector3 = pts[ids[1]]
-		var c: Vector3 = pts[ids[2]]
-		var n := (b - a).cross(c - a).normalized()
-		if n.dot(a + b + c) < 0.0:
-			n = -n
-		for idx in ids:
-			st.set_color(cols[idx])
-			st.set_normal(n)
-			st.add_vertex(pts[idx])
+	for i in pts.size():
+		st.set_color(cols[i])
+		st.set_normal(nrm[i].normalized())
+		st.add_vertex(pts[i])
+	for t in tris:
+		st.add_index(t)
 	return st.commit()
 
 
@@ -466,10 +491,12 @@ func _hill_ring(st: SurfaceTool, centre: Vector2, radius: float, height: float, 
 	noise.seed = seed_v
 	noise.frequency = 2.2
 	noise.fractal_octaves = 4
-	var n := 360
+	# More points round the ring on better settings: rounder crests.
+	var n: int = [360, 540, 720][quality]
 	var tops: Array[Vector3] = []
 	var bots: Array[Vector3] = []
 	var cols: Array[Color] = []
+	var hs := PackedFloat32Array()
 	for i in n + 1:
 		var a := TAU * float(i % n) / n
 		var d := Vector2(cos(a), sin(a))
@@ -483,26 +510,50 @@ func _hill_ring(st: SurfaceTool, centre: Vector2, radius: float, height: float, 
 			ground = minf(ground, -5.0)
 		tops.append(Vector3(p.x, ground + h, p.y))
 		bots.append(Vector3(p.x, ground - 60.0, p.y))
-		var c := col * (0.85 + 0.25 * (noise.get_noise_1d(float(i) * 0.9 + 33.0) * 0.5 + 0.5))
+		hs.append(h)
+		var c := col * (0.85 + 0.25 * (noise.get_noise_1d(float(i % n) / n * 324.0 + 33.0) * 0.5 + 0.5))
 		c.a = 1.0
 		cols.append(c)
-	for i in n:
-		var a0 := bots[i]
-		var a1 := bots[i + 1]
-		var b0 := tops[i]
-		var b1 := tops[i + 1]
-		# Darker at the foot of each hill, lighter on the crest.
-		var lo0 := cols[i] * 0.7
-		var lo1 := cols[i + 1] * 0.7
-		lo0.a = 1.0
-		lo1.a = 1.0
-		# Light the hills as slopes facing back toward the course.
-		var inward := Vector3(centre.x - b0.x, 0.0, centre.y - b0.z).normalized()
-		var nrm := (inward * 0.6 + Vector3.UP).normalized()
-		for v in [[a0, lo0], [b1, cols[i + 1]], [b0, cols[i]], [a0, lo0], [a1, lo1], [b1, cols[i + 1]]]:
-			st.set_color(v[1])
-			st.set_normal(nrm)
-			st.add_vertex(v[0])
+	# Each hill is a rounded bank, not a flat wall: rows part-way up bulge
+	# out toward the course (convex shoulders), and the normals tilt with
+	# the slope along the ring so ridges and valleys catch the light.
+	var rows := [0.0, 0.55, 0.85, 1.0]     # fraction of the way up
+	var bulge := [0.0, 0.05, 0.035, 0.0]   # fraction of the height, toward the course
+	var seg := TAU * radius / n
+	var grid: Array = []   # per row: [positions, normals, colours]
+	for ri in rows.size():
+		var f: float = rows[ri]
+		var ps: Array[Vector3] = []
+		var ns: Array[Vector3] = []
+		var cs: Array[Color] = []
+		for i in n + 1:
+			var inward := Vector3(centre.x - tops[i].x, 0.0, centre.y - tops[i].z).normalized()
+			var p := bots[i].lerp(tops[i], f) if ri > 0 else bots[i]
+			p += inward * hs[i] * float(bulge[ri])
+			ps.append(p)
+			var h0 := hs[(i - 1 + n) % n]
+			var h1 := hs[(i + 1) % n]
+			var along := Vector3(-inward.z, 0.0, inward.x)
+			var tilt := clampf((h1 - h0) / (2.0 * seg), -1.5, 1.5)
+			# Steeper toward the crest, flatter at the foot.
+			var nrm := (inward * lerpf(0.45, 0.75, f) + Vector3.UP - along * tilt * 0.6 * f).normalized()
+			ns.append(nrm)
+			# Darker at the foot of each hill, lighter on the crest.
+			var c := cols[i] * lerpf(0.7, 1.0, f)
+			c.a = 1.0
+			cs.append(c)
+		grid.append([ps, ns, cs])
+	for ri in rows.size() - 1:
+		var lo: Array = grid[ri]
+		var hi: Array = grid[ri + 1]
+		for i in n:
+			var quad := [[lo, i], [hi, i + 1], [hi, i], [lo, i], [lo, i + 1], [hi, i + 1]]
+			for q in quad:
+				var row: Array = q[0]
+				var k: int = q[1]
+				st.set_color(row[2][k])
+				st.set_normal(row[1][k])
+				st.add_vertex(row[0][k])
 
 
 # ---------------------------------------------------------------------------

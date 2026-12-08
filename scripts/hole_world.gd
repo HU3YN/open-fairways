@@ -558,11 +558,80 @@ func _build_scenery() -> void:
 			if sd < 25.0 or sd > 200.0:
 				continue
 			var mi := MeshInstance3D.new()
-			mi.mesh = _mesa_mesh(rng, rng.randf_range(6.0, 16.0), rng.randf_range(8.0, 24.0), rock)
-			mi.position = Vector3(p.x, -3.0, p.y)
+			# Sea stacks: tall, dark, wave-washed rock columns.
+			mi.mesh = _mesa_mesh(rng, rng.randf_range(6.0, 14.0), rng.randf_range(16.0, 34.0), rock.darkened(0.45))
+			mi.position = Vector3(p.x, -6.0, p.y)
 			mi.material_override = _vertex_color_mat()
 			add_child(mi)
 			placed += 1
+	if theme.get("peaks", false):
+		_build_peaks(rng, center)
+
+
+## Snow-capped mountains far beyond the course (themes with "peaks": true).
+## Each peak is a jagged cone: grey-blue rock low down, snow on the top part.
+## The fog turns them hazy blue with distance.
+func _build_peaks(rng: RandomNumberGenerator, center: Vector2) -> void:
+	var rock: Color = theme["rock"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var count := 9
+	var base_a := rng.randf() * TAU
+	for i in count:
+		# Spread around a wide arc so the range shows behind most holes.
+		var ang := base_a + TAU * float(i) / count + rng.randf_range(-0.25, 0.25)
+		var dist := rng.randf_range(2900.0, 3600.0)
+		var p := center + Vector2(cos(ang), sin(ang)) * dist
+		var height := rng.randf_range(380.0, 720.0)
+		var radius := height * rng.randf_range(1.3, 1.9)
+		_peak(st, rng, Vector3(p.x, layout.outer_height(p) - 40.0, p.y), radius, height, rock)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _vertex_color_mat()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func _peak(st: SurfaceTool, rng: RandomNumberGenerator, base: Vector3, radius: float, height: float, rock: Color) -> void:
+	var sides := 18
+	var rings := 5
+	var ph := rng.randf() * 10.0
+	var top_off := Vector2(rng.randf_range(-0.15, 0.15), rng.randf_range(-0.15, 0.15)) * radius
+	var pts: Array = []
+	for k in rings + 1:
+		var t := float(k) / rings
+		var ring: Array = []
+		for i in sides:
+			var a := TAU * i / sides
+			var jag := 1.0 + 0.28 * sin(a * 3.0 + ph + k) * cos(a * 5.0 - ph) + rng.randf_range(-0.12, 0.12)
+			var r := radius * (1.0 - t) * jag
+			var y := height * pow(t, 0.85) + rng.randf_range(-0.04, 0.04) * height * (1.0 - t)
+			ring.append(base + Vector3(cos(a) * r + top_off.x * t, y, sin(a) * r + top_off.y * t))
+		pts.append(ring)
+	var snow := Color(0.93, 0.95, 0.98)
+	var rock_c := rock.lerp(Color(0.40, 0.46, 0.55), 0.35)
+	for k in rings:
+		for i in sides:
+			var a: Vector3 = pts[k][i]
+			var b: Vector3 = pts[k][(i + 1) % sides]
+			var c2: Vector3 = pts[k + 1][i]
+			var d: Vector3 = pts[k + 1][(i + 1) % sides]
+			var n := (b - a).cross(c2 - a).normalized()
+			if n.dot(Vector3(a.x - base.x, 0, a.z - base.z)) < 0.0:
+				n = -n
+			for v: Vector3 in [a, c2, b, b, c2, d]:
+				var h := (v.y - base.y) / height
+				# Snow line wobbles around the faces; steep shaded sides stay rock.
+				var line := 0.55 + 0.1 * sin(v.x * 0.01 + v.z * 0.013 + ph)
+				var col := rock_c * (0.8 + 0.25 * h)
+				if h > line:
+					col = snow
+				elif h > line - 0.08:
+					col = rock_c.lerp(snow, 0.5)
+				col.a = 1.0
+				st.set_color(col)
+				st.set_normal(n)
+				st.add_vertex(v)
 
 
 func _vertex_color_mat() -> StandardMaterial3D:
@@ -572,51 +641,119 @@ func _vertex_color_mat() -> StandardMaterial3D:
 	return m
 
 
-## A flat-topped rock formation with banded colours.
+## A flat-topped rock formation with banded colours (rock strata). The
+## outline round the base is a smooth closed curve through the random
+## radii, the walls have smooth normals, the cliff edge rolls over into the
+## cap, and each stratum keeps its own colour with a crisp line between.
+## It draws the same random numbers as before, so scenery placement after
+## it does not change.
 func _mesa_mesh(rng: RandomNumberGenerator, radius: float, height: float, col: Color) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sides := 28
-	var rings := 6
-	var radii := PackedFloat32Array()
+	var base_sides := 28
+	var bands := 6
 	var ph := rng.randf() * 10.0
+	var ctrl := PackedFloat32Array()
+	for i in base_sides:
+		var a := TAU * i / base_sides
+		ctrl.append(radius * (0.75 + 0.25 * sin(a * 3.0 + ph) * cos(a * 2.0 + ph * 0.5) + rng.randf_range(-0.06, 0.06)))
+	var sides: int = [40, 56, 72][clampi(quality, 0, 2)]
+	var sub := 3   # rows per stratum
+	# Radius at each angle: a periodic Catmull-Rom curve through the 28
+	# control radii (no corners between them).
+	var radii := PackedFloat32Array()
 	for i in sides:
-		var a := TAU * i / sides
-		radii.append(radius * (0.75 + 0.25 * sin(a * 3.0 + ph) * cos(a * 2.0 + ph * 0.5) + rng.randf_range(-0.06, 0.06)))
-	var pts: Array = []
-	for k in rings + 1:
-		var t := float(k) / rings
-		var y := height * t
-		var shrink := 1.0 - 0.18 * t - 0.25 * pow(t, 6.0)
-		var ring: Array = []
+		var x := float(i) * base_sides / sides
+		var k := int(floor(x))
+		var t := x - k
+		var p0 := ctrl[(k - 1 + base_sides) % base_sides]
+		var p1 := ctrl[k % base_sides]
+		var p2 := ctrl[(k + 1) % base_sides]
+		var p3 := ctrl[(k + 2) % base_sides]
+		radii.append(0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+				+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t))
+	# Wall shape: nearly vertical cliffs leaning in a little, shallow
+	# gullies, and a rounded rim (extra rows curving in over the top).
+	var heights: Array[float] = []
+	var shrinks: Array[float] = []
+	var band_of: Array[int] = []
+	for k in bands * sub + 1:
+		var t := float(k) / (bands * sub)
+		heights.append(height * t)
+		shrinks.append(1.0 - 0.18 * t - 0.25 * pow(t, 6.0))
+		band_of.append(mini(k / sub, bands - 1))
+	var rim := minf(height * 0.06, radius * 0.05)
+	var top_shrink: float = shrinks[-1]
+	for k in range(1, 4):
+		var phi := PI * 0.5 * k / 4.0
+		heights.append(height + rim * sin(phi) * 0.6)
+		shrinks.append(top_shrink - (rim / radius) * (1.0 - cos(phi)) * 1.6)
+		band_of.append(bands - 1)
+	var rows := heights.size()
+	var grid: Array = []
+	for k in rows:
+		var y: float = heights[k]
+		var ring := PackedVector3Array()
 		for i in sides:
 			var a := TAU * i / sides
-			var r := radii[i] * shrink * (1.0 + 0.05 * sin(y * 0.4 + i))
+			# Shallow vertical gullies down the cliffs, as erosion cuts them.
+			var gully := 0.03 * sin(a * 13.0 + ph) + 0.018 * sin(a * 29.0 + ph * 2.3 + y * 0.03)
+			var r := radii[i] * shrinks[k] * (1.0 + gully * (0.4 + 0.6 * smoothstep(0.0, height * 0.3, y)))
 			ring.append(Vector3(cos(a) * r, y, sin(a) * r))
-		pts.append(ring)
-	for k in rings:
-		var band := 0.85 + 0.2 * sin(k * 1.9 + ph)
-		var c := Color(col.r * band, col.g * band, col.b * band)
+		grid.append(ring)
+	# Smooth normals from the grid (across the ring and up the wall).
+	var normals: Array = []
+	for k in rows:
+		var ring_n := PackedVector3Array()
 		for i in sides:
-			var a: Vector3 = pts[k][i]
-			var b: Vector3 = pts[k][(i + 1) % sides]
-			var c2: Vector3 = pts[k + 1][i]
-			var d: Vector3 = pts[k + 1][(i + 1) % sides]
-			var n := (b - a).cross(c2 - a).normalized()
-			if n.dot(Vector3(a.x, 0, a.z)) < 0.0:
+			var g: PackedVector3Array = grid[k]
+			var across: Vector3 = g[(i + 1) % sides] - g[(i - 1 + sides) % sides]
+			var up: Vector3 = (grid[mini(k + 1, rows - 1)] as PackedVector3Array)[i] - (grid[maxi(k - 1, 0)] as PackedVector3Array)[i]
+			var n := up.cross(across).normalized()
+			var p: Vector3 = g[i]
+			if n.dot(Vector3(p.x, 0, p.z)) < 0.0:
 				n = -n
-			for v in [a, c2, b, b, c2, d]:
-				st.set_color(c)
-				st.set_normal(n)
-				st.add_vertex(v)
-	var top: Array = pts[rings]
-	var cy: float = (top[0] as Vector3).y
+			ring_n.append(n)
+		normals.append(ring_n)
+	var band_col: Array[Color] = []
+	for k in bands:
+		var band := 0.85 + 0.2 * sin(k * 1.9 + ph)
+		band_col.append(Color(col.r * band, col.g * band, col.b * band))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in rows - 1:
+		var bk: int = band_of[k]
+		var c0 := band_col[bk]
+		var c1 := c0
+		# Within a stratum, a touch darker at its foot (weathering).
+		if k < bands * sub:
+			var f0 := float(k % sub) / sub
+			var f1 := float(k % sub + 1) / sub
+			c0 = c0 * lerpf(0.93, 1.0, f0)
+			c1 = c1 * lerpf(0.93, 1.0, f1)
+		c0.a = 1.0
+		c1.a = 1.0
+		var g0: PackedVector3Array = grid[k]
+		var g1: PackedVector3Array = grid[k + 1]
+		var n0: PackedVector3Array = normals[k]
+		var n1: PackedVector3Array = normals[k + 1]
+		for i in sides:
+			var j := (i + 1) % sides
+			for v in [[g0[i], n0[i], c0], [g1[i], n1[i], c1], [g0[j], n0[j], c0],
+					[g0[j], n0[j], c0], [g1[i], n1[i], c1], [g1[j], n1[j], c1]]:
+				st.set_color(v[2])
+				st.set_normal(v[1])
+				st.add_vertex(v[0])
+	# The cap: a gentle dome over the last rim row.
+	var top: PackedVector3Array = grid[rows - 1]
+	var topn: PackedVector3Array = normals[rows - 1]
+	var cy: float = heights[rows - 1]
 	var topc := Color(col.r * 0.95, col.g * 0.9, col.b * 0.85)
+	var centre := Vector3(0, cy + rim * 0.3, 0)
 	for i in sides:
-		for v in [Vector3(0, cy, 0), top[(i + 1) % sides], top[i]]:
+		var j := (i + 1) % sides
+		for v in [[centre, Vector3.UP], [top[j], (topn[j] + Vector3.UP * 2.0).normalized()], [top[i], (topn[i] + Vector3.UP * 2.0).normalized()]]:
 			st.set_color(topc)
-			st.set_normal(Vector3.UP)
-			st.add_vertex(v)
+			st.set_normal(v[1])
+			st.add_vertex(v[0])
 	return st.commit()
 
 

@@ -54,6 +54,14 @@ var sea_planes: Array[Vector4] = []   # Vector4(point x, point z, normal x, norm
 var sea_circles: Array[Vector3] = []  # Vector3(centre x, centre z, radius)
 var has_sea := false
 
+# Classic hole formats (spec keys "g" = green template, "f" = hole feature).
+var green_tpl := ""          # "" | "redan" | "biarritz" | "punchbowl" | "stamp" | "island"
+var feature := ""            # "" | "blind" | "cape" | "drivable"
+var pots := false            # links-style small, deep pot bunkers (theme "pots")
+var ridge_s := -1.0          # blind tee shot: distance along the route of the ridge
+var ridge_h := 0.0
+var island_pid := -1         # pond id that rings an island green
+
 var tee_box := Vector4()     # centre x, centre z, half width, half length
 var tee_angle := 0.0
 var tee_pos := Vector2.ZERO  # where the ball is teed up
@@ -98,6 +106,9 @@ func _init(p_course: int, p_hole: int) -> void:
 	oob = theme["oob"]
 	waste = theme["waste"]
 	tee_h = theme["base_h"]
+	green_tpl = spec.get("g", "")
+	feature = spec.get("f", "")
+	pots = theme.get("pots", false)
 
 	rng.seed = int(course["seed"]) * 1000 + p_hole * 7919 + 13
 	noise.seed = rng.randi()
@@ -111,6 +122,10 @@ func _init(p_course: int, p_hole: int) -> void:
 	noise2.fractal_octaves = 2
 
 	_build_route()
+	if feature == "blind":
+		# A ridge across the fairway hides the landing area from the tee.
+		ridge_s = rng.randf_range(150.0, 180.0)
+		ridge_h = rng.randf_range(4.0, 5.5)
 	_build_fairway()
 	_build_green()
 	_build_tee()
@@ -247,6 +262,8 @@ func pond_sdf(p: Vector2, out_id: Array = []) -> float:
 	var best_id := -1
 	for i in pond_e.size():
 		var d := ellipse_sdf(p, pond_e[i], pond_a[i])
+		if pond_id[i] == island_pid:
+			d = maxf(d, 9.0 - green_sdf(p))   # leave the green and a collar of land dry
 		if d < best:
 			best = d
 			best_id = pond_id[i]
@@ -298,12 +315,22 @@ func base_height(p: Vector2) -> float:
 	var damp := lerpf(0.35, 1.0, smoothstep(-10.0, 28.0, minf(fw, rp.y - hw)))
 	h += n * damp
 	h += noise2.get_noise_2d(p.x * 0.7, p.y * 0.7) * amp2 * damp
+	if ridge_s > 0.0:
+		h += ridge_h * exp(-pow((rp.x - ridge_s) / 17.0, 2.0)) * (1.0 - smoothstep(45.0, 95.0, rp.y))
 	return h
 
 
 func green_surface(p: Vector2) -> float:
 	var d := p - green_c
-	return green_h + d.dot(green_slope) + 0.07 * sin(p.x * 0.23 + green_ph.x) * sin(p.y * 0.19 + green_ph.y)
+	var h := green_h + d.dot(green_slope) + 0.07 * sin(p.x * 0.23 + green_ph.x) * sin(p.y * 0.19 + green_ph.y)
+	match green_tpl:
+		"biarritz":
+			# A deep swale across the middle of a long green.
+			h -= 0.75 * exp(-pow(d.dot(green_dir) / 4.5, 2.0))
+		"punchbowl":
+			# A bowl: the edges rise, so shots feed toward the middle.
+			h += 0.0042 * d.length_squared()
+	return h
 
 
 ## Final ground height used for the mesh and for the ball.
@@ -317,12 +344,18 @@ func height_at(p: Vector2) -> float:
 		var gd := green_sdf(p)
 		if gd < 11.0:
 			h = lerpf(green_surface(p), h, smoothstep(0.0, 11.0, gd))
+		if green_tpl == "punchbowl" and gd > 1.5 and gd < 17.0:
+			# Grassy mounds ring the bowl.
+			h += 1.7 * sin((gd - 1.5) / 15.5 * PI) * (0.8 + 0.2 * sin(p.x * 0.3 + p.y * 0.2))
 		var bd := bunker_sdf(p)
 		if bd < 1.8:
 			if bd < 0.0:
-				h -= 0.85 * smoothstep(0.0, 2.4, -bd)
+				if pots:
+					h -= 1.35 * smoothstep(0.0, 1.3, -bd)   # steep revetted face
+				else:
+					h -= 0.85 * smoothstep(0.0, 2.4, -bd)
 			else:
-				h += 0.18 * sin(bd / 1.8 * PI)
+				h += (0.3 if pots else 0.18) * sin(bd / 1.8 * PI)
 	if pond_count > 0:
 		var idv := [0]
 		var pd := pond_sdf(p, idv)
@@ -439,7 +472,7 @@ func _build_fairway() -> void:
 	var s0: float
 	var s1: float
 	if par == 3:
-		if spec.get("w", "") == "carry" or spec.get("s", "") == "carry":
+		if spec.get("w", "") == "carry" or spec.get("s", "") == "carry" or green_tpl == "island":
 			return
 		s0 = L - 42.0
 		s1 = L - 12.0
@@ -484,8 +517,9 @@ func _build_green() -> void:
 	var off := across * rng.randf_range(-0.5, 0.5) * rx + green_dir * rng.randf_range(-0.4, 0.4) * rz
 	green_e.append(Vector4(green_c.x + off.x, green_c.y + off.y, rx * rng.randf_range(0.55, 0.75), rz * rng.randf_range(0.55, 0.75)))
 	green_a.append(ang + rng.randf_range(-0.4, 0.4))
-	green_slope = green_dir.rotated(rng.randf_range(-1.1, 1.1)) * rng.randf_range(0.008, 0.02)
+	green_slope = green_dir.rotated(rng.randf_range(-1.1, 1.1)) * rng.randf_range(0.008, 0.02) * float(theme.get("green_tilt", 1.0))
 	green_ph = Vector2(rng.randf() * TAU, rng.randf() * TAU)
+	_apply_green_template(across)
 	# Pin: somewhere comfortably inside the green.
 	pin = green_c
 	for i in 40:
@@ -493,6 +527,86 @@ func _build_green() -> void:
 		if green_sdf(cand) < -3.5:
 			pin = cand
 			break
+
+
+## Classic green shapes. Each replaces the random green above with a known
+## architectural type (they are generic golf-design templates, not copies
+## of any real hole).
+func _apply_green_template(across: Vector2) -> void:
+	match green_tpl:
+		"redan":
+			# Long, narrow green set on a diagonal from front-right to back-left,
+			# falling away from the front: play a running shot that feeds left.
+			var u := (green_dir - across).normalized()
+			green_e.clear()
+			green_e.append(Vector4(green_c.x, green_c.y, 21.0, 9.5))
+			green_a = PackedFloat32Array([atan2(u.y, u.x)])
+			green_slope = -u * 0.022 + across * 0.004
+		"biarritz":
+			# Very long green with a swale across its middle.
+			var ang := atan2(across.y, across.x)
+			green_e.clear()
+			green_e.append(Vector4(green_c.x, green_c.y, 11.5, 27.0))
+			green_a = PackedFloat32Array([ang])
+			green_slope = green_dir * 0.004
+		"punchbowl":
+			var ang := atan2(across.y, across.x)
+			green_e.clear()
+			green_e.append(Vector4(green_c.x, green_c.y, 14.0, 15.5))
+			green_a = PackedFloat32Array([ang])
+			green_slope *= 0.35
+		"stamp":
+			# A tiny "postage stamp" green ringed by deep bunkers.
+			var ang := atan2(across.y, across.x)
+			green_e.clear()
+			green_e.append(Vector4(green_c.x, green_c.y, 7.0, 9.0))
+			green_a = PackedFloat32Array([ang])
+		"island":
+			var ang := atan2(across.y, across.x)
+			green_e.clear()
+			green_e.append(Vector4(green_c.x, green_c.y, 13.0, 14.5))
+			green_a = PackedFloat32Array([ang])
+			green_slope *= 0.6
+	if green_tpl != "":
+		pin = green_c
+		for i in 40:
+			var rx := green_e[0].z
+			var rz := green_e[0].w
+			var cand := green_c + Vector2(rng.randf_range(-0.6, 0.6) * rx, rng.randf_range(-0.6, 0.6) * rz).rotated(green_a[0])
+			if green_sdf(cand) < -2.5:
+				pin = cand
+				break
+
+
+## Championship setup: moves the pin to a tougher spot near the edge of the
+## green (a different one each round) and steepens the green a little, so
+## putts break more and run on. Uses its own random generator, so the rest
+## of the hole stays exactly the same. Call it before HoleWorld.create().
+func set_championship_pin(round_no: int, tough := 1.0) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = rng.seed * 31 + round_no * 977 + 5
+	var across := right_of(green_dir)
+	var rx := green_e[0].z
+	var rz := green_e[0].w
+	# Inside the green but only 2.2-3.2 m from its edge (normal pins keep 3.5 m+).
+	var lo := -3.2
+	var hi := -2.2
+	var best := pin
+	var best_score := -1e9
+	for i in 80:
+		var cand := green_c + across * r.randf_range(-0.85, 0.85) * rx + green_dir * r.randf_range(-0.85, 0.85) * rz
+		var sd := green_sdf(cand)
+		if sd > hi or sd < lo - 1.5:
+			continue
+		# Prefer spots tucked toward a bunker or the back of the green.
+		var score := -absf(sd - (lo + hi) * 0.5)
+		score -= minf(bunker_sdf(cand), 20.0) * 0.08
+		score += r.randf() * 0.6
+		if score > best_score:
+			best_score = score
+			best = cand
+	pin = best
+	green_slope *= 1.0 + 0.12 * tough
 
 
 func _build_tee() -> void:
@@ -588,6 +702,24 @@ func _build_water() -> void:
 				var cc: Vector2 = c + r * (k * 52.0) + d * (rng.randf_range(-4.0, 4.0) + k * k * 3.0)
 				_add_pond_ellipse(cc, 32.0, rng.randf_range(4.8, 6.0), ang + rng.randf_range(-0.12, 0.12))
 			pond_count += 1
+	if green_tpl == "island":
+		island_pid = pond_count
+		var gr2 := maxf(green_e[0].z, green_e[0].w)
+		_add_pond_ellipse(green_c, gr2 + 24.0, gr2 + 22.0, green_a[0])
+		pond_count += 1
+	if feature == "cape":
+		# Water cuts diagonally into the inside of the dogleg off the tee:
+		# the more of it you carry, the shorter the hole plays.
+		var dog: float = spec.get("d", 0.0)
+		var side := 1.0 if dog >= 0.0 else -1.0
+		var sc := minf(rng.randf_range(165.0, 185.0), L - 150.0)
+		var d := route_dir(sc)
+		var c := route_point(sc) + right_of(d) * side * (hw * 0.55 + 15.0)
+		var u := d.rotated(-side * 0.65)
+		var ang := atan2(u.y, u.x)
+		_add_pond_ellipse(c, 62.0, 17.0, ang)
+		_add_pond_ellipse(c - u * 30.0 + right_of(d) * side * 10.0, 26.0, 14.0, ang + 0.3 * side)
+		pond_count += 1
 
 
 func _bunker_ok(c: Vector2, r: float) -> bool:
@@ -611,9 +743,66 @@ func _add_bunker(c: Vector2, along_axis: Vector2, rl: float, rw: float) -> void:
 	bunker_a.append(ang + rng.randf_range(-0.5, 0.5))
 
 
+func _add_pot(c: Vector2, r: float) -> void:
+	bunker_e.append(Vector4(c.x, c.y, r, r * rng.randf_range(0.85, 1.0)))
+	bunker_a.append(rng.randf() * TAU)
+
+
+## Links bunkering: small, deep, round pots around the green and scattered
+## across the driving zone (some right in the fairway).
+func _build_pot_bunkers() -> void:
+	var L := length_m
+	var greenside := rng.randi_range(3, 5)
+	if green_tpl == "stamp":
+		greenside = 6
+	var tries := 0
+	var placed := 0
+	while placed < greenside and tries < 40:
+		tries += 1
+		var u := (-green_dir).rotated(rng.randf_range(-PI, PI) * (0.85 if green_tpl != "stamp" else 1.0))
+		var edge := 0.0
+		while edge < 30.0 and green_sdf(green_c + u * edge) < 0.0:
+			edge += 0.5
+		var r := rng.randf_range(2.0, 2.9)
+		var c := green_c + u * (edge + FRINGE_W + 0.6 + r)
+		if not _bunker_ok(c, r + 1.0) or bunker_sdf(c) < r + 2.0:
+			continue
+		_add_pot(c, r)
+		placed += 1
+	if green_tpl == "redan":
+		# The deep bunker guarding the front-left of the diagonal green.
+		var u := (-green_dir - right_of(green_dir)).normalized()
+		var edge := 0.0
+		while edge < 30.0 and green_sdf(green_c + u * edge) < 0.0:
+			edge += 0.5
+		_add_pot(green_c + u * (edge + FRINGE_W + 3.0), 3.4)
+	if par == 3:
+		return
+	var n := rng.randi_range(4, 7)
+	for i in n:
+		var s := rng.randf_range(180.0, 290.0)
+		if s > L - 90.0:
+			continue
+		var d := route_dir(s)
+		var r := rng.randf_range(1.9, 2.6)
+		var lat := rng.randf_range(-1.15, 1.15) * _fair_half_width(s)
+		var c := route_point(s) + right_of(d) * lat
+		if _bunker_ok(c, r + 1.0) and bunker_sdf(c) > r + 6.0:
+			_add_pot(c, r)
+	if par == 5:
+		for i in 3:
+			var s := L - rng.randf_range(70.0, 130.0)
+			var c := route_point(s) + right_of(route_dir(s)) * rng.randf_range(-1.0, 1.0) * _fair_half_width(s)
+			if _bunker_ok(c, 3.5) and bunker_sdf(c) > 8.0:
+				_add_pot(c, rng.randf_range(2.0, 2.6))
+
+
 func _build_bunkers() -> void:
 	bunker_e.clear()
 	bunker_a = PackedFloat32Array()
+	if pots:
+		_build_pot_bunkers()
+		return
 	var L := length_m
 	# Greenside bunkers hug the green edge.
 	var angles := [-38.0, 38.0, -85.0, 85.0, 150.0, -150.0, 0.0]
@@ -640,6 +829,23 @@ func _build_bunkers() -> void:
 			continue
 		_add_bunker(c, right_of(u), rng.randf_range(7.0, 11.0), radial)
 		placed += 1
+	if green_tpl == "redan":
+		var u := (-green_dir - right_of(green_dir)).normalized()
+		var edge := 0.0
+		while edge < 30.0 and green_sdf(green_c + u * edge) < 0.0:
+			edge += 0.5
+		var c := green_c + u * (edge + FRINGE_W + 3.5)
+		if bunker_sdf(c) > 2.0:
+			_add_bunker(c, right_of(u), 8.0, 3.6)
+	if green_tpl == "stamp":
+		for k in 5:
+			var u := (-green_dir).rotated(TAU * k / 5.0 + 0.3)
+			var edge := 0.0
+			while edge < 30.0 and green_sdf(green_c + u * edge) < 0.0:
+				edge += 0.5
+			var c := green_c + u * (edge + FRINGE_W + 3.0)
+			if _bunker_ok(c, 3.0) and bunker_sdf(c) > 1.0:
+				_add_bunker(c, right_of(u), 4.5, 2.6)
 	if par == 3:
 		return
 	# Fairway bunkers around the driving zone.

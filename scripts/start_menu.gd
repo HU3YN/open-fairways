@@ -1,18 +1,33 @@
 class_name StartMenu
 extends Node3D
-## The first screen: pick a course, how many holes and the graphics level,
-## then Play. Behind it the first hole of the chosen course slowly turns.
+## The first screen. Pick Free play or Championship at the top.
+## Free play: a course, how many holes and the graphics level, then Play.
+## Championship: one of the four championships (the Four Crowns), the
+## length and the strength of the field; the card on the right shows which
+## crowns you have won. Behind it the first hole of the course slowly turns.
 ## Keyboard: up/down to move, left/right to change, Enter or Space to play.
 ## Gamepad: D-pad or stick, A to play. Mouse: click the arrows or rows.
 
 signal play(course: int, mode: int, quality: int)
+signal play_championship(event: int, length: int, level: int, quality: int)
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 
+const MENU_MODES := ["Free play", "Championship"]
+
 var course_i := 0
 var mode := 0
 var quality := 1
+var menu_mode := 0            # 0 free play, 1 championship
+var champ_event := 0
+var champ_length := 0
+var champ_level := 1
+var progress := {}            # championship progress, see Championship.load_progress
+var detail: Label
+var crowns_panel: PanelContainer
+var crowns_view: CrownsCard
+var quit_btn: Button
 var hud: Hud           # only used for fonts and button styling
 var ui: CanvasLayer
 var rows: Array[MenuRow] = []
@@ -70,9 +85,9 @@ func _build_ui() -> void:
 	v.anchor_top = 0.5
 	v.anchor_bottom = 0.5
 	v.offset_left = 110
-	v.offset_top = -380
+	v.offset_top = -430
 	v.offset_right = 860
-	v.offset_bottom = 360
+	v.offset_bottom = 400
 	v.add_theme_constant_override("separation", 10)
 	ui.add_child(v)
 
@@ -81,7 +96,7 @@ func _build_ui() -> void:
 	var title := hud.label("OPEN FAIRWAYS", hud.f_cond, 112)
 	v.add_child(title)
 	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 26)
+	gap.custom_minimum_size = Vector2(0, 12)
 	v.add_child(gap)
 
 	course_title = hud.label("", hud.f_cond, 46)
@@ -90,11 +105,15 @@ func _build_ui() -> void:
 	v.add_child(course_tag)
 	course_info = hud.label("", hud.f_cond_semi, 23, Hud.ACCENT)
 	v.add_child(course_info)
+	detail = hud.label("", hud.f_reg, 20, Hud.DIM)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail.custom_minimum_size = Vector2(740, 0)
+	v.add_child(detail)
 	var gap2 := Control.new()
-	gap2.custom_minimum_size = Vector2(0, 18)
+	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["COURSE", "course"], ["HOLES", "mode"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
@@ -105,26 +124,33 @@ func _build_ui() -> void:
 		rows.append(r)
 
 	var gap3 := Control.new()
-	gap3.custom_minimum_size = Vector2(0, 14)
+	gap3.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap3)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 14)
 	v.add_child(hb)
 	play_btn = hud.button("Play", "play", hb, true)
 	play_btn.custom_minimum_size = Vector2(280, 62)
-	var quit_btn := hud.button("Quit", "quit", hb)
+	quit_btn = hud.button("Quit", "quit", hb)
 	quit_btn.custom_minimum_size = Vector2(160, 62)
 	hud.menu_action.connect(_on_action)
 
-	# Focus order: rows then Play.
-	for i in rows.size():
-		var prev: Control = rows[i - 1] if i > 0 else quit_btn
-		var next: Control = rows[i + 1] if i < rows.size() - 1 else play_btn
-		rows[i].focus_neighbor_top = rows[i].get_path_to(prev)
-		rows[i].focus_neighbor_bottom = rows[i].get_path_to(next)
-	play_btn.focus_neighbor_top = play_btn.get_path_to(rows[-1])
-	quit_btn.focus_neighbor_top = quit_btn.get_path_to(rows[-1])
-	play_btn.focus_neighbor_bottom = play_btn.get_path_to(rows[0])
+	# The Four Crowns card (championship page only), bottom right.
+	crowns_panel = hud.panel(Hud.PANEL, 8, 22, true)
+	crowns_panel.anchor_left = 1.0
+	crowns_panel.anchor_right = 1.0
+	crowns_panel.anchor_top = 1.0
+	crowns_panel.anchor_bottom = 1.0
+	crowns_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	crowns_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	crowns_panel.offset_right = -80
+	crowns_panel.offset_bottom = -110
+	ui.add_child(crowns_panel)
+	crowns_view = CrownsCard.new()
+	crowns_view.menu = self
+	crowns_view.custom_minimum_size = Vector2(500, 300)
+	crowns_panel.add_child(crowns_view)
+	_update_focus()
 
 	var help := hud.label("UP / DOWN  CHOOSE      LEFT / RIGHT  CHANGE      ENTER  PLAY      F11  FULLSCREEN", hud.f_cond_semi, 21, Color(1, 1, 1, 0.6))
 	help.anchor_top = 1.0
@@ -141,7 +167,46 @@ func _build_ui() -> void:
 	play_btn.grab_focus()
 
 
+## Only the rows that belong to the current page are shown; up/down skips the rest.
+func _row_visible(key: String) -> bool:
+	match key:
+		"course", "mode":
+			return menu_mode == 0
+		"event", "length", "level":
+			return menu_mode == 1
+	return true
+
+
+func _update_focus() -> void:
+	var vis: Array[MenuRow] = []
+	for r in rows:
+		r.visible = _row_visible(r.key)
+		if r.visible:
+			vis.append(r)
+	for i in vis.size():
+		var prev: Control = vis[i - 1] if i > 0 else quit_btn
+		var next: Control = vis[i + 1] if i < vis.size() - 1 else play_btn
+		vis[i].focus_neighbor_top = vis[i].get_path_to(prev)
+		vis[i].focus_neighbor_bottom = vis[i].get_path_to(next)
+	play_btn.focus_neighbor_top = play_btn.get_path_to(vis[-1])
+	quit_btn.focus_neighbor_top = quit_btn.get_path_to(vis[-1])
+	play_btn.focus_neighbor_bottom = play_btn.get_path_to(vis[0])
+	crowns_panel.visible = menu_mode == 1
+
+
+## The course shown behind the menu.
+func _bg_course() -> int:
+	if menu_mode == 1:
+		return int(Championship.EVENTS[champ_event]["course"])
+	return course_i
+
+
 func _refresh() -> void:
+	if menu_mode == 1:
+		_refresh_championship()
+		return
+	detail.text = ""
+	detail.visible = false
 	var c := CourseCatalog.get_course(course_i)
 	course_title.text = String(c["name"]).to_upper()
 	course_tag.text = c["tagline"]
@@ -156,6 +221,24 @@ func _refresh() -> void:
 	course_info.text = ("PAR %d  ·  %s YARDS  ·  %s" % [par, _thousands(yds), MODES[mode]]).to_upper()
 	for r in rows:
 		r.queue_redraw()
+
+
+func _refresh_championship() -> void:
+	var ev: Dictionary = Championship.EVENTS[champ_event]
+	var c := CourseCatalog.get_course(int(ev["course"]))
+	course_title.text = String(ev["name"]).to_upper()
+	course_tag.text = ev["tagline"]
+	var par := 0
+	var yds := 0
+	for h in c["holes"]:
+		par += int(h["p"])
+		yds += int(h["y"])
+	course_info.text = ("%s  ·  PAR %d  ·  %s YARDS" % [c["name"], par, _thousands(yds)]).to_upper()
+	detail.visible = true
+	detail.text = "%s %s" % [Championship.LENGTH_INFO[champ_length], Championship.LEVEL_INFO[champ_level]]
+	for r in rows:
+		r.queue_redraw()
+	crowns_view.queue_redraw()
 
 
 static func _thousands(n: int) -> String:
@@ -173,6 +256,14 @@ func value_text(key: String) -> String:
 			return MODES[mode]
 		"quality":
 			return QUALITY[quality]
+		"menu_mode":
+			return MENU_MODES[menu_mode]
+		"event":
+			return Championship.EVENTS[champ_event]["short"]
+		"length":
+			return Championship.LENGTHS[champ_length]
+		"level":
+			return Championship.LEVELS[champ_level]
 	return ""
 
 
@@ -185,6 +276,19 @@ func change(key: String, step: int) -> void:
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+		"menu_mode":
+			menu_mode = (menu_mode + step + 2) % 2
+			_update_focus()
+			if _bg_course() != built_course:
+				rebuild_t = 0.7
+		"event":
+			var n := Championship.EVENTS.size()
+			champ_event = (champ_event + step + n) % n
+			rebuild_t = 0.7
+		"length":
+			champ_length = (champ_length + step + Championship.LENGTHS.size()) % Championship.LENGTHS.size()
+		"level":
+			champ_level = (champ_level + step + Championship.LEVELS.size()) % Championship.LEVELS.size()
 	sfx.play("ui_move", -6)
 	_refresh()
 
@@ -192,7 +296,10 @@ func change(key: String, step: int) -> void:
 func _on_action(id: String) -> void:
 	if id == "play":
 		sfx.play("ui_select", -4)
-		play.emit(course_i, mode, quality)
+		if menu_mode == 1:
+			play_championship.emit(champ_event, champ_length, champ_level, quality)
+		else:
+			play.emit(course_i, mode, quality)
 	elif id == "quit":
 		get_tree().quit()
 
@@ -205,7 +312,8 @@ func _process(dt: float) -> void:
 
 
 func _build_background() -> void:
-	if built_course == course_i:
+	var bc := _bg_course()
+	if built_course == bc:
 		return
 	fade.visible = true
 	var tw := create_tween()
@@ -216,9 +324,9 @@ func _build_background() -> void:
 		world.queue_free()
 	if env:
 		env.queue_free()
-	built_course = course_i
-	var c := CourseCatalog.get_course(course_i)
-	var lay := HoleLayout.new(course_i, 0)
+	built_course = bc
+	var c := CourseCatalog.get_course(bc)
+	var lay := HoleLayout.new(bc, 0)
 	world = HoleWorld.create(lay, 0)
 	add_child(world)
 	env = WorldEnv.create(c["theme"], 0)
@@ -287,3 +395,38 @@ class MenuRow extends Button:
 		draw_string(hud.f_cond, Vector2(x0, y + 1), "<", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(col, 0.6))
 		draw_string(hud.f_cond, Vector2(x0 + 26, y + 1), val.to_upper(), HORIZONTAL_ALIGNMENT_CENTER, x1 - x0 - 52, 28, col)
 		draw_string(hud.f_cond, Vector2(x1 - 14, y + 1), ">", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(col, 0.6))
+
+
+class CrownsCard extends Control:
+	## The Four Crowns: one crown per championship, gold once you have won it,
+	## with your best finish. The selected event is highlighted.
+	var menu: StartMenu
+
+	func _draw() -> void:
+		var hud := menu.hud
+		var prog: Dictionary = menu.progress
+		var won: Array = prog.get("won", [0, 0, 0, 0])
+		var best: Array = prog.get("best", [0, 0, 0, 0])
+		var held := 0
+		for w in won:
+			if int(w) > 0:
+				held += 1
+		draw_string(hud.f_cond, Vector2(0, 34), "THE FOUR CROWNS", HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Hud.TEXT)
+		var status := "GRAND SLAM: ALL FOUR HELD" if held == 4 else "%d OF 4 WON" % held
+		draw_string(hud.f_cond_semi, Vector2(0, 34), status, HORIZONTAL_ALIGNMENT_RIGHT, size.x, 21, Hud.ACCENT if held > 0 else Hud.DIM)
+		for i in Championship.EVENTS.size():
+			var y := 62.0 + i * 58.0
+			var ev: Dictionary = Championship.EVENTS[i]
+			var sel := i == menu.champ_event
+			if sel:
+				var sb := StyleBoxFlat.new()
+				sb.bg_color = Color(1, 1, 1, 0.07)
+				sb.set_corner_radius_all(5)
+				draw_style_box(sb, Rect2(-8, y - 4, size.x + 16, 54))
+			var w := int(won[i]) if i < won.size() else 0
+			BroadcastHud.draw_crown(self, Vector2(26, y + 23), 38.0, w > 0)
+			draw_string(hud.f_cond_semi, Vector2(62, y + 22), String(ev["name"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, size.x - 62, 22, Hud.TEXT if sel else Color(1, 1, 1, 0.8))
+			var line := "%s  ·  %s" % [CourseCatalog.get_course(int(ev["course"]))["name"], Championship.best_text(int(best[i]) if i < best.size() else 0)]
+			if w > 1:
+				line += " ×%d" % w
+			draw_string(hud.f_reg, Vector2(62, y + 44), line, HORIZONTAL_ALIGNMENT_LEFT, size.x - 62, 17, Hud.ACCENT if w > 0 else Hud.DIM)

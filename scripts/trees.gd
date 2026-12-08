@@ -99,7 +99,8 @@ static func collision(type: String) -> Dictionary:
 	return {"trunk_r": trunk_r, "trunk_h": trunk_h, "spheres": spheres, "solid": cactus}
 
 
-## One mesh per variant. `hi` controls how round the leaf clumps are.
+## One mesh per variant. `hi` (trees in and near play) gets rounder trunks
+## and leaf clumps than the far-away scenery trees.
 static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(type) + variant * 977
@@ -108,67 +109,169 @@ static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi:
 	var parts: Array = TEMPLATES[type]
 	var cactus := type == "cactus"
 	var jitter := 0.0 if variant == 0 else 0.18
+	# Trunk and branch pieces first. A cactus's arm is two pieces (out, then
+	# up); those are joined into one tube with a rounded elbow and a domed
+	# tip, so the arms grow smoothly out of the stem.
+	var chains: Array = []   # each: [points, r0, r1, template end, is the main trunk]
 	for part in parts:
-		if part[0] == "trunk":
-			var a: Vector3 = part[1]
-			var b: Vector3 = part[2]
-			if a.y >= 0.0:
-				b += Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.3, 0.3), rng.randf_range(-1, 1)) * jitter * b.distance_to(a) * 0.5
-			var col := bark
-			if cactus:
-				col = leaf
-			_add_trunk(st, a, b, part[3], part[4], 16 if hi else 8, Color(col.r, col.g, col.b, 0.0), cactus)
-		else:
-			var c: Vector3 = part[1]
-			var r: Vector3 = part[2]
-			c += Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.5), rng.randf_range(-1, 1)) * jitter * r.x
-			r *= 1.0 + rng.randf_range(-1, 1) * jitter
-			var tone := leaf * rng.randf_range(0.9, 1.1)
-			if cactus:
-				_add_blob(st, c, r, Color(tone.r, tone.g, tone.b, 0.0), 2 if hi else 1, rng, 0.02)
-			else:
-				# A darker solid core so you can't see through the crown, then
-				# many small leaf cards around it for a leafy outline.
-				var core := tone * 0.78
-				_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 2 if hi else 1, rng, 0.2)
-				_add_leaf_cards(st, c, r, Color(tone.r, tone.g, tone.b, 1.0), 70 if hi else 26, rng)
+		if part[0] != "trunk":
+			continue
+		var a: Vector3 = part[1]
+		var b: Vector3 = part[2]
+		if a.y >= 0.0:
+			b += Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.3, 0.3), rng.randf_range(-1, 1)) * jitter * b.distance_to(a) * 0.5
+		if cactus and not chains.is_empty():
+			var last: Array = chains[-1]
+			var tip: Vector3 = last[3]
+			if (part[1] as Vector3).distance_to(tip) < 0.15:
+				(last[0] as Array).append(b)
+				last[2] = part[4]
+				last[3] = part[2]
+				continue
+		chains.append([[a, b], part[3], part[4], part[2], a.y < 0.0])
+	var sides: int = (36 if hi else 20) if cactus else (20 if hi else 10)
+	for ch in chains:
+		var col := leaf if cactus else bark
+		var pts := _fillet(ch[0], 0.32)
+		_add_tube(st, pts, ch[1], ch[2], sides, Color(col.r, col.g, col.b, 0.0), cactus, cactus, ch[4] and not cactus, hi)
+	for part in parts:
+		if part[0] != "blob":
+			continue
+		var c: Vector3 = part[1]
+		var r: Vector3 = part[2]
+		c += Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.5), rng.randf_range(-1, 1)) * jitter * r.x
+		r *= 1.0 + rng.randf_range(-1, 1) * jitter
+		var tone := leaf * rng.randf_range(0.9, 1.1)
+		if cactus:
+			# The tube's domed tips replace the little cap blobs.
+			continue
+		# A darker solid core so you can't see through the crown, then
+		# many small leaf cards around it for a leafy outline.
+		var core := tone * 0.78
+		_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 2 if hi else 1, rng, 0.2 if hi else 0.12)
+		_add_leaf_cards(st, c, r, Color(tone.r, tone.g, tone.b, 1.0), 70 if hi else 26, rng)
 	return st.commit()
 
 
-static func _add_trunk(st: SurfaceTool, a: Vector3, b: Vector3, r0: float, r1: float, sides: int, col: Color, ribs: bool) -> void:
-	var axis := (b - a).normalized()
-	var ref := Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT
-	var u := axis.cross(ref).normalized()
-	var v := axis.cross(u).normalized()
-	var rings := 4
-	for k in rings:
-		var t0 := float(k) / rings
-		var t1 := float(k + 1) / rings
-		var p0 := a.lerp(b, t0)
-		var p1 := a.lerp(b, t1)
-		var ra := lerpf(r0, r1, t0)
-		var rb := lerpf(r0, r1, t1)
-		for i in sides:
-			var a0 := TAU * i / sides
-			var a1 := TAU * (i + 1) / sides
-			var n0 := (u * cos(a0) + v * sin(a0))
-			var n1 := (u * cos(a1) + v * sin(a1))
-			var rib0 := 1.0
-			var rib1 := 1.0
+## Rounds the corners of a polyline: each inner corner becomes a short
+## curve (a quadratic Bezier from `radius` metres before it to `radius`
+## metres after it).
+static func _fillet(src: Array, radius: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.append(src[0])
+	for i in range(1, src.size() - 1):
+		var p0: Vector3 = src[i - 1]
+		var p1: Vector3 = src[i]
+		var p2: Vector3 = src[i + 1]
+		var d0 := minf(radius, p0.distance_to(p1) * 0.45)
+		var d1 := minf(radius, p1.distance_to(p2) * 0.45)
+		var s := p1 + (p0 - p1).normalized() * d0
+		var e := p1 + (p2 - p1).normalized() * d1
+		for k in 7:
+			var t := float(k) / 6.0
+			out.append(s.lerp(p1, t).lerp(p1.lerp(e, t), t))
+	out.append(src[-1])
+	return out
+
+
+## A round tube along a path: tapering from r0 to r1, with smooth normals
+## that follow the taper (and the ribs of a cactus), an optional rounded
+## dome on the far end and an optional root flare at the ground.
+static func _add_tube(st: SurfaceTool, path: PackedVector3Array, r0: float, r1: float, sides: int, col: Color,
+		ribs: bool, dome: bool, flare: bool, hi: bool) -> void:
+	# Rings every ~1 m (2.5 m far away) along straight runs, bunched up
+	# near a flared root; every point of a curved elbow is kept.
+	var pts := PackedVector3Array()
+	var len_acc := PackedFloat32Array()
+	var total := 0.0
+	pts.append(path[0])
+	len_acc.append(0.0)
+	for i in range(1, path.size()):
+		var seg := path[i - 1].distance_to(path[i])
+		var n := maxi(1, int(ceil(seg / (1.0 if hi else 2.5))))
+		var bunch := flare and i == 1
+		if bunch:
+			n = maxi(n, 6 if hi else 3)
+		for k in range(1, n + 1):
+			var t := float(k) / n
+			if bunch:
+				t = t * t   # rings bunch up near the ground for the flare
+			pts.append(path[i - 1].lerp(path[i], t))
+			len_acc.append(total + seg * t)
+		total += seg
+	var ring_count := pts.size()
+	var rad := PackedFloat32Array()
+	for i in ring_count:
+		var r := lerpf(r0, r1, len_acc[i] / maxf(total, 1e-4))
+		if flare:
+			# Roots spread the trunk out where it meets the ground.
+			r *= 1.0 + 0.55 * exp(-maxf(pts[i].y + 0.05, 0.0) / 0.28)
+		rad.append(r)
+	var dome_rings := (4 if hi else 2) if dome else 0
+	var tangents := PackedVector3Array()
+	for i in ring_count:
+		tangents.append((pts[mini(i + 1, ring_count - 1)] - pts[maxi(i - 1, 0)]).normalized())
+	# A frame carried along the path without twisting.
+	var ref := Vector3.UP if absf(tangents[0].y) < 0.9 else Vector3.RIGHT
+	var u := tangents[0].cross(ref).normalized()
+	var rings: Array = []   # each: [positions, normals, colour]
+	for i in ring_count + dome_rings:
+		var ii := mini(i, ring_count - 1)
+		var t: Vector3 = tangents[ii]
+		u = (u - t * u.dot(t)).normalized()
+		var v := t.cross(u).normalized()
+		var centre: Vector3 = pts[ii]
+		var r: float = rad[ii]
+		var slope := 0.0
+		var phi := 0.0
+		var rib_k := 1.0
+		if i < ring_count:
+			var j0 := maxi(i - 1, 0)
+			var j1 := mini(i + 1, ring_count - 1)
+			slope = (rad[j1] - rad[j0]) / maxf(len_acc[j1] - len_acc[j0], 1e-4)
+		else:
+			phi = PI * 0.5 * float(i - ring_count + 1) / (dome_rings + 1)
+			centre = pts[ring_count - 1] + t * rad[ring_count - 1] * sin(phi) * 0.85
+			r = rad[ring_count - 1] * cos(phi)
+			rib_k = cos(phi)
+		# Darker toward the ground (fake ambient occlusion).
+		var c := col * lerpf(0.65, 1.0, clampf(centre.y / 3.0, 0.0, 1.0))
+		c.a = col.a
+		var ps := PackedVector3Array()
+		var ns := PackedVector3Array()
+		for k in sides + 1:
+			var ang := TAU * float(k % sides) / sides
+			var radial := u * cos(ang) + v * sin(ang)
+			var around := -u * sin(ang) + v * cos(ang)
+			var rib := 1.0
+			var drib := 0.0
 			if ribs:
-				rib0 = 1.0 + 0.08 * cos(a0 * 6.0)
-				rib1 = 1.0 + 0.08 * cos(a1 * 6.0)
-			# Darker toward the ground (fake ambient occlusion).
-			var c0 := col * lerpf(0.65, 1.0, clampf(p0.y / 3.0, 0.0, 1.0))
-			var c1 := col * lerpf(0.65, 1.0, clampf(p1.y / 3.0, 0.0, 1.0))
-			c0.a = col.a
-			c1.a = col.a
-			var q00 := p0 + n0 * ra * rib0
-			var q01 := p0 + n1 * ra * rib1
-			var q10 := p1 + n0 * rb * rib0
-			var q11 := p1 + n1 * rb * rib1
-			_tri(st, q00, n0, c0, q10, n0, c1, q01, n1, c0)
-			_tri(st, q01, n1, c0, q10, n0, c1, q11, n1, c1)
+				rib = 1.0 + 0.07 * rib_k * cos(ang * 6.0)
+				drib = -0.42 * rib_k * sin(ang * 6.0)
+			ps.append(centre + radial * r * rib)
+			var n := radial - around * (drib / rib) - t * slope
+			if i >= ring_count:
+				n = (radial - around * (drib / rib)) * cos(phi) + t * sin(phi) * 1.2
+			ns.append(n.normalized())
+		rings.append([ps, ns, c])
+	for i in rings.size() - 1:
+		var ra: Array = rings[i]
+		var rb: Array = rings[i + 1]
+		var pa: PackedVector3Array = ra[0]
+		var na: PackedVector3Array = ra[1]
+		var pb: PackedVector3Array = rb[0]
+		var nb: PackedVector3Array = rb[1]
+		for k in sides:
+			_tri(st, pa[k], na[k], ra[2], pb[k], nb[k], rb[2], pa[k + 1], na[k + 1], ra[2])
+			_tri(st, pa[k + 1], na[k + 1], ra[2], pb[k], nb[k], rb[2], pb[k + 1], nb[k + 1], rb[2])
+	if dome:
+		var rl: Array = rings[-1]
+		var tl: Vector3 = tangents[ring_count - 1]
+		var apex := pts[ring_count - 1] + tl * rad[ring_count - 1] * 0.85
+		var pl: PackedVector3Array = rl[0]
+		var nl: PackedVector3Array = rl[1]
+		for k in sides:
+			_tri(st, pl[k], nl[k], rl[2], apex, tl, rl[2], pl[k + 1], nl[k + 1], rl[2])
 
 
 static func _tri(st: SurfaceTool, a: Vector3, na: Vector3, ca: Color, b: Vector3, nb: Vector3, cb: Color, c: Vector3, nc: Vector3, cc: Color,

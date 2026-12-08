@@ -1,0 +1,1142 @@
+class_name Gallery
+extends Node3D
+## Tournament atmosphere for one hole: spectators lining both sides of the
+## hole behind gallery ropes (deepest around the tee, the landing area and the
+## green), grandstands by the green, a TV camera tower and a leaderboard, and
+## a "following gallery" that walks along the ropes to wherever the player's
+## ball is.
+##
+## Usage (once per hole, after the HoleWorld is built):
+##     var g := Gallery.new()
+##     add_child(g)
+##     g.setup(world, quality, sfx, 1.0)
+##     g.on_new_shot(ball_pos, golfer_pos, pin_pos)   # before every shot
+##     g.set_focus(ball_pos)                          # every frame / while the ball flies
+##     g.react("great")                               # after a shot
+##
+## How it stays cheap
+## ------------------
+## People are not nodes. Each kind of person (see tools/blender_crowd.py) is
+## one mesh drawn many times with a MultiMesh, and all motion (looking,
+## clapping, cheering, walking legs) is done in shaders/crowd.gdshader. The
+## crowd is cut into 48 m squares; each square has a near, a middle and a far
+## version of every mesh, and Godot's visibility ranges pick one by distance.
+## A reaction is just a few shader settings (what, where, when): each person
+## works out from their own distance when to start, so it ripples outward.
+##
+## Where people may stand
+## ----------------------
+## Two rope lines run from beside the tee, along both sides of the hole and
+## around the green, meeting behind it. Each line keeps a safe distance from
+## the fairway, tee, green, bunkers and water (using the hole's own shape
+## functions), so the crowd is never in the ball's likely path. People stand
+## in rows behind the rope; the rows nearest the rope are left free for the
+## following gallery. Spots on sand, water, tees, greens or steep ground, and
+## spots near tree trunks, are skipped.
+
+const CROWD_GLB := "res://assets/crowd.glb"
+const PROPS_GLB := "res://assets/gallery_props.glb"
+const STANDING := ["ManCapShorts", "ManVisorTrousers", "ManBareTrousers", "WomanVisorSkirt", "WomanSunhatTrousers", "ManBucketShorts"]
+const STANDING_WEIGHT := [1.2, 1.0, 0.8, 0.9, 0.8, 0.7]
+const FEMALE := [false, false, false, true, true, false]
+const SEATED := ["SeatManCap", "SeatWomanSunhat", "SeatManBare"]
+const LODS := ["_hi", "_mid", "_far"]
+const SEAT_DROP := 0.87
+
+## Spectators per quality (Balanced, High, Ultra) at density 1.
+const COUNTS := [330, 900, 1600]
+const FOLLOWERS := [24, 40, 60]
+## Grandstand numbers, as modelled in tools/blender_crowd.py.
+const BAY_W := 4.0
+const ROWS := 8
+const RISE := 0.45
+const TREAD := 0.85
+const DECK0 := 0.45
+const BOARD_W := 6.0
+const BOARD_H := 3.2
+const BOARD_Y := 1.3
+## Crowd squares and level-of-detail distances [near end, middle end, far end].
+const CELL := 48.0
+const LOD_RANGES := [[28.0, 95.0, 330.0], [40.0, 135.0, 460.0], [55.0, 175.0, 620.0]]
+## Rows behind the rope: the following gallery uses FRONT_MIN..FRONT_MAX,
+## everyone else stands from STATIC_MIN back.
+const FRONT_MIN := 0.55
+const FRONT_MAX := 1.7
+const STATIC_MIN := 2.0
+const ROW_GAP := 0.78
+const ROPE_H := 0.86
+
+## Shirt, trouser, hat, skin and hair colours (sRGB). Original mixes, no
+## team or brand colours.
+const SHIRT_PAL := [Color(0.95, 0.95, 0.93), Color(0.12, 0.17, 0.35), Color(0.45, 0.68, 0.88), Color(0.78, 0.15, 0.16),
+	Color(0.93, 0.55, 0.68), Color(0.55, 0.78, 0.3), Color(0.95, 0.83, 0.3), Color(0.1, 0.1, 0.11),
+	Color(0.55, 0.56, 0.58), Color(0.95, 0.5, 0.18), Color(0.12, 0.52, 0.52), Color(0.68, 0.6, 0.85),
+	Color(0.15, 0.48, 0.25), Color(0.45, 0.12, 0.18), Color(0.98, 0.78, 0.8), Color(0.85, 0.78, 0.62)]
+const PANTS_PAL := [Color(0.72, 0.64, 0.48), Color(0.13, 0.16, 0.28), Color(0.92, 0.91, 0.88), Color(0.42, 0.43, 0.45),
+	Color(0.08, 0.08, 0.09), Color(0.38, 0.4, 0.28), Color(0.8, 0.76, 0.68), Color(0.25, 0.33, 0.48)]
+const HAT_PAL := [Color(0.95, 0.95, 0.93), Color(0.12, 0.16, 0.3), Color(0.08, 0.08, 0.09), Color(0.75, 0.14, 0.15),
+	Color(0.78, 0.7, 0.52), Color(0.5, 0.7, 0.88), Color(0.92, 0.6, 0.7), Color(0.86, 0.78, 0.55),
+	Color(0.5, 0.5, 0.52), Color(0.16, 0.42, 0.24), Color(0.95, 0.95, 0.93), Color(0.12, 0.16, 0.3),
+	Color(0.9, 0.82, 0.6), Color(0.95, 0.95, 0.93), Color(0.3, 0.3, 0.32), Color(0.86, 0.8, 0.62)]
+const SKIN_PAL := [Color(0.94, 0.78, 0.66), Color(0.87, 0.68, 0.54), Color(0.76, 0.56, 0.42), Color(0.6, 0.42, 0.3),
+	Color(0.44, 0.3, 0.21), Color(0.3, 0.2, 0.14)]
+const HAIR_PAL := [Color(0.05, 0.04, 0.035), Color(0.17, 0.11, 0.07), Color(0.33, 0.22, 0.13), Color(0.72, 0.58, 0.36),
+	Color(0.6, 0.6, 0.58), Color(0.42, 0.18, 0.09)]
+## Made-up names for the leaderboard until the game sets its own.
+const BOARD_NAMES := ["MARLOWE", "OKAFOR", "LINDQVIST", "TANAKA", "REYES", "DUBOIS"]
+
+static var _meshes := {}
+static var _shader: Shader
+
+var world: HoleWorld
+var layout: HoleLayout
+var terrain: Terrain
+var sfx: Sfx
+var quality := 1
+var density := 1.0
+var rng := RandomNumberGenerator.new()
+
+var mat_stand: ShaderMaterial
+var mat_seat: ShaderMaterial
+var _mats: Array[ShaderMaterial] = []
+var _now := 0.0
+var _focus := Vector3.ZERO
+var _focus_target := Vector3.ZERO
+var _focus_init := false
+var _last_ball := Vector3.ZERO
+
+## Rope lines: each is {"p": PackedVector2Array, "n": PackedVector2Array
+## (outward, away from the hole), "u": PackedFloat32Array (distance along)}.
+var lines: Array = []
+## Keep-out rectangles for stands, tower and board: [centre Vector2, half size Vector2, angle].
+var _blocks: Array = []
+var _trunk_cells := {}
+
+## Static crowd, by square: key -> {"mms": [MultiMesh per level], "xf": Array[Transform3D]}
+## per (square, variant) group.
+var _groups: Array = []
+var _hidden: Array = []   # [group, index] pairs currently hidden around the golfer
+
+## The following gallery.
+var _followers: Array = []
+var _fol_mms: Array = []          # MultiMesh per standing variant
+var _fol_index: Array = []        # follower -> [variant, index in that MultiMesh]
+
+var board: Node3D            # the leaderboard (null if there was no room)
+var board_labels: Array[Label3D] = []
+var stats := {}
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+func setup(p_world: HoleWorld, p_quality: int, p_sfx: Sfx, p_density: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	world = p_world
+	layout = world.layout
+	terrain = world.terrain
+	sfx = p_sfx
+	quality = clampi(p_quality, 0, 2)
+	density = clampf(p_density, 0.0, 1.0)
+	rng.seed = layout.rng.seed + 4242
+	if density <= 0.0:
+		return
+	_load()
+	_make_materials()
+	_index_trunks()
+	_build_lines()
+	var t_lines := Time.get_ticks_usec()
+	var seated := _build_structures()
+	_build_ropes()
+	var standing := _place_standing(int(COUNTS[quality] * density) - seated.size() - int(FOLLOWERS[quality] * density))
+	_build_static(standing, seated)
+	_build_followers(int(FOLLOWERS[quality] * density))
+	var tee3 := _ground3(layout.tee_pos)
+	_focus = tee3
+	_focus_target = tee3
+	_set_all("focus", _focus)
+	if sfx:
+		sfx.set_crowd_ambience(density)
+		sfx.set_meta("crowd_owner", get_instance_id())
+	stats = {"standing": standing.size(), "seated": seated.size(), "followers": _followers.size(),
+		"groups": _groups.size(), "ms_lines": (t_lines - t0) / 1000.0, "ms_total": (Time.get_ticks_usec() - t0) / 1000.0}
+
+
+## A new shot is about to be played from ball_pos. The following gallery
+## walks to the rope near the ball, and anyone standing where the golfer,
+## the swing or the camera need to be steps aside (is hidden).
+func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> void:
+	if lines.is_empty():
+		return
+	_last_ball = ball_pos
+	_clear_around(ball_pos, golfer_pos, pin_pos)
+	var b2 := Vector2(ball_pos.x, ball_pos.z)
+	var g2 := Vector2(golfer_pos.x, golfer_pos.z)
+	var by_line := [[], []]
+	for f in _followers:
+		by_line[f["line"]].append(f)
+	for li in 2:
+		var group: Array = by_line[li]
+		if group.is_empty():
+			continue
+		var ub := _project(li, b2)
+		var L: Dictionary = lines[li]
+		var umax: float = L["u"][L["u"].size() - 1]
+		# Gather a little behind the ball (toward the tee), spread along the rope.
+		var centre := clampf(ub - 4.0, 8.0, umax - 8.0)
+		var spread := 9.0 + group.size() * 0.35
+		var slots := []
+		var tries := 0
+		while slots.size() < group.size() and tries < group.size() * 12:
+			tries += 1
+			var u := centre + rng.randf_range(-spread, spread)
+			var d := rng.randf_range(FRONT_MIN, FRONT_MAX)
+			if u < 2.0 or u > umax - 2.0:
+				continue
+			var p := _line_pos(li, u, d)
+			if p.distance_to(b2) < 5.0 or p.distance_to(g2) < 5.0 or not _spot_ok(p, 0.6):
+				continue
+			var close := false
+			for s in slots:
+				if absf(float(s[0]) - u) < 0.7 and absf(float(s[1]) - d) < 0.55:
+					close = true
+					break
+			if not close:
+				slots.append([u, d])
+		slots.sort_custom(func(a, b): return a[0] < b[0])
+		group.sort_custom(func(a, b): return a["u"] < b["u"])
+		for i in group.size():
+			var f: Dictionary = group[i]
+			if i >= slots.size():
+				f["target"] = f["u"]
+				continue
+			var ut: float = slots[i][0]
+			f["target"] = ut
+			f["d"] = slots[i][1]
+			# Far away: arrive walking from a little way back along the rope
+			# (the jump happens while the camera is following the ball).
+			if absf(ut - f["u"]) > 30.0:
+				var back := -1.0 if ut > f["u"] else 1.0
+				f["u"] = clampf(ut + back * rng.randf_range(6.0, 13.0), 0.0, umax)
+			f["speed"] = rng.randf_range(1.35, 1.75)
+			f["walking"] = absf(ut - f["u"]) > 0.3
+			f["face_to"] = golfer_pos
+			_update_follower(f, 0.0)
+
+
+## Where the crowd should look (the golfer, or the ball in flight).
+func set_focus(p: Vector3) -> void:
+	_focus_target = p
+	if not _focus_init:
+		_focus = p
+		_focus_init = true
+
+
+## A crowd reaction that ripples out through nearby spectators, with sound.
+## kinds: tee_off, good, great, miss, water, near_miss, holed, birdie, eagle,
+## par, bogey.
+func react(kind: String) -> void:
+	# [cheer share, clap share, groan share, hands-to-face share], duration,
+	# radius, energy, sound intensity
+	var table := {
+		"tee_off": [Vector4(0.0, 0.55, 0.0, 0.0), 3.0, 110.0, 0.8, 0.6],
+		"good": [Vector4(0.0, 0.6, 0.0, 0.0), 3.5, 170.0, 0.9, 0.8],
+		"great": [Vector4(0.3, 0.62, 0.0, 0.0), 4.8, 280.0, 1.0, 1.0],
+		"miss": [Vector4(0.0, 0.0, 0.3, 0.12), 2.6, 130.0, 0.8, 0.7],
+		"water": [Vector4(0.0, 0.0, 0.55, 0.25), 3.2, 220.0, 1.0, 1.0],
+		"near_miss": [Vector4(0.0, 0.0, 0.45, 0.4), 3.2, 180.0, 1.0, 1.0],
+		"holed": [Vector4(0.45, 0.5, 0.0, 0.0), 5.0, 320.0, 1.1, 1.0],
+		"birdie": [Vector4(0.55, 0.43, 0.0, 0.0), 5.5, 420.0, 1.15, 1.0],
+		"eagle": [Vector4(0.85, 0.15, 0.0, 0.0), 6.5, 650.0, 1.3, 1.0],
+		"par": [Vector4(0.0, 0.75, 0.0, 0.0), 3.5, 300.0, 0.9, 0.8],
+		"bogey": [Vector4(0.0, 0.35, 0.0, 0.0), 2.6, 200.0, 0.6, 0.5],
+	}
+	if not table.has(kind):
+		return
+	var e: Array = table[kind]
+	if _mats.size() > 0:
+		var origin := _focus_target if _focus_init else _last_ball
+		_set_all("react_mix", e[0])
+		_set_all("react_origin", origin)
+		_set_all("react_time", _now)
+		_set_all("react_dur", e[1])
+		_set_all("react_radius", e[2])
+		_set_all("react_energy", e[3])
+	if sfx and density > 0.0:
+		sfx.crowd_react(kind, float(e[4]) * lerpf(0.5, 1.0, density))
+
+
+## Optional: what the leaderboard by the green shows. rows: up to 6 arrays of
+## [position, name, score], e.g. [["1", "YOU", "-4"], ["T2", "OKAFOR", "-3"]].
+func set_leaderboard(rows: Array, title := "LEADERS") -> void:
+	if board_labels.is_empty():
+		return
+	board_labels[0].text = title
+	for i in 6:
+		var r: Array = rows[i] if i < rows.size() else ["", "", ""]
+		board_labels[2 + i * 3].text = str(r[0])
+		board_labels[3 + i * 3].text = str(r[1])
+		board_labels[4 + i * 3].text = str(r[2])
+
+
+func _process(dt: float) -> void:
+	if _mats.is_empty():
+		return
+	_now += dt
+	_focus = _focus.lerp(_focus_target, 1.0 - exp(-dt * 5.0))
+	_set_all("now", _now)
+	_set_all("focus", _focus)
+	for f in _followers:
+		if f["walking"] or f["blend"] > 0.0:
+			_update_follower(f, dt)
+
+
+func _exit_tree() -> void:
+	if sfx and is_instance_valid(sfx) and sfx.get_meta("crowd_owner", 0) == get_instance_id():
+		sfx.set_crowd_ambience(0.0)
+		sfx.remove_meta("crowd_owner")
+
+
+# ---------------------------------------------------------------------------
+# Assets and materials
+# ---------------------------------------------------------------------------
+
+static func _load() -> void:
+	if not _meshes.is_empty():
+		return
+	for path in [CROWD_GLB, PROPS_GLB]:
+		var ps: PackedScene = load(path)
+		if ps == null:
+			push_error("Gallery: cannot load " + path)
+			continue
+		var scene: Node = ps.instantiate()
+		for c in scene.find_children("*", "MeshInstance3D", true, false):
+			_meshes[str(c.name)] = (c as MeshInstance3D).mesh
+		scene.free()
+	_shader = load("res://shaders/crowd.gdshader")
+
+
+## A mesh from the gallery assets by its Blender object name.
+static func mesh(name: String) -> Mesh:
+	_load()
+	return _meshes.get(name)
+
+
+func _make_materials() -> void:
+	mat_stand = ShaderMaterial.new()
+	mat_stand.shader = _shader
+	mat_seat = ShaderMaterial.new()
+	mat_seat.shader = _shader
+	mat_seat.set_shader_parameter("body_drop", SEAT_DROP)
+	mat_seat.set_shader_parameter("body_turn_max", 0.3)
+	_mats = [mat_stand, mat_seat]
+	var pals := {"shirt_pal": SHIRT_PAL, "pants_pal": PANTS_PAL, "hat_pal": HAT_PAL, "skin_pal": SKIN_PAL, "hair_pal": HAIR_PAL}
+	for k in pals:
+		var arr := PackedVector3Array()
+		for c in pals[k]:
+			var l: Color = (c as Color).srgb_to_linear()
+			arr.append(Vector3(l.r, l.g, l.b))
+		_set_all(k, arr)
+
+
+func _set_all(param: String, v: Variant) -> void:
+	for m in _mats:
+		m.set_shader_parameter(param, v)
+
+
+## Per-person data for the shader: outfit palette numbers and a random seed.
+func _outfit(female: bool) -> Color:
+	var shirt := rng.randi_range(0, 15)
+	var pants := rng.randi_range(0, 7)
+	if rng.randf() < 0.45:
+		pants = [0, 1, 3, 6][rng.randi_range(0, 3)]   # khaki, navy, grey, stone are most common
+	var hat := rng.randi_range(0, 15)
+	var skin := rng.randi_range(0, 5)
+	var hair := rng.randi_range(0, 5)
+	if female and rng.randf() < 0.4:
+		hair = 3
+	return Color(shirt + 32 * pants, hat + 32 * skin + 256 * hair, rng.randf(), 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Rope lines
+# ---------------------------------------------------------------------------
+
+## Route point that keeps going straight past either end of the route.
+func _route_pt(s: float) -> Vector2:
+	var total := layout.route_cum[layout.route_cum.size() - 1]
+	if s < 0.0:
+		return layout.route[0] + layout.route_dir(0.0) * s
+	if s > total:
+		return layout.route[layout.route.size() - 1] + layout.route_dir(total) * (s - total)
+	return layout.route_point(s)
+
+
+## True where a rope (and the crowd behind it) can go.
+func _rope_clear(p: Vector2, green_m: float) -> bool:
+	if layout.fairway_sdf(p) < 7.0:
+		return false
+	if layout.tee_sdf(p) < 4.5:
+		return false
+	if layout.green_sdf(p) < green_m:
+		return false
+	if layout.bunker_sdf(p) < 3.5:
+		return false
+	if layout.pond_count > 0 and layout.pond_sdf(p) < 4.0:
+		return false
+	if layout.has_sea and layout.sea_sdf(p) > -8.0:
+		return false
+	return true
+
+
+func _build_lines() -> void:
+	var L := layout.length_m
+	var total := layout.route_cum[layout.route_cum.size() - 1]
+	var gd := layout.green_dir
+	# How far the green reaches back toward the tee along the route.
+	var front := 0.0
+	while front < 40.0 and layout.green_sdf(layout.green_c - gd * front) < 0.0:
+		front += 1.0
+	var s_end := total - front - 6.0
+	var step := 3.0
+	for side: float in [-1.0, 1.0]:
+		# 1. Along the hole: distance from the centre line at each station.
+		var ss := PackedFloat32Array()
+		var offs := PackedFloat32Array()
+		var s := -20.0
+		while s <= s_end:
+			var c := _route_pt(s)
+			var r := HoleLayout.right_of(layout.route_dir(clampf(s, 0.0, total))) * side
+			var min_lat := lerpf(11.0, layout.hw + 6.0, smoothstep(10.0, 45.0, s))
+			var off := min_lat
+			while off < layout.oob - 3.0 and not _rope_clear(c + r * off, 10.0):
+				off += 1.5
+			ss.append(s)
+			offs.append(off)
+			s += step
+		# Smooth: widen around bulges first (running max), then average.
+		var n := offs.size()
+		var mx := PackedFloat32Array()
+		mx.resize(n)
+		for i in n:
+			var m := 0.0
+			for j in range(maxi(i - 5, 0), mini(i + 6, n)):
+				m = maxf(m, offs[j])
+			mx[i] = m
+		var pts := PackedVector2Array()
+		for i in n:
+			var a := 0.0
+			var cnt := 0
+			for j in range(maxi(i - 4, 0), mini(i + 5, n)):
+				a += mx[j]
+				cnt += 1
+			var o := a / cnt
+			var si := ss[i]
+			var r := HoleLayout.right_of(layout.route_dir(clampf(si, 0.0, total))) * side
+			pts.append(_route_pt(si) + r * o)
+		# 2. Around the green, from the side round to the back.
+		var rr := HoleLayout.right_of(gd) * side
+		var last_s := layout.route_project(pts[pts.size() - 1]).x
+		var ring := PackedVector2Array()
+		var ring_r := PackedFloat32Array()
+		var a := -60.0
+		while a <= 90.0:
+			var dir := (rr * cos(deg_to_rad(a)) + gd * sin(deg_to_rad(a))).normalized()
+			var rad := 10.0
+			while rad < 70.0 and not _rope_clear(layout.green_c + dir * rad, 10.5):
+				rad += 1.0
+			ring.append(dir)
+			ring_r.append(rad)
+			a += 7.5
+		# Smooth the ring radius too.
+		var rn := ring.size()
+		for i in rn:
+			var m := 0.0
+			for j in range(maxi(i - 2, 0), mini(i + 3, rn)):
+				m = maxf(m, ring_r[j])
+			var p := layout.green_c + ring[i] * m
+			if layout.route_project(p).x > last_s + 2.0 or i == rn - 1:
+				pts.append(p)
+		# 3. Drop points that double back (inside of doglegs), round the
+		# corners off, then make sure every point is still clear.
+		var clean := PackedVector2Array([pts[0]])
+		for i in range(1, pts.size()):
+			var prev := clean[clean.size() - 1]
+			var d := pts[i] - prev
+			if d.length() < 1.0:
+				continue
+			if clean.size() > 1:
+				var pd := prev - clean[clean.size() - 2]
+				if pd.dot(d) < 0.0:
+					continue
+			clean.append(pts[i])
+		for it in 3:
+			clean = _chaikin(clean)
+		var line := _finish_line(clean, side)
+		lines.append(line)
+
+
+static func _chaikin(p: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array([p[0]])
+	for i in p.size() - 1:
+		out.append(p[i].lerp(p[i + 1], 0.25))
+		out.append(p[i].lerp(p[i + 1], 0.75))
+	out.append(p[p.size() - 1])
+	return out
+
+
+## Resample a line every metre, work out outward normals and distances,
+## and push any point that ended up too close to something back out.
+func _finish_line(p: PackedVector2Array, side: float) -> Dictionary:
+	var res := PackedVector2Array([p[0]])
+	var acc := 0.0
+	for i in p.size() - 1:
+		var a := p[i]
+		var b := p[i + 1]
+		var seg := a.distance_to(b)
+		var t := 1.0 - acc
+		while t <= seg:
+			res.append(a.lerp(b, t / seg))
+			t += 1.0
+		acc = seg - (t - 1.0)
+	var nrm := PackedVector2Array()
+	var m := res.size()
+	for i in m:
+		var tdir := (res[mini(i + 1, m - 1)] - res[maxi(i - 1, 0)]).normalized()
+		nrm.append(HoleLayout.right_of(tdir) * side)
+	for i in m:
+		var k := 0
+		while k < 12 and not _rope_clear(res[i], 9.5):
+			res[i] += nrm[i] * 1.0
+			k += 1
+	var u := PackedFloat32Array([0.0])
+	for i in range(1, m):
+		u.append(u[i - 1] + res[i].distance_to(res[i - 1]))
+	return {"p": res, "n": nrm, "u": u, "side": side}
+
+
+## Point on line li at distance u along it, d metres behind the rope.
+func _line_pos(li: int, u: float, d: float) -> Vector2:
+	var L: Dictionary = lines[li]
+	var P: PackedVector2Array = L["p"]
+	var N: PackedVector2Array = L["n"]
+	var U: PackedFloat32Array = L["u"]
+	var i := clampi(U.bsearch(u) - 1, 0, P.size() - 2)
+	var t := clampf((u - U[i]) / maxf(U[i + 1] - U[i], 0.001), 0.0, 1.0)
+	return P[i].lerp(P[i + 1], t) + N[i].lerp(N[i + 1], t).normalized() * d
+
+
+func _line_dir(li: int, u: float) -> Vector2:
+	return (_line_pos(li, u + 0.5, 0.0) - _line_pos(li, u - 0.5, 0.0)).normalized()
+
+
+## Distance along line li of the point nearest to p.
+func _project(li: int, p: Vector2) -> float:
+	var L: Dictionary = lines[li]
+	var P: PackedVector2Array = L["p"]
+	var best := 1e18
+	var bi := 0
+	for i in P.size():
+		var d := P[i].distance_squared_to(p)
+		if d < best:
+			best = d
+			bi = i
+	return L["u"][bi]
+
+
+# ---------------------------------------------------------------------------
+# Spot checks
+# ---------------------------------------------------------------------------
+
+func _index_trunks() -> void:
+	_trunk_cells.clear()
+	for t in world.trunks:
+		var k := Vector2i(floori(t.x / 4.0), floori(t.z / 4.0))
+		if not _trunk_cells.has(k):
+			_trunk_cells[k] = []
+		_trunk_cells[k].append(Vector3(t.x, t.z, t.w))
+
+
+func _near_trunk(p: Vector2, r: float) -> bool:
+	var kx := floori(p.x / 4.0)
+	var kz := floori(p.y / 4.0)
+	for i in range(kx - 1, kx + 2):
+		for j in range(kz - 1, kz + 2):
+			var k := Vector2i(i, j)
+			if not _trunk_cells.has(k):
+				continue
+			for t in _trunk_cells[k]:
+				var tt: Vector3 = t
+				if Vector2(tt.x, tt.y).distance_to(p) < tt.z + r:
+					return true
+	return false
+
+
+func _blocked(p: Vector2, margin: float) -> bool:
+	for b in _blocks:
+		var q: Vector2 = (p - b[0]).rotated(-float(b[2]))
+		var h: Vector2 = b[1]
+		if absf(q.x) < h.x + margin and absf(q.y) < h.y + margin:
+			return true
+	return false
+
+
+## Can a person stand here?
+func _spot_ok(p: Vector2, trunk_r: float) -> bool:
+	var s := terrain.surface_cell(p.x, p.y)
+	if not (s == HoleLayout.Surf.ROUGH or s == HoleLayout.Surf.WASTE or s == HoleLayout.Surf.OOB):
+		return false
+	if terrain.normal(p.x, p.y).y < 0.84:
+		return false
+	if layout.has_sea and terrain.height(p.x, p.y) < 0.4:
+		return false
+	if layout.pond_count > 0 and layout.pond_sdf(p) < 1.5:
+		return false
+	if _near_trunk(p, trunk_r):
+		return false
+	if _blocked(p, 0.6):
+		return false
+	return true
+
+
+func _ground3(p: Vector2) -> Vector3:
+	return Vector3(p.x, terrain.height(p.x, p.y), p.y)
+
+
+## Basis that turns a model's front (+Z) toward dir (on the ground plane).
+static func _face(dir: Vector2) -> Basis:
+	return Basis(Vector3.UP, atan2(dir.x, dir.y))
+
+
+# ---------------------------------------------------------------------------
+# Grandstands, camera tower, leaderboard
+# ---------------------------------------------------------------------------
+
+## Footprint test for a rectangle (centre c, half size h, angle a): clear
+## ground, no trees, not too steep. Returns the highest ground, or NAN.
+func _footprint(c: Vector2, h: Vector2, a: float, green_m: float) -> float:
+	var top := -1e9
+	var low := 1e9
+	var x := -h.x
+	while x <= h.x + 0.01:
+		var z := -h.y
+		while z <= h.y + 0.01:
+			var p := c + Vector2(x, z).rotated(a)
+			if not _rope_clear(p, green_m):
+				return NAN
+			var s := terrain.surface_cell(p.x, p.y)
+			if s == HoleLayout.Surf.WATER or s == HoleLayout.Surf.SAND:
+				return NAN
+			var y := terrain.height(p.x, p.y)
+			top = maxf(top, y)
+			low = minf(low, y)
+			z += 2.0
+		x += 2.0
+	if top - low > 2.6:
+		return NAN
+	if _near_trunk(c, maxf(h.x, h.y) + 1.5):
+		# A trunk somewhere near: check it properly against the rectangle.
+		for k in _trunk_cells:
+			for t in _trunk_cells[k]:
+				var tt: Vector3 = t
+				var q := (Vector2(tt.x, tt.y) - c).rotated(-a)
+				if absf(q.x) < h.x + tt.z + 1.5 and absf(q.y) < h.y + tt.z + 1.5:
+					return NAN
+	if _blocked(c, maxf(h.x, h.y) * 0.5):
+		return NAN
+	return top
+
+
+## Returns the list of seated spectators [Transform3D, variant, custom].
+func _build_structures() -> Array:
+	var seated: Array = []
+	var gd := layout.green_dir
+	var gc := layout.green_c
+	var n_stands := 1 if quality == 0 or density < 0.5 else 2
+	var bays: int = [3, 4, 5][quality]
+	var fill := clampf(density * [0.5, 0.62, 0.8][quality], 0.0, 1.0)
+	var width := bays * BAY_W
+	var depth := ROWS * TREAD + 0.8
+	var placed: Array = []
+	# Candidate directions from the green: straight behind first, then the sides.
+	var angles := [0.0, 35.0, -35.0, 70.0, -70.0, 100.0, -100.0]
+	for ang: float in angles:
+		if placed.size() >= n_stands:
+			break
+		var dir := gd.rotated(deg_to_rad(ang))
+		# Edge of the green in that direction.
+		var edge := 0.0
+		while edge < 40.0 and layout.green_sdf(gc + dir * edge) < 0.0:
+			edge += 1.0
+		for extra: float in [15.0, 20.0, 26.0]:
+			var front := gc + dir * (edge + extra)
+			var c := front + dir * (depth * 0.5)
+			var a := atan2(dir.x, dir.y)
+			var hsz := Vector2(width * 0.5 + 0.6, depth * 0.5)
+			# Rectangle angle: local x across the stand, local y along dir.
+			var ra := -a
+			var ok := true
+			for pc in placed:
+				if (pc as Vector2).distance_to(c) < width + 6.0:
+					ok = false
+			if not ok:
+				continue
+			var top := _footprint(c, hsz, ra, 12.0)
+			if is_nan(top):
+				continue
+			_add_stand(front, -dir, bays, top, fill, seated)
+			_blocks.append([c, hsz + Vector2(1.0, 1.0), ra])
+			placed.append(c)
+			break
+	# TV tower: beside the green, looking at it.
+	var towers := 1 if quality == 0 else 2
+	var tower_spots := [[gc, gd, [55.0, -55.0, 125.0, -125.0], 14.0]]
+	if towers > 1 and layout.par >= 4:
+		var land := layout.route_point(minf(250.0, layout.length_m * 0.6))
+		tower_spots.append([land, layout.route_dir(minf(250.0, layout.length_m * 0.6)), [90.0, -90.0], 9.0])
+	for ts in tower_spots:
+		var centre: Vector2 = ts[0]
+		var axis: Vector2 = ts[1]
+		for ang: float in ts[2]:
+			var dir := axis.rotated(deg_to_rad(ang))
+			var dist := 0.0
+			var ok := false
+			for k in 30:
+				dist = 18.0 + k * 2.0
+				var p := centre + dir * dist
+				if not is_nan(_footprint(p, Vector2(1.8, 1.8), 0.0, ts[3])):
+					ok = true
+					break
+			if not ok:
+				continue
+			var p2 := centre + dir * (dist + 2.0)
+			var tower := _prop("CamTower")
+			tower.transform = Transform3D(_face(-dir), _ground3(p2) + Vector3(0, -0.05, 0))
+			add_child(tower)
+			_blocks.append([p2, Vector2(2.2, 2.2), 0.0])
+			# A camera operator on the platform.
+			var op := Transform3D(_face(-dir).scaled(Vector3.ONE * 0.98), tower.transform * Vector3(-0.3, 5.04, -0.2))
+			seated.append([op, -1, _outfit(false)])
+			break
+	_build_board()
+	return seated
+
+
+func _add_stand(front: Vector2, facing: Vector2, bays: int, base_y: float, fill: float, seated: Array) -> void:
+	var root := Node3D.new()
+	root.name = "Grandstand"
+	root.transform = Transform3D(_face(facing), Vector3(front.x, base_y + 0.02, front.y))
+	add_child(root)
+	for i in bays:
+		var b := _prop("StandBay")
+		b.position = Vector3((i - (bays - 1) * 0.5) * BAY_W, 0, 0)
+		root.add_child(b)
+	for sx: float in [-1.0, 1.0]:
+		var e := _prop("StandEnd")
+		e.position = Vector3(sx * bays * BAY_W * 0.5, 0, 0)
+		root.add_child(e)
+	var seats_per_bay := 6
+	for k in ROWS:
+		var yseat := DECK0 + k * RISE + 0.435
+		var z := -k * TREAD - 0.60
+		for i in bays:
+			for j in seats_per_bay:
+				if rng.randf() > fill * (1.0 - 0.25 * float(k) / ROWS):
+					continue
+				var x := (i - (bays - 1) * 0.5) * BAY_W + (j - (seats_per_bay - 1) * 0.5) * 0.6 + rng.randf_range(-0.05, 0.05)
+				var local := Transform3D(Basis(Vector3.UP, rng.randf_range(-0.12, 0.12)).scaled(Vector3.ONE * rng.randf_range(0.94, 1.05)), Vector3(x, yseat + 0.01, z))
+				var v := rng.randi_range(0, SEATED.size() - 1)
+				seated.append([root.transform * local, v, _outfit(v == 1)])
+
+
+func _build_board() -> void:
+	var gd := layout.green_dir
+	var gc := layout.green_c
+	for ang: float in [-60.0, 60.0, -40.0, 40.0, -80.0, 80.0]:
+		# Beside the green, a little in front of it, facing back down the hole.
+		var dir := (-gd).rotated(deg_to_rad(ang))
+		var edge := 0.0
+		while edge < 40.0 and layout.green_sdf(gc + dir * edge) < 0.0:
+			edge += 1.0
+		for extra: float in [16.0, 22.0, 28.0]:
+			var p := gc + dir * (edge + extra)
+			var face := (-gd).rotated(deg_to_rad(ang * 0.35))
+			var a := atan2(face.x, face.y)
+			if is_nan(_footprint(p, Vector2(BOARD_W * 0.5 + 0.5, 1.0), -a, 12.0)):
+				continue
+			board = _prop("Board")
+			board.transform = Transform3D(_face(face), _ground3(p) + Vector3(0, -0.1, 0))
+			add_child(board)
+			_blocks.append([p, Vector2(BOARD_W * 0.5 + 0.5, 1.2), -a])
+			_board_text(board)
+			return
+
+
+func _board_text(board: Node3D) -> void:
+	var font: Font = load("res://fonts/BarlowCondensed-Bold.ttf")
+	var fz := 0.115
+	var top := BOARD_Y + BOARD_H
+	var mk := func(txt: String, pos: Vector3, size: int, col: Color, align: int) -> Label3D:
+		var l := Label3D.new()
+		l.text = txt
+		l.font = font
+		l.font_size = size
+		l.pixel_size = 0.004
+		l.modulate = col
+		l.outline_size = 0
+		l.horizontal_alignment = align
+		l.double_sided = false
+		l.shaded = true
+		l.position = pos
+		board.add_child(l)
+		board_labels.append(l)
+		return l
+	var navy := Color(0.06, 0.15, 0.1)
+	var white := Color(0.96, 0.96, 0.92)
+	var gold := Color(0.98, 0.84, 0.36)
+	var red := Color(0.95, 0.35, 0.3)
+	mk.call("LEADERS", Vector3(0, top - 0.38, fz), 110, navy, HORIZONTAL_ALIGNMENT_CENTER)
+	mk.call("HOLE %d   PAR %d   %d YDS" % [layout.hole_index + 1, layout.par, layout.yards], Vector3(0, top - 0.72, fz), 60, gold, HORIZONTAL_ALIGNMENT_CENTER)
+	for i in 6:
+		var y := top - 1.05 - i * 0.37
+		var score := -6 + i + (1 if i > 2 else 0)
+		mk.call(str(i + 1), Vector3(-BOARD_W * 0.5 + 0.35, y, fz), 64, white, HORIZONTAL_ALIGNMENT_LEFT)
+		mk.call(BOARD_NAMES[i], Vector3(-BOARD_W * 0.5 + 0.8, y, fz), 64, white, HORIZONTAL_ALIGNMENT_LEFT)
+		mk.call(("%d" % score) if score != 0 else "E", Vector3(BOARD_W * 0.5 - 0.35, y, fz), 64, red if score < 0 else white, HORIZONTAL_ALIGNMENT_RIGHT)
+
+
+## A gallery prop (as modelled, with its Blender materials).
+func _prop(name: String) -> Node3D:
+	var mi := MeshInstance3D.new()
+	mi.name = name
+	mi.mesh = _meshes.get(name)
+	if quality == 0:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if name != "Stake" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+# ---------------------------------------------------------------------------
+# Ropes and stakes
+# ---------------------------------------------------------------------------
+
+func _build_ropes() -> void:
+	var stakes: Array[Transform3D] = []
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gap := 4.5
+	for li in lines.size():
+		var L: Dictionary = lines[li]
+		var umax: float = L["u"][L["u"].size() - 1]
+		var u := 0.0
+		var prev := Vector3.ZERO
+		var have_prev := false
+		while u <= umax:
+			var p := _line_pos(li, u, 0.0)
+			var ok := not _near_trunk(p, 0.4) and terrain.surface_cell(p.x, p.y) != HoleLayout.Surf.WATER and not _blocked(p, 0.3)
+			var g := _ground3(p)
+			if ok:
+				stakes.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), g + Vector3(0, -0.03, 0)))
+				var top := g + Vector3(0, ROPE_H, 0)
+				if have_prev and prev.distance_to(top) < gap * 2.5:
+					_rope_span(st, prev, top)
+				prev = top
+				have_prev = true
+			else:
+				have_prev = false
+			u += gap
+	var rope := MeshInstance3D.new()
+	rope.name = "Ropes"
+	rope.mesh = st.commit()
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(0.95, 0.88, 0.5)
+	rm.roughness = 0.8
+	rope.material_override = rm
+	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(rope)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _meshes.get("Stake")
+	mm.instance_count = stakes.size()
+	for i in stakes.size():
+		mm.set_instance_transform(i, stakes[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Stakes"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if quality == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mmi)
+	stats["stakes"] = stakes.size()
+
+
+## A sagging rope between two stake tops: a thin four-sided tube.
+func _rope_span(st: SurfaceTool, a: Vector3, b: Vector3) -> void:
+	var segs := 6
+	var r := 0.013
+	var pts: Array[Vector3] = []
+	for i in segs + 1:
+		var t := float(i) / segs
+		pts.append(a.lerp(b, t) + Vector3(0, -0.07 * 4.0 * t * (1.0 - t), 0))
+	var dir := (b - a).normalized()
+	var side := dir.cross(Vector3.UP).normalized()
+	var up := side.cross(dir).normalized()
+	var ring := [up, side, -up, -side]
+	for i in segs:
+		for k in 4:
+			var n0: Vector3 = ring[k]
+			var n1: Vector3 = ring[(k + 1) % 4]
+			var q := [pts[i] + n0 * r, pts[i] + n1 * r, pts[i + 1] + n1 * r, pts[i + 1] + n0 * r]
+			var nn := [n0, n1, n1, n0]
+			for idx in [0, 2, 1, 0, 3, 2]:
+				st.set_normal(nn[idx])
+				st.add_vertex(q[idx])
+
+
+# ---------------------------------------------------------------------------
+# Standing spectators
+# ---------------------------------------------------------------------------
+
+## How busy each part of the rope is: [rows, weight].
+func _zone(p: Vector2) -> Vector2:
+	var rp := layout.route_project(p)
+	var s := rp.x
+	var to_green := p.distance_to(layout.green_c)
+	if to_green < 55.0:
+		return Vector2(9, 1.0)
+	if s < 30.0:
+		return Vector2(7, 1.0)
+	if layout.par >= 4 and s > 205.0 and s < 300.0 and s < layout.length_m - 90.0:
+		return Vector2(6, 0.75)
+	return Vector2(4, 0.22)
+
+
+func _place_standing(want: int) -> Array:
+	var cand: Array = []
+	var wsum := 0.0
+	for li in lines.size():
+		var L: Dictionary = lines[li]
+		var umax: float = L["u"][L["u"].size() - 1]
+		var u := 0.0
+		while u < umax:
+			var base := _line_pos(li, u, 0.0)
+			var z := _zone(base)
+			var tdir := _line_dir(li, u)
+			for k in int(z.x):
+				var d := STATIC_MIN + k * ROW_GAP + rng.randf_range(-0.15, 0.15)
+				var p := _line_pos(li, u + rng.randf_range(-0.2, 0.2) + (0.37 if k % 2 == 1 else 0.0), d)
+				# Back rows thin out.
+				var w := z.y * (1.0 - 0.45 * float(k) / z.x)
+				cand.append([p, w, tdir, li])
+				wsum += w
+			u += 0.74
+	if cand.is_empty() or want <= 0:
+		return []
+	var k := float(want) / wsum
+	var out: Array = []
+	for c in cand:
+		if out.size() >= want:
+			break
+		if rng.randf() > float(c[1]) * k * 1.12:
+			continue
+		var p: Vector2 = c[0]
+		if not _spot_ok(p, 0.7):
+			continue
+		out.append([p, c[2], c[3]])
+	# Face the hole: inward from the rope (90 degrees from the rope direction).
+	var res: Array = []
+	for o in out:
+		var p: Vector2 = o[0]
+		var tdir: Vector2 = o[1]
+		var side: float = lines[o[2]]["side"]
+		var face := -HoleLayout.right_of(tdir) * side
+		face = face.rotated(rng.randf_range(-0.35, 0.35))
+		var v := _pick_standing()
+		var sc := rng.randf_range(0.88, 0.98) if FEMALE[v] else rng.randf_range(0.95, 1.08)
+		var xf := Transform3D(_face(face).scaled(Vector3.ONE * sc), _ground3(p) + Vector3(0, -0.015, 0))
+		res.append([xf, v, _outfit(FEMALE[v])])
+	return res
+
+
+func _pick_standing() -> int:
+	var total := 0.0
+	for w in STANDING_WEIGHT:
+		total += w
+	var r := rng.randf() * total
+	for i in STANDING_WEIGHT.size():
+		r -= STANDING_WEIGHT[i]
+		if r <= 0.0:
+			return i
+	return 0
+
+
+## Builds the MultiMeshes for the static crowd, in 48 m squares.
+## Standing variants are 0..5; seated are encoded as 100 + index; the TV
+## camera operator (variant -1) uses a standing mesh.
+func _build_static(standing: Array, seated: Array) -> void:
+	var buckets := {}
+	for e in standing:
+		_bucket(buckets, e[0], int(e[1]), e[2])
+	for e in seated:
+		var v: int = e[1]
+		_bucket(buckets, e[0], 0 if v < 0 else 100 + v, e[2])
+	var ranges: Array = LOD_RANGES[quality]
+	for key in buckets:
+		var b: Dictionary = buckets[key]
+		var v: int = b["v"]
+		var base_name: String = SEATED[v - 100] if v >= 100 else STANDING[v]
+		var xf: Array = b["xf"]
+		var cu: Array = b["cu"]
+		var g := {"mms": [], "xf": xf}
+		for lvl in 3:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data = true
+			mm.mesh = _meshes.get(base_name + LODS[lvl])
+			mm.instance_count = xf.size()
+			for i in xf.size():
+				mm.set_instance_transform(i, xf[i])
+				mm.set_instance_custom_data(i, cu[i])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.material_override = mat_seat if v >= 100 else mat_stand
+			mmi.visibility_range_begin = 0.0 if lvl == 0 else float(ranges[lvl - 1])
+			mmi.visibility_range_end = float(ranges[lvl])
+			mmi.visibility_range_begin_margin = 0.0 if lvl == 0 else 4.0
+			mmi.visibility_range_end_margin = 4.0
+			var shadows := lvl == 0 or (lvl == 1 and quality >= 1) or (lvl == 2 and quality >= 2)
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
+			g["mms"].append(mm)
+		_groups.append(g)
+
+
+func _bucket(buckets: Dictionary, xf: Transform3D, v: int, custom: Color) -> void:
+	var key := Vector3i(floori(xf.origin.x / CELL), floori(xf.origin.z / CELL), v)
+	if not buckets.has(key):
+		buckets[key] = {"v": v, "xf": [], "cu": []}
+	buckets[key]["xf"].append(xf)
+	buckets[key]["cu"].append(custom)
+
+
+## Hide (scale to nothing) static spectators who would stand on the
+## golfer, in the swing, or in the camera's view down the target line.
+func _clear_around(ball: Vector3, golfer: Vector3, pin: Vector3) -> void:
+	var zero := Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO)
+	for h in _hidden:
+		var g: Dictionary = h[0]
+		var i: int = h[1]
+		for mm in g["mms"]:
+			(mm as MultiMesh).set_instance_transform(i, g["xf"][i])
+	_hidden.clear()
+	var b := Vector2(ball.x, ball.z)
+	var gp := Vector2(golfer.x, golfer.z)
+	var aim := (Vector2(pin.x, pin.z) - b).normalized()
+	for g in _groups:
+		var xf: Array = g["xf"]
+		for i in xf.size():
+			var o: Vector3 = (xf[i] as Transform3D).origin
+			var p := Vector2(o.x, o.z)
+			if p.distance_to(b) > 40.0:
+				continue
+			var q := p - b
+			var along := q.dot(aim)
+			var lat := absf(q.dot(HoleLayout.right_of(aim)))
+			var hide := p.distance_to(b) < 4.5 or p.distance_to(gp) < 4.0
+			# Behind the ball (camera) and in front along the target line.
+			if along < 0.0 and along > -14.0 and lat < 4.0:
+				hide = true
+			if along >= 0.0 and along < 35.0 and lat < 3.0 + along * 0.08:
+				hide = true
+			if hide:
+				for mm in g["mms"]:
+					(mm as MultiMesh).set_instance_transform(i, zero)
+				_hidden.append([g, i])
+
+
+# ---------------------------------------------------------------------------
+# The following gallery
+# ---------------------------------------------------------------------------
+
+func _build_followers(count: int) -> void:
+	if count <= 0 or lines.size() < 2:
+		return
+	var per_var: Array = []
+	for v in STANDING.size():
+		per_var.append([])
+	for i in count:
+		var li := i % 2
+		var v := _pick_standing()
+		var umax: float = lines[li]["u"][lines[li]["u"].size() - 1]
+		var u := clampf(rng.randf_range(4.0, 34.0), 0.0, umax)
+		var f := {"line": li, "u": u, "target": u, "d": rng.randf_range(FRONT_MIN, FRONT_MAX),
+			"speed": 1.5, "walking": false, "blend": 0.0, "variant": v,
+			"scale": rng.randf_range(0.88, 0.98) if FEMALE[v] else rng.randf_range(0.95, 1.08),
+			"custom": _outfit(FEMALE[v]), "yaw": 0.0, "face_to": _ground3(layout.tee_pos)}
+		f["index"] = per_var[v].size()
+		per_var[v].append(f)
+		_followers.append(f)
+	var lvl := 0 if quality >= 1 else 1
+	for v in STANDING.size():
+		var list: Array = per_var[v]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = _meshes.get(STANDING[v] + LODS[lvl])
+		mm.instance_count = list.size()
+		# They move around the whole hole, so give the MultiMesh a box that
+		# covers it (it is then never culled by mistake).
+		var bb := layout.bbox
+		mm.custom_aabb = AABB(Vector3(bb.position.x, -200.0, bb.position.y), Vector3(bb.size.x, 600.0, bb.size.y))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Following_%d" % v
+		mmi.multimesh = mm
+		mmi.material_override = mat_stand
+		add_child(mmi)
+		_fol_mms.append(mm)
+		for f in list:
+			f["mm"] = mm
+			_update_follower(f, 0.0)
+	# They start standing behind the tee, facing it.
+	for f in _followers:
+		f["yaw"] = _yaw_to(f, f["face_to"])
+		_update_follower(f, 0.0)
+
+
+func _yaw_to(f: Dictionary, target: Vector3) -> float:
+	var p := _line_pos(f["line"], f["u"], f["d"])
+	var d := Vector2(target.x, target.z) - p
+	return atan2(d.x, d.y)
+
+
+func _update_follower(f: Dictionary, dt: float) -> void:
+	var mm: MultiMesh = f.get("mm")
+	if mm == null:
+		return
+	var li: int = f["line"]
+	if f["walking"]:
+		var du: float = f["target"] - f["u"]
+		var stepu := minf(absf(du), float(f["speed"]) * dt)
+		f["u"] = float(f["u"]) + signf(du) * stepu
+		var dir := _line_dir(li, f["u"]) * signf(du)
+		if dir.length() > 0.1:
+			f["yaw"] = lerp_angle(float(f["yaw"]), atan2(dir.x, dir.y), 1.0 - exp(-dt * 8.0))
+		f["blend"] = minf(float(f["blend"]) + dt * 3.0, 1.0)
+		if absf(du) < 0.05:
+			f["walking"] = false
+	else:
+		f["blend"] = maxf(float(f["blend"]) - dt * 2.5, 0.0)
+		var want := _yaw_to(f, f["face_to"])
+		f["yaw"] = lerp_angle(float(f["yaw"]), want, 1.0 - exp(-dt * 3.0)) if dt > 0.0 else want
+	var p := _line_pos(li, f["u"], f["d"])
+	var xf := Transform3D(Basis(Vector3.UP, f["yaw"]).scaled(Vector3.ONE * float(f["scale"])), _ground3(p) + Vector3(0, -0.015, 0))
+	mm.set_instance_transform(f["index"], xf)
+	var c: Color = f["custom"]
+	c.a = f["blend"]
+	mm.set_instance_custom_data(f["index"], c)
+
+
+## Where the followers are now (for tests).
+func follower_positions() -> Array:
+	var out := []
+	for f in _followers:
+		out.append(_ground3(_line_pos(f["line"], f["u"], f["d"])))
+	return out
