@@ -7,7 +7,19 @@ based on real carry distances.
 Everything is made from scratch for this project: the courses, the golfer,
 the trees, the sounds and the menus. Nothing is copied from another game.
 
-## Play it (Windows)
+![Open Fairways](screenshots/tee-swing.png)
+
+## Download and play
+
+The ready-to-play builds are in the [`builds/`](builds) folder:
+
+- **Windows:** [`builds/OpenFairways-windows.zip`](builds/OpenFairways-windows.zip)
+- **Linux:** [`builds/OpenFairways-linux.zip`](builds/OpenFairways-linux.zip)
+
+On GitHub, open the zip and press the download button (the arrow at the top
+right of the file view). More pictures are in [`screenshots/`](screenshots).
+
+### Windows
 
 1. Unzip `OpenFairways-windows.zip` anywhere.
 2. Double-click `OpenFairways.exe`.
@@ -17,6 +29,15 @@ Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
 
 If it runs slowly, choose Graphics: Balanced on the start screen.
+
+### Linux
+
+Unzip `OpenFairways-linux.zip`, then run `./OpenFairways.x86_64` (you may need
+`chmod +x OpenFairways.x86_64` first).
+
+### From the source
+
+Open `project.godot` in Godot 4.7 and press Play (F5).
 
 ## Controls
 
