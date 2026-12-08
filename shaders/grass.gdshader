@@ -12,8 +12,10 @@ uniform float fade_start = 45.0;
 uniform float fade_end = 85.0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
+#include "res://shaders/wind_gust.gdshaderinc"
 
 varying vec3 gwpos;
+varying float gust;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -23,7 +25,13 @@ void vertex() {
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
 	float ph = wp.x * 0.35 + wp.z * 0.27;
 	float sway = sin(TIME * 2.1 + ph) * 0.5 + sin(TIME * 4.3 + ph * 1.7) * 0.2 + 0.5;
-	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * sway * (0.04 + wind_strength * 0.1) * h * h;
+	// A passing gust lays the blades over and makes them shiver.
+	float g = wind_gust(wp.xz, wind_dir, wind_strength) * keep;
+	gust = g;
+	sway += g * sin(TIME * 7.3 + ph * 2.3) * 0.35;
+	float bend = sway * (0.04 + wind_strength * 0.1) + g * (0.05 + wind_strength * 0.2);
+	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * bend * h * h;
+	push.y = -bend * bend * h * 0.9;
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
 	// Far away, shrink the clump and sink it under the ground so it vanishes.
 	VERTEX.xz *= mix(0.3, 1.0, keep);
@@ -37,6 +45,9 @@ void fragment() {
 	vec3 c = mix(base_col, tip_col, smoothstep(0.0, 1.0, UV.y)) * COLOR.rgb;
 	c *= mix(0.45, 1.0, smoothstep(0.0, 0.55, UV.y));
 	c = mix(c, c * vec3(1.06, 1.04, 0.9), smoothstep(0.8, 1.0, UV.y) * 0.35);
+	// Bent-over tips catch the light: this is what makes a gust visible as
+	// a lighter band rolling through the rough.
+	c *= 1.0 + gust * 0.22 * smoothstep(0.3, 1.0, UV.y);
 	c *= cloud_light(gwpos);
 	ALBEDO = c;
 	ROUGHNESS = 0.82;

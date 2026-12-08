@@ -29,6 +29,7 @@ var bird_players: Array[AudioStreamPlayer] = []
 var next_bird_player := 0
 var bird_timer: Timer
 var bird_kind := ""
+var ambience_kind := ""
 
 
 func _ready() -> void:
@@ -56,7 +57,18 @@ func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
 	p.play()
 
 
-func set_ambience(kind: String) -> void:
+## Starts the background for a course kind ("coast", "forest", "desert"): the
+## main ambience loop, the bird calls and the course-life layers (wind gusts
+## and the kind's own layer: waves, leaves or insects). quality (0 Balanced,
+## 1 High, 2 Ultra; -1 = keep the last one) sets how many layers may play.
+## Calling it again with the same kind does not restart what is playing, so
+## scripts/course_life.gd can call it on every hole.
+func set_ambience(kind: String, quality := -1) -> void:
+	if quality >= 0:
+		life_quality = clampi(quality, 0, 2)
+	if kind == ambience_kind and ambience.playing:
+		_setup_life(kind)
+		return
 	var s: AudioStreamWAV = load("res://audio/amb_%s.wav" % kind)
 	if s == null:
 		return
@@ -66,12 +78,19 @@ func set_ambience(kind: String) -> void:
 	s.loop_end = s.data.size() / 2
 	ambience.stream = s
 	ambience.play()
+	ambience_kind = kind
 	_start_birds(kind)
+	_setup_life(kind)
 
 
 func stop_ambience() -> void:
 	ambience.stop()
+	ambience_kind = ""
 	_stop_birds()
+	for n in life_players:
+		(life_players[n] as AudioStreamPlayer).stop()
+		life_target[n] = 0.0
+		life_level[n] = 0.0
 
 
 ## Loads every bird call once and makes the players and the timer that spaces the calls out.
@@ -232,3 +251,173 @@ func set_crowd_ambience(level: float) -> void:
 		crowd_murmur.play(randf() * 10.0)
 	_crowd_tween = create_tween()
 	_crowd_tween.tween_property(crowd_murmur, "volume_db", target, 1.5)
+
+
+# ---------------------------------------------------------------------------
+# Course life: layered ambience (WAVs made by tools/make_life_sounds.py).
+# Each layer is a quiet loop whose level (0..1) is eased toward a target.
+# The kind's own layers start with set_ambience(); the far-away sounds
+# (mower, clubhouse, sprinkler, cart) are turned up and down by
+# scripts/course_life.gd from how far the camera is from them.
+# ---------------------------------------------------------------------------
+
+## name: [file, volume dB at level 1]. Kept well under the shot sounds.
+const LIFE_LAYERS := {
+	"wind": ["life_wind", -25.0],
+	"leaves": ["life_leaves", -19.0],
+	"waves": ["life_waves", -19.0],
+	"insects": ["life_insects", -25.0],
+	"mower": ["life_mower", -31.0],
+	"club": ["life_club", -21.0],
+	"sprinkler": ["life_sprinkler", -24.0],
+	"cart": ["life_cart", -31.0],
+}
+## Layers each ambience kind always has (Balanced gets only the first).
+const LIFE_BY_KIND := {"coast": ["wind", "waves"], "forest": ["wind", "leaves"], "desert": ["wind", "insects"]}
+## Far-away layers course_life drives; Balanced gets none, High the first two.
+const LIFE_FAR := ["mower", "club", "sprinkler", "cart"]
+## One-shots: another group's club strike and their polite clapping.
+const LIFE_SHOTS := {"strike": "life_strike", "clap": "life_clap"}
+
+var life_quality := 1
+var life_players := {}   # name -> AudioStreamPlayer
+var life_target := {}    # name -> wanted level 0..1
+var life_level := {}     # name -> current level 0..1
+var life_allowed := {}   # name -> true when this kind and quality may play it
+var life_shot_streams := {}
+var life_shot_players: Array[AudioStreamPlayer] = []
+var next_life_shot := 0
+## Wind: overall strength 0..1 (set from the hole's wind) and the current
+## gust, 0 (calm) .. 1 (full gust). Readable by anything that wants to sway.
+var wind_strength := 0.5
+var gust := 0.0
+var _gust_stage := 0     # 0 calm, 1 swelling, 2 holding, 3 fading
+var _gust_t := 0.0
+var _gust_len := 6.0
+var _gust_peak := 1.0
+
+
+func _setup_life(kind: String) -> void:
+	life_allowed.clear()
+	var own: Array = LIFE_BY_KIND.get(kind, ["wind"])
+	for i in own.size():
+		if i == 0 or life_quality >= 1:
+			life_allowed[own[i]] = true
+	if life_quality >= 1:
+		for i in LIFE_FAR.size():
+			if i < 2 or life_quality >= 2:
+				life_allowed[LIFE_FAR[i]] = true
+	for n in LIFE_LAYERS:
+		if not life_allowed.has(n):
+			life_target[n] = 0.0
+	for n in own:
+		if life_allowed.has(n):
+			life_target[n] = 1.0 if n != "leaves" and n != "waves" else life_target.get(n, 0.6)
+	if life_shot_players.is_empty():
+		for n in LIFE_SHOTS:
+			var st: AudioStream = load("res://audio/%s.wav" % LIFE_SHOTS[n])
+			if st:
+				life_shot_streams[n] = st
+		for i in 2:
+			var p := AudioStreamPlayer.new()
+			add_child(p)
+			life_shot_players.append(p)
+
+
+## Sets how loud a course-life layer should be (0 = off, 1 = full). The level
+## eases there over a second or two. Unknown or disallowed layers are ignored.
+func set_life_level(n: String, level: float) -> void:
+	if not LIFE_LAYERS.has(n) or not life_allowed.has(n):
+		return
+	life_target[n] = clampf(level, 0.0, 1.5)
+
+
+## Overall wind strength 0..1 (about mph / 15). Gusts swell on top of it.
+func set_wind_strength(s: float) -> void:
+	wind_strength = clampf(s, 0.0, 1.3)
+
+
+## A far-away one-shot ("strike" or "clap") at volume_db (already quiet).
+func life_event(n: String, volume_db: float) -> void:
+	if muted or not life_shot_streams.has(n) or volume_db < -60.0:
+		return
+	var p := life_shot_players[next_life_shot]
+	next_life_shot = (next_life_shot + 1) % life_shot_players.size()
+	p.stream = life_shot_streams[n]
+	p.volume_db = volume_db
+	p.pitch_scale = randf_range(0.94, 1.06)
+	p.play()
+
+
+func _process(dt: float) -> void:
+	if life_allowed.is_empty():
+		return
+	_update_gust(dt)
+	for n in LIFE_LAYERS:
+		var want: float = life_target.get(n, 0.0)
+		if n == "wind":
+			want = (0.35 + 0.65 * wind_strength) * (0.4 + 0.75 * gust)
+		elif n == "leaves":
+			want *= 0.35 + 0.65 * gust * clampf(0.4 + wind_strength, 0.0, 1.2)
+		if muted or not life_allowed.has(n):
+			want = 0.0
+		var cur: float = life_level.get(n, 0.0)
+		cur = move_toward(cur, want, dt * 0.5)
+		life_level[n] = cur
+		var p: AudioStreamPlayer = life_players.get(n)
+		if cur <= 0.002:
+			if p and p.playing:
+				p.stop()
+			continue
+		if p == null:
+			p = _make_life_player(n)
+			if p == null:
+				continue
+		if not p.playing:
+			p.play(randf() * 4.0)
+		p.volume_db = float(LIFE_LAYERS[n][1]) + linear_to_db(cur)
+
+
+func _make_life_player(n: String) -> AudioStreamPlayer:
+	var s: AudioStreamWAV = load("res://audio/%s.wav" % LIFE_LAYERS[n][0])
+	if s == null:
+		life_allowed.erase(n)
+		return null
+	s = s.duplicate()
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_begin = 0
+	s.loop_end = s.data.size() / 2
+	var p := AudioStreamPlayer.new()
+	p.stream = s
+	p.volume_db = -60.0
+	add_child(p)
+	life_players[n] = p
+	return p
+
+
+## Gusts: calm for a while, swell over a few seconds, hold, then fade.
+func _update_gust(dt: float) -> void:
+	_gust_t += dt
+	var f := clampf(_gust_t / _gust_len, 0.0, 1.0)
+	match _gust_stage:
+		0:
+			gust = move_toward(gust, 0.0, dt * 0.2)
+		1:
+			gust = _gust_peak * smoothstep(0.0, 1.0, f)
+		2:
+			gust = _gust_peak * (0.9 + 0.1 * sin(_gust_t * 2.3))
+		3:
+			gust = _gust_peak * (1.0 - smoothstep(0.0, 1.0, f))
+	if f >= 1.0:
+		_gust_stage = (_gust_stage + 1) % 4
+		_gust_t = 0.0
+		match _gust_stage:
+			0:
+				_gust_len = randf_range(4.0, 12.0) * (1.4 - wind_strength * 0.6)
+			1:
+				_gust_len = randf_range(2.0, 4.5)
+				_gust_peak = randf_range(0.45, 1.0)
+			2:
+				_gust_len = randf_range(0.8, 3.0)
+			3:
+				_gust_len = randf_range(3.0, 5.5)

@@ -56,3 +56,11 @@ Championships, courses, golfers' names and trophies are all invented for this
 game. The hole formats (Redan, Biarritz, Punchbowl, Cape, island green, pot
 bunkers, drivable par 4) are generic golf-design types, not copies of any
 real hole or course.
+
+Course life (clubhouse, houses, lighthouse, carts, mower, sprinklers, other
+golfers' poses), boats and clouds: modelled for this game in Blender by
+tools/blender_life.py or built in code (scripts/course_life.gd,
+scripts/sea_life.gd, scripts/atmosphere.gd).
+
+Ambient sounds (wind gusts, mower, distant clapping, waves, insects):
+synthesized for this game by tools/make_life_sounds.py.

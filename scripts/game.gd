@@ -29,6 +29,7 @@ var holes: Array[int] = []
 var hole_k := 0               # index into holes
 var scores: Array = []        # strokes per hole (null until played)
 var quality := 1
+var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
 var autoplay := false         # the game swings by itself (used for testing)
 var round_title := ""
 
@@ -94,9 +95,10 @@ var recorded_k := -1          # hole index already sent to the field
 var waiting_next_round := false
 
 
-func setup(p_course: int, mode: int, p_quality: int) -> void:
+func setup(p_course: int, mode: int, p_quality: int, p_light: int = 0) -> void:
 	course_i = p_course
 	quality = p_quality
+	light = p_light
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
 	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
@@ -114,10 +116,11 @@ func setup(p_course: int, mode: int, p_quality: int) -> void:
 
 
 ## Championship instead of free play: the event decides course and holes.
-func setup_championship(c: Championship, p_quality: int) -> void:
+func setup_championship(c: Championship, p_quality: int, p_light: int = 0) -> void:
 	champ = c
 	course_i = c.course_index()
 	quality = p_quality
+	light = p_light
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
 	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
@@ -144,7 +147,7 @@ func _ready() -> void:
 	golfer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(golfer)
 	golfer.impact.connect(_on_impact)
-	env = WorldEnv.create(theme, quality)
+	env = WorldEnv.create(theme, quality, light)
 	add_child(env)
 	# Edge smoothing: 4x MSAA on High and Ultra; Ultra also smooths the thin
 	# grass blades and leaf edges with alpha-to-coverage style screen AA.
@@ -232,6 +235,11 @@ func load_hole() -> void:
 	wind_mph = hole_rng.randf_range(float(theme["wind_min"]) + wadd, float(theme["wind_max"]) + wadd)
 	wind = Vector3(wdir.x, 0.0, wdir.y) * wind_mph * 0.447
 	world.set_wind(wdir, wind_mph)
+	# Other golfers, carts, greenkeepers, the clubhouse, houses, a far town,
+	# butterflies and the layered ambience around this hole.
+	var life := CourseLife.new()
+	world.add_child(life)
+	life.setup(world, quality, sfx)
 	strokes = 0
 	var t := layout.tee_pos
 	ball_pos = Vector3(t.x, world.terrain.height(t.x, t.y) + BallPhysics.RADIUS, t.y)

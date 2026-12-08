@@ -7,7 +7,7 @@ based on real carry distances.
 Everything is made from scratch for this project: the courses, the golfer,
 the trees, the sounds and the menus. Nothing is copied from another game.
 
-![Open Fairways](screenshots/round5/championship_seaboard_open.png)
+![Open Fairways](screenshots/round6/golden_hour_sun_shafts.png)
 
 ## Download and play
 
@@ -29,6 +29,10 @@ Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
 
 Graphics has three levels. Ultra (best on a strong graphics card) adds bounced light, longer and sharper shadows, smoother edges and the densest grass. High is the middle ground. If it runs slowly, choose Balanced.
+
+Light sets the time of day: Midday, Morning or Golden hour (low warm sun, long shadows and sun shafts through the trees on Ultra).
+
+Around every hole the course is alive: clouds drift, gusts roll across the grass and trees, other groups play the next hole over, carts drive the paths, greenkeepers mow and sprinklers spray, there's a clubhouse, houses and a far-off town, butterflies and falling leaves, and boats and gulls out at sea on Halcyon Bluffs. Lower graphics levels show less of it.
 
 ### Linux
 

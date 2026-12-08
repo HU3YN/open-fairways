@@ -1,24 +1,27 @@
 class_name StartMenu
 extends Node3D
 ## The first screen. Pick Free play or Championship at the top.
-## Free play: a course, how many holes and the graphics level, then Play.
+## Free play: a course, how many holes, the time of day (light) and the
+## graphics level, then Play.
 ## Championship: one of the four championships (the Four Crowns), the
 ## length and the strength of the field; the card on the right shows which
 ## crowns you have won. Behind it the first hole of the course slowly turns.
 ## Keyboard: up/down to move, left/right to change, Enter or Space to play.
 ## Gamepad: D-pad or stick, A to play. Mouse: click the arrows or rows.
 
-signal play(course: int, mode: int, quality: int)
-signal play_championship(event: int, length: int, level: int, quality: int)
+signal play(course: int, mode: int, quality: int, light: int)
+signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
+const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
 const MENU_MODES := ["Free play", "Championship"]
 
 var course_i := 0
 var mode := 0
 var quality := 1
+var light := 0                # time of day, see WorldEnv.LIGHTS
 var menu_mode := 0            # 0 free play, 1 championship
 var champ_event := 0
 var champ_length := 0
@@ -39,6 +42,7 @@ var cam: CameraRig
 var world: HoleWorld
 var env: WorldEnv
 var built_course := -1
+var built_light := -1
 var rebuild_t := -1.0
 var fade: ColorRect
 var sfx: Sfx
@@ -85,7 +89,7 @@ func _build_ui() -> void:
 	v.anchor_top = 0.5
 	v.anchor_bottom = 0.5
 	v.offset_left = 110
-	v.offset_top = -430
+	v.offset_top = -450
 	v.offset_right = 860
 	v.offset_bottom = 400
 	v.add_theme_constant_override("separation", 10)
@@ -113,12 +117,12 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
 		r.caption = spec[0]
-		r.custom_minimum_size = Vector2(580, 62)
+		r.custom_minimum_size = Vector2(580, 54)
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
@@ -256,6 +260,8 @@ func value_text(key: String) -> String:
 			return MODES[mode]
 		"quality":
 			return QUALITY[quality]
+		"light":
+			return LIGHT[light]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -276,6 +282,10 @@ func change(key: String, step: int) -> void:
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+		"light":
+			light = (light + step + LIGHT.size()) % LIGHT.size()
+			# The scenery behind the menu shows the chosen time of day.
+			rebuild_t = 0.7
 		"menu_mode":
 			menu_mode = (menu_mode + step + 2) % 2
 			_update_focus()
@@ -297,9 +307,9 @@ func _on_action(id: String) -> void:
 	if id == "play":
 		sfx.play("ui_select", -4)
 		if menu_mode == 1:
-			play_championship.emit(champ_event, champ_length, champ_level, quality)
+			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
 		else:
-			play.emit(course_i, mode, quality)
+			play.emit(course_i, mode, quality, light)
 	elif id == "quit":
 		get_tree().quit()
 
@@ -313,7 +323,7 @@ func _process(dt: float) -> void:
 
 func _build_background() -> void:
 	var bc := _bg_course()
-	if built_course == bc:
+	if built_course == bc and built_light == light:
 		return
 	fade.visible = true
 	var tw := create_tween()
@@ -325,11 +335,12 @@ func _build_background() -> void:
 	if env:
 		env.queue_free()
 	built_course = bc
+	built_light = light
 	var c := CourseCatalog.get_course(bc)
 	var lay := HoleLayout.new(bc, 0)
 	world = HoleWorld.create(lay, 0)
 	add_child(world)
-	env = WorldEnv.create(c["theme"], 0)
+	env = WorldEnv.create(c["theme"], 0, light)
 	add_child(env)
 	world.set_wind(Vector2(0.6, 0.8), 6.0)
 	sfx.set_ambience(c["theme"]["ambience"])

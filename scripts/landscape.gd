@@ -23,6 +23,10 @@ var fescue_mat: ShaderMaterial
 var flower_mat: ShaderMaterial
 var bird_mm: MultiMesh
 var birds: Array = []   # [{centre, radius, height, speed, angle, dir}]
+## The near ring of hills, kept so far-away buildings can sit on its slopes:
+## {"centre", "radius", "n", "tops", "bots", "hs"} (see ring_point()).
+var near_ring := {}
+var skyline: MeshInstance3D
 
 
 func setup(w: HoleWorld) -> void:
@@ -388,6 +392,11 @@ func _rock_mesh(col: Color, seed_v: int) -> ArrayMesh:
 # Shrubs at the edge of the woods
 # ---------------------------------------------------------------------------
 
+## The edge shrubs as placed: [position, scale, rotation, tint] each, and
+## their MultiMesh (CourseLife hides the ones standing where it builds).
+var shrubs: Array = []
+var shrub_mm: MultiMesh
+
 ## Real tree lines have an understorey: bushes in front of the trunks.
 ## These sit out of bounds, so they need no collision.
 func _build_edge_shrubs() -> void:
@@ -437,6 +446,8 @@ func _build_edge_shrubs() -> void:
 		mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, it[2]).scaled(Vector3.ONE * float(it[1])), it[0]))
 		var t: float = it[3]
 		mm.set_instance_color(i, Color(t, t * 1.02, t * 0.95, 1.0))
+	shrub_mm = mm
+	shrubs = list
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = world.foliage_mat
@@ -514,6 +525,8 @@ func _hill_ring(st: SurfaceTool, centre: Vector2, radius: float, height: float, 
 		var c := col * (0.85 + 0.25 * (noise.get_noise_1d(float(i % n) / n * 324.0 + 33.0) * 0.5 + 0.5))
 		c.a = 1.0
 		cols.append(c)
+	if near_ring.is_empty():
+		near_ring = {"centre": centre, "radius": radius, "n": n, "tops": tops, "bots": bots, "hs": hs}
 	# Each hill is a rounded bank, not a flat wall: rows part-way up bulge
 	# out toward the course (convex shoulders), and the normals tilt with
 	# the slope along the ring so ridges and valleys catch the light.
@@ -649,3 +662,235 @@ func _update_birds(dt: float) -> void:
 		# Lean into the turn.
 		basis = basis * Basis(Vector3.FORWARD, -0.35 * float(bd["dir"]))
 		bird_mm.set_instance_transform(i, Transform3D(basis, Vector3(p.x, y, p.y)))
+
+
+# ---------------------------------------------------------------------------
+# Distant town on the hills (built when scripts/course_life.gd asks for it)
+# ---------------------------------------------------------------------------
+
+## Height of the near hill ring above the ground at angle ang (radians,
+## measured like atan2(z, x) from the course centre).
+func ring_height(ang: float) -> float:
+	if near_ring.is_empty():
+		return 0.0
+	var n: int = near_ring["n"]
+	var f := fposmod(ang, TAU) / TAU * n
+	var i := int(f) % n
+	var hs: PackedFloat32Array = near_ring["hs"]
+	return lerpf(hs[i], hs[(i + 1) % n], f - floorf(f))
+
+
+## A point on the course-facing slope of the near hills at angle ang, k of
+## the way up the hill (0 = its foot at ground level, 1 = the crest). Follows
+## the same rows and bulges as the hill mesh, so things sit on its surface.
+func ring_point(ang: float, k: float) -> Vector3:
+	var n: int = near_ring["n"]
+	var f := fposmod(ang, TAU) / TAU * n
+	var i := int(f) % n
+	var t := f - floorf(f)
+	var tops: Array = near_ring["tops"]
+	var bots: Array = near_ring["bots"]
+	var top: Vector3 = (tops[i] as Vector3).lerp(tops[i + 1], t)
+	var bot: Vector3 = (bots[i] as Vector3).lerp(bots[i + 1], t)
+	var h := ring_height(ang)
+	var y := top.y - h + k * h
+	var fr := clampf((y - bot.y) / maxf(top.y - bot.y, 0.01), 0.0, 1.0)
+	var rows := [0.0, 0.55, 0.85, 1.0]
+	var bulge := [0.0, 0.05, 0.035, 0.0]
+	var b := 0.0
+	for r in 3:
+		if fr <= rows[r + 1]:
+			b = lerpf(bulge[r], bulge[r + 1], (fr - rows[r]) / (rows[r + 1] - rows[r]))
+			break
+	var c: Vector2 = near_ring["centre"]
+	var inward := Vector3(c.x - top.x, 0.0, c.y - top.z).normalized()
+	return bot.lerp(top, fr) + inward * h * b
+
+
+## A cluster of far-away buildings on the hill slopes around angle ang,
+## spread over `arc` radians: a village or small town seen across the
+## valley. style is "links" (whitewashed cottages, a church tower),
+## "park" (brick and render houses with pitched roofs, a spire, a water
+## tower), "desert" (flat-roofed adobe blocks, a bell tower) or "lodge"
+## (steep-roofed timber chalets, a church). count is the number of
+## buildings. Windows are drawn by shaders/life_town.gdshader, a few of them
+## lit. Built into one mesh, so the whole skyline is a single draw call.
+func add_town(ang: float, arc: float, count: int, style: String, rng: RandomNumberGenerator) -> void:
+	if near_ring.is_empty():
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pal: Array
+	var roof_pal: Array
+	match style:
+		"links":
+			pal = [Color(0.93, 0.92, 0.88), Color(0.88, 0.87, 0.82), Color(0.8, 0.78, 0.72), Color(0.72, 0.75, 0.78)]
+			roof_pal = [Color(0.22, 0.24, 0.27), Color(0.3, 0.3, 0.32), Color(0.55, 0.3, 0.22)]
+		"desert":
+			pal = [Color(0.82, 0.64, 0.47), Color(0.86, 0.72, 0.55), Color(0.74, 0.55, 0.4), Color(0.9, 0.8, 0.66)]
+			roof_pal = [Color(0.7, 0.36, 0.22)]
+		"lodge":
+			pal = [Color(0.45, 0.32, 0.22), Color(0.55, 0.42, 0.3), Color(0.82, 0.8, 0.74), Color(0.38, 0.28, 0.2)]
+			roof_pal = [Color(0.2, 0.18, 0.17), Color(0.28, 0.24, 0.22), Color(0.35, 0.18, 0.14)]
+		_:
+			pal = [Color(0.86, 0.8, 0.68), Color(0.62, 0.34, 0.25), Color(0.9, 0.88, 0.82), Color(0.7, 0.5, 0.38)]
+			roof_pal = [Color(0.35, 0.2, 0.16), Color(0.25, 0.26, 0.28), Color(0.45, 0.24, 0.18)]
+	var placed: Array[Vector3] = []
+	var tries := 0
+	while placed.size() < count and tries < count * 6:
+		tries += 1
+		# Denser in the middle of the town, thinning out at its edges.
+		var u := rng.randf_range(-1.0, 1.0)
+		u = u * absf(u) * 0.6 + u * 0.4
+		var a := ang + u * arc * 0.5
+		var h := ring_height(a)
+		if h < 18.0:
+			continue
+		var k := rng.randf_range(0.08, 0.42) + (1.0 - absf(u)) * 0.12
+		var base := ring_point(a, k)
+		var ok := true
+		for q in placed:
+			if q.distance_to(base) < 26.0:
+				ok = false
+				break
+		if not ok:
+			continue
+		placed.append(base)
+		var c: Vector2 = near_ring["centre"]
+		var inward := Vector2(c.x - base.x, c.y - base.z).normalized()
+		var wall: Color = pal[rng.randi() % pal.size()]
+		var roof: Color = roof_pal[rng.randi() % roof_pal.size()]
+		var w := rng.randf_range(16.0, 30.0)
+		var d := rng.randf_range(12.0, 20.0)
+		var tall := rng.randf_range(9.0, 16.0)
+		var roof_kind := "gable"
+		if style == "desert":
+			roof_kind = "flat"
+			tall = rng.randf_range(7.0, 12.0)
+		elif style == "lodge":
+			roof_kind = "steep"
+		var turn := atan2(inward.x, inward.y) + rng.randf_range(-0.25, 0.25)
+		_town_block(st, base, turn, w, d, tall, wall, roof, roof_kind, rng.randf())
+		# Landmarks: a tower or spire near the middle of the town.
+		if placed.size() == 3:
+			var lw := 9.0
+			match style:
+				"desert":
+					_town_block(st, base + Vector3(inward.x, 0, inward.y) * 12.0, turn, lw, lw, 34.0, wall.lightened(0.1), roof, "dome", 0.0)
+				"park":
+					_town_block(st, base + Vector3(inward.x, 0, inward.y) * 12.0, turn, lw, lw, 30.0, Color(0.6, 0.55, 0.5), Color(0.3, 0.32, 0.35), "spire", 0.0)
+				_:
+					_town_block(st, base + Vector3(inward.x, 0, inward.y) * 12.0, turn, lw, lw, 26.0, Color(0.62, 0.6, 0.56), roof, "spire" if style == "lodge" else "tower", 0.0)
+		elif placed.size() == 7 and style == "park":
+			# A water tower on legs.
+			var wp := base + Vector3(inward.x, 0, inward.y) * 10.0
+			_town_block(st, wp + Vector3(0, 22.0, 0), turn, 14.0, 14.0, 9.0, Color(0.72, 0.74, 0.74), Color(0.6, 0.62, 0.62), "flat", 0.0)
+			_town_block(st, wp, turn, 3.0, 3.0, 22.0, Color(0.55, 0.56, 0.56), Color(0.55, 0.56, 0.56), "flat", 0.0)
+		# Trees between houses on the greener courses.
+		if style != "desert" and rng.randf() < 0.7:
+			var tp := base + Vector3(rng.randf_range(-16, 16), 0, rng.randf_range(-16, 16)) - Vector3(inward.x, 0, inward.y) * 4.0
+			_town_tree(st, tp, rng.randf_range(9.0, 15.0), theme["leaf"])
+	if placed.is_empty():
+		return
+	if skyline == null:
+		skyline = MeshInstance3D.new()
+		skyline.name = "Skyline"
+		skyline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/life_town.gdshader")
+		skyline.material_override = mat
+		add_child(skyline)
+	var mesh: ArrayMesh = skyline.mesh if skyline.mesh else ArrayMesh.new()
+	st.commit(mesh)
+	skyline.mesh = mesh
+
+
+## One far building: walls (UV in metres along the wall and up it, so the
+## shader can draw windows) and a roof. COLOR.a marks walls (1) from roofs (0).
+## seed is passed in UV2.x so each building lights different windows.
+func _town_block(st: SurfaceTool, base: Vector3, turn: float, w: float, d: float, h: float, wall: Color, roof: Color, roof_kind: String, bseed: float) -> void:
+	var bs := Basis(Vector3.UP, turn)
+	var hw := w * 0.5
+	var hd := d * 0.5
+	var y0 := -30.0   # walls run well down into the hill
+	var corners := [Vector3(-hw, 0, -hd), Vector3(hw, 0, -hd), Vector3(hw, 0, hd), Vector3(-hw, 0, hd)]
+	for i in 4:
+		var a: Vector3 = corners[i]
+		var b: Vector3 = corners[(i + 1) % 4]
+		var L := a.distance_to(b)
+		var nrm := bs * ((a + b) * 0.5).normalized()
+		var wl := wall * (0.92 if i % 2 == 0 else 1.0)
+		wl.a = 1.0
+		var q := [[a, 0.0, y0], [b, L, y0], [b, L, h], [a, 0.0, y0], [b, L, h], [a, 0.0, h]]
+		for v in q:
+			var vv: Vector3 = v[0]
+			st.set_color(wl)
+			st.set_normal(nrm)
+			st.set_uv(Vector2(v[1], v[2]))
+			st.set_uv2(Vector2(bseed, 0.0))
+			st.add_vertex(base + bs * Vector3(vv.x, v[2], vv.z))
+	var rc := roof
+	rc.a = 0.0
+	var top := Vector3(0, h, 0)
+	match roof_kind:
+		"flat":
+			var p := [Vector3(-hw, h, -hd), Vector3(hw, h, -hd), Vector3(hw, h, hd), Vector3(-hw, h, hd)]
+			_town_tri(st, base, bs, p[0], p[2], p[1], rc)
+			_town_tri(st, base, bs, p[0], p[3], p[2], rc)
+		"gable", "steep":
+			var rise := d * (0.35 if roof_kind == "gable" else 0.6)
+			var e := 0.8
+			var p := [Vector3(-hw - e, h, -hd - e), Vector3(hw + e, h, -hd - e), Vector3(hw + e, h, hd + e), Vector3(-hw - e, h, hd + e),
+				Vector3(-hw - e, h + rise, 0), Vector3(hw + e, h + rise, 0)]
+			_town_tri(st, base, bs, p[0], p[5], p[1], rc)
+			_town_tri(st, base, bs, p[0], p[4], p[5], rc)
+			_town_tri(st, base, bs, p[3], p[2], p[5], rc)
+			_town_tri(st, base, bs, p[3], p[5], p[4], rc)
+			var wc := wall
+			wc.a = 0.0
+			_town_tri(st, base, bs, Vector3(-hw, h, -hd), Vector3(-hw, h, hd), Vector3(-hw, h + rise, 0), wc)
+			_town_tri(st, base, bs, Vector3(hw, h, -hd), Vector3(hw, h + rise, 0), Vector3(hw, h, hd), wc)
+		"spire", "tower":
+			var rise := h * (0.9 if roof_kind == "spire" else 0.25)
+			var p := [Vector3(-hw, h, -hd), Vector3(hw, h, -hd), Vector3(hw, h, hd), Vector3(-hw, h, hd)]
+			var apex := top + Vector3(0, rise, 0)
+			for i in 4:
+				_town_tri(st, base, bs, p[i], apex, p[(i + 1) % 4], rc)
+		"dome":
+			var p := [Vector3(-hw, h, -hd), Vector3(hw, h, -hd), Vector3(hw, h, hd), Vector3(-hw, h, hd)]
+			var apex := top + Vector3(0, hw * 1.0, 0)
+			for i in 4:
+				var a2: Vector3 = p[i] * Vector3(0.7, 1, 0.7) + Vector3(0, hw * 0.45, 0)
+				var b2: Vector3 = p[(i + 1) % 4] * Vector3(0.7, 1, 0.7) + Vector3(0, hw * 0.45, 0)
+				_town_tri(st, base, bs, p[i], a2, p[(i + 1) % 4], rc)
+				_town_tri(st, base, bs, p[(i + 1) % 4], a2, b2, rc)
+				_town_tri(st, base, bs, a2, apex, b2, rc)
+
+
+func _town_tri(st: SurfaceTool, base: Vector3, bs: Basis, a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
+	var nrm := (b - a).cross(c - a).normalized()
+	if nrm.y < 0.0:
+		nrm = -nrm
+	nrm = bs * nrm
+	for v in [a, b, c]:
+		st.set_color(col)
+		st.set_normal(nrm)
+		st.set_uv(Vector2.ZERO)
+		st.set_uv2(Vector2.ZERO)
+		st.add_vertex(base + bs * v)
+
+
+## A rounded tree blob (an octahedron) for the far town.
+func _town_tree(st: SurfaceTool, base: Vector3, size: float, leaf: Color) -> void:
+	var c := leaf * 0.85
+	c.a = 0.0
+	var r := size * 0.5
+	var mid := base + Vector3(0, size * 0.55, 0)
+	var pts := [Vector3(r, 0, 0), Vector3(0, 0, r), Vector3(-r, 0, 0), Vector3(0, 0, -r)]
+	var up := mid + Vector3(0, r * 1.1, 0)
+	var dn := base + Vector3(0, -2.0, 0)
+	for i in 4:
+		var a: Vector3 = mid + pts[i]
+		var b: Vector3 = mid + pts[(i + 1) % 4]
+		_town_tri(st, Vector3.ZERO, Basis.IDENTITY, a, up, b, c)
+		_town_tri(st, Vector3.ZERO, Basis.IDENTITY, b, dn, a, c * 0.8)

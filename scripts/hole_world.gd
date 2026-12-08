@@ -67,6 +67,8 @@ func _build(p_layout: HoleLayout) -> void:
 	landscape = Landscape.new()
 	add_child(landscape)
 	landscape.setup(self)
+	# Boats and seabirds out on the sea (holes by the ocean only).
+	SeaLife.attach(self)
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +140,7 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 		m.set_shader_parameter("ripple_scale", 0.05)
 		m.set_shader_parameter("clarity", 0.35)
 		m.set_shader_parameter("foam_amount", 1.0)
+		m.set_shader_parameter("ocean", 1.0)
 	else:
 		var d: Color = theme["pond_deep"]
 		var s: Color = theme["pond_shallow"]
@@ -148,6 +151,8 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 		m.set_shader_parameter("ripple_scale", 0.12)
 		m.set_shader_parameter("clarity", 0.9)
 		m.set_shader_parameter("foam_amount", 0.0)
+		m.set_shader_parameter("pond_rings", 1.0)
+		m.set_shader_parameter("ripple_amount", 0.55)
 	water_mats.append(m)
 	return m
 

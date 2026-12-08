@@ -14,6 +14,7 @@ extends Node3D
 ##                        1 = quick 9, 2 = full event (4 rounds)
 ##   --field F            championship field: 0 = Amateur, 1 = Pro, 2 = Legend
 ##   --quality Q          graphics: 0 = Balanced, 1 = High, 2 = Ultra
+##   --light L            time of day: 0 = Midday, 1 = Morning, 2 = Golden hour
 ##   --autoplay           the game plays itself
 ##   --shots DIR          save a screenshot every few seconds into DIR
 ##   --every S            seconds between those screenshots (default 3)
@@ -40,9 +41,9 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(opts["shots"])
 	var cfg := _load_settings()
 	if opts.has("championship"):
-		start_championship(int(opts["championship"]), int(opts.get("length", cfg["length"])), int(opts.get("field", cfg["level"])), int(opts.get("quality", cfg["quality"])))
+		start_championship(int(opts["championship"]), int(opts.get("length", cfg["length"])), int(opts.get("field", cfg["level"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("quick") or opts.has("autoplay"):
-		start_game(int(opts.get("course", cfg["course"])), int(opts.get("holes", cfg["mode"])), int(opts.get("quality", cfg["quality"])))
+		start_game(int(opts.get("course", cfg["course"])), int(opts.get("holes", cfg["mode"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	else:
 		show_menu()
 	if opts.has("shots"):
@@ -69,7 +70,7 @@ func _parse_args() -> void:
 ## holds the championship choices and progress (see championship.gd).
 func _load_settings() -> Dictionary:
 	var cfg := ConfigFile.new()
-	var d := {"course": 0, "mode": 0, "quality": 1, "menu_mode": 0}
+	var d := {"course": 0, "mode": 0, "quality": 1, "light": 0, "menu_mode": 0}
 	var c := {"event": 0, "length": 0, "level": 1}
 	if cfg.load(SETTINGS) == OK:
 		for k in d:
@@ -80,6 +81,7 @@ func _load_settings() -> Dictionary:
 	d["course"] = clampi(d["course"], 0, CourseCatalog.course_count() - 1)
 	d["mode"] = clampi(d["mode"], 0, StartMenu.MODES.size() - 1)
 	d["quality"] = clampi(d["quality"], 0, StartMenu.QUALITY.size() - 1)
+	d["light"] = clampi(d["light"], 0, StartMenu.LIGHT.size() - 1)
 	d["menu_mode"] = clampi(d["menu_mode"], 0, 1)
 	d["event"] = clampi(c["event"], 0, Championship.EVENTS.size() - 1)
 	d["length"] = clampi(c["length"], 0, Championship.LENGTHS.size() - 1)
@@ -98,8 +100,8 @@ func _save_values(section: String, values: Dictionary) -> void:
 	cfg.save(SETTINGS)
 
 
-func _save_settings(c: int, m: int, q: int) -> void:
-	_save_values("play", {"course": c, "mode": m, "quality": q, "menu_mode": 0})
+func _save_settings(c: int, m: int, q: int, l: int) -> void:
+	_save_values("play", {"course": c, "mode": m, "quality": q, "light": l, "menu_mode": 0})
 
 
 func show_menu() -> void:
@@ -112,6 +114,7 @@ func show_menu() -> void:
 	menu.course_i = cfg["course"]
 	menu.mode = cfg["mode"]
 	menu.quality = cfg["quality"]
+	menu.light = cfg["light"]
 	menu.menu_mode = cfg["menu_mode"]
 	menu.champ_event = cfg["event"]
 	menu.champ_length = cfg["length"]
@@ -128,33 +131,35 @@ func show_menu() -> void:
 		get_tree().quit()
 
 
-func start_game(c: int, m: int, q: int) -> void:
+func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	m = clampi(m, 0, StartMenu.MODES.size() - 1)
 	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
-	_save_settings(c, m, q)
+	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
+	_save_settings(c, m, q, l)
 	if menu:
 		menu.queue_free()
 		menu = null
 	game = Game.new()
-	game.setup(c, m, q)
+	game.setup(c, m, q, l)
 	game.autoplay = opts.has("autoplay")
 	add_child(game)
 	game.exit_to_menu.connect(show_menu)
 
 
-func start_championship(ev: int, length: int, level: int, q: int) -> void:
+func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) -> void:
 	ev = clampi(ev, 0, Championship.EVENTS.size() - 1)
 	length = clampi(length, 0, Championship.LENGTHS.size() - 1)
 	level = clampi(level, 0, Championship.LEVELS.size() - 1)
 	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
-	_save_values("play", {"quality": q, "menu_mode": 1})
+	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
+	_save_values("play", {"quality": q, "light": l, "menu_mode": 1})
 	_save_values("championship", {"event": ev, "length": length, "level": level})
 	if menu:
 		menu.queue_free()
 		menu = null
 	game = Game.new()
-	game.setup_championship(Championship.new(ev, length, level), q)
+	game.setup_championship(Championship.new(ev, length, level), q, l)
 	game.autoplay = opts.has("autoplay")
 	add_child(game)
 	game.exit_to_menu.connect(show_menu)

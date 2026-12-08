@@ -2,7 +2,7 @@
 // them and sway in the wind; bark does not move.
 // Vertex colour alpha = 1 for leaves, 0 for bark.
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind_strength = 0.4;
@@ -15,15 +15,25 @@ varying float cam_dist;
 varying vec3 fwpos;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
+#include "res://shaders/wind_gust.gdshaderinc"
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float leaf = COLOR.a;
+	// A few leaf vertices have no usable normal; lighting them gave NaN
+	// pixels that the glow blew up into small black squares.
+	if (dot(NORMAL, NORMAL) < 1e-8) {
+		NORMAL = vec3(0.0, 1.0, 0.0);
+	}
 	float hfac = max(VERTEX.y, 0.0);
 	float ph = wp.x * 0.21 + wp.z * 0.17;
 	float sway = sin(TIME * 1.3 + ph) * 0.6 + sin(TIME * 2.7 + ph * 2.1) * 0.25;
-	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * (0.4 + sway) * wind_strength * 0.012 * hfac;
-	push += vec3(sin(TIME * 3.1 + VERTEX.y * 3.0 + ph), 0.0, cos(TIME * 2.5 + VERTEX.x * 3.0)) * 0.025 * leaf * wind_strength;
+	// Gusts use the tree's base position, so the whole crown leans together
+	// as a band of wind passes, and the leaves toss harder.
+	vec3 base = MODEL_MATRIX[3].xyz;
+	float g = wind_gust(base.xz, wind_dir, wind_strength);
+	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * ((0.4 + sway) * wind_strength * 0.012 + g * (0.006 + wind_strength * 0.02)) * hfac;
+	push += vec3(sin(TIME * 3.1 + VERTEX.y * 3.0 + ph), 0.0, cos(TIME * 2.5 + VERTEX.x * 3.0)) * 0.025 * leaf * wind_strength * (1.0 + g * 1.8);
 	// Convert the world-space push into the instance's local space.
 	VERTEX += (inverse(mat3(MODEL_MATRIX)) * push) * (0.3 + leaf * 0.7);
 	fwpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -37,6 +47,11 @@ vec3 srgb_to_linear(vec3 c) {
 }
 
 void fragment() {
+	// Normals that cancel out across a leaf card (cull is off) can come out
+	// as NaN here; face the camera instead.
+	if (any(isnan(NORMAL))) {
+		NORMAL = VIEW;
+	}
 	vec3 base = srgb_to_linear(COLOR.rgb);
 	// Leaf cards have UVs in 0..1; everything else has UV = -1 (solid).
 	float a = 1.0;
