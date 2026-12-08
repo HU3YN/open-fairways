@@ -745,7 +745,7 @@ func _place_trees() -> void:
 				continue
 			var t: String = types[rng.randi() % types.size()]
 			trees.append({
-				"type": t, "pos": p, "scale": rng.randf_range(0.8, 1.25),
+				"type": t, "pos": p, "scale": rng.randf_range(0.7, 1.4),
 				"rot": rng.randf() * TAU, "tint": rng.randf_range(0.85, 1.12),
 			})
 		x += cell

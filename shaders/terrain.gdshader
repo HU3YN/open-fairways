@@ -139,6 +139,10 @@ void fragment() {
 	float lush = 1.0 - smoothstep(0.22, 0.42, n_huge);
 	col = mix(col, col * vec3(1.1, 1.04, 0.76), dry * 0.3);
 	col = mix(col, col * vec3(0.86, 0.96, 0.84), lush * 0.4);
+	// Tussocks: a mid-sized mottle of darker and lighter clumps so unmown
+	// ground reads as long grass from a distance, not a smooth carpet.
+	float tuss = texture(noise_tex, p * 0.16 + vec2(0.13, 0.41)).r;
+	col *= 0.84 + 0.3 * tuss;
 	float rough_amt = 1.0;
 
 	// Desert waste areas.

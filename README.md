@@ -93,6 +93,8 @@ it. Every script has comments. The main pieces:
 | `scripts/hole_layout.gd` | Turns a hole's description into fairway, green, bunkers, water. |
 | `scripts/terrain.gd` | Builds the ground heights and mesh. |
 | `scripts/hole_world.gd` | Puts the 3D hole together: ground, water, trees, grass, flag. |
+| `scripts/landscape.gd` | Scenery around the hole: tall fescue, wildflowers, rocks, shrubs, distant hills and circling birds. |
+| `scripts/props.gd` | Tee markers, flagstick, cup, yardage posts, bench and ball washer. |
 | `scripts/ball_physics.gd` | The ball: drag, lift from spin, wind, bounce, roll, the cup. |
 | `scripts/clubs.gd` | The 14 clubs and how each lie changes a shot. |
 | `scripts/shot_maker.gd` | Turns power and accuracy into speed, launch angle and spin. |
@@ -103,6 +105,7 @@ it. Every script has comments. The main pieces:
 | `scripts/sfx.gd` | Plays the sounds. |
 | `shaders/` | How the ground, grass, trees, water and sky are drawn. |
 | `tools/make_sounds.py` | Makes every sound effect with maths (Python + numpy). |
+| `tools/make_bird_sounds.py` | Makes the bird calls the same way. |
 | `tools/build_golfer.py` | Builds `assets/golfer.glb` (body, skeleton, clothes) from MakeHuman's free base mesh. |
 | `tools/blender_clubs.py` | Blender script that models the smooth club heads in `assets/clubs.glb`. |
 | `tools/autotest.gd` | A computer player that plays every hole to check they work. |

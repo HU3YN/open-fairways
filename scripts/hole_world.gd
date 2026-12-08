@@ -14,6 +14,7 @@ var grass_mat: ShaderMaterial
 var flag_mat: ShaderMaterial
 var water_mats: Array[ShaderMaterial] = []
 var flag_root: Node3D
+var landscape: Landscape
 
 # Tree collision data in world space.
 var trunks: Array[Vector4] = []      # x, base y, z, radius
@@ -62,6 +63,10 @@ func _build(p_layout: HoleLayout) -> void:
 	_build_flag()
 	_build_tee_markers()
 	_build_scenery()
+	# Fescue, wildflowers, rocks, distant hills and birds.
+	landscape = Landscape.new()
+	add_child(landscape)
+	landscape.setup(self)
 
 
 # ---------------------------------------------------------------------------
@@ -630,9 +635,17 @@ func set_wind(dir: Vector2, mph: float) -> void:
 	# Clouds drift with the wind (they move faster than the breeze on the
 	# ground, so give them a head start).
 	var vel := dir.normalized() * (1.5 + mph * 0.35) if dir.length() > 0.01 else Vector2(1.2, 0.5)
-	for m in [terrain_mat, foliage_mat, grass_mat]:
+	var mats: Array = [terrain_mat, foliage_mat, grass_mat]
+	if landscape:
+		mats.append_array([landscape.fescue_mat, landscape.flower_mat])
+	for m in mats:
 		if m:
 			m.set_shader_parameter("cloud_shadow_vel", vel)
+	if landscape:
+		for m in [landscape.fescue_mat, landscape.flower_mat]:
+			if m:
+				m.set_shader_parameter("wind_dir", dir)
+				m.set_shader_parameter("wind_strength", strength)
 	foliage_mat.set_shader_parameter("wind_dir", dir)
 	foliage_mat.set_shader_parameter("wind_strength", strength)
 	if grass_mat:
