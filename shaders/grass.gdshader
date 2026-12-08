@@ -1,0 +1,38 @@
+// Grass blades scattered in the rough. UV.y runs from the root (0) to the
+// tip (1). Blades use an upward normal so they light like the ground under
+// them, shrink away with distance, and sway in the wind.
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+uniform vec3 base_col : source_color = vec3(0.2, 0.3, 0.1);
+uniform vec3 tip_col : source_color = vec3(0.55, 0.6, 0.28);
+uniform vec2 wind_dir = vec2(1.0, 0.0);
+uniform float wind_strength = 0.4;
+uniform float fade_start = 45.0;
+uniform float fade_end = 85.0;
+
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float h = UV.y;
+	float d = length(wp - CAMERA_POSITION_WORLD);
+	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
+	float ph = wp.x * 0.35 + wp.z * 0.27;
+	float sway = sin(TIME * 2.1 + ph) * 0.5 + sin(TIME * 4.3 + ph * 1.7) * 0.2 + 0.5;
+	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * sway * (0.04 + wind_strength * 0.1) * h * h;
+	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
+	// Far away, shrink the clump and sink it under the ground so it vanishes.
+	VERTEX.xz *= mix(0.3, 1.0, keep);
+	VERTEX.y = VERTEX.y * keep - (1.0 - keep) * 0.25;
+	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8));
+}
+
+void fragment() {
+	vec3 c = mix(base_col, tip_col, UV.y) * COLOR.rgb;
+	ALBEDO = c;
+	ROUGHNESS = 0.88;
+	SPECULAR = 0.2;
+	BACKLIGHT = c * 0.4;
+	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+	}
+}

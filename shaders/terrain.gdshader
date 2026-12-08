@@ -1,0 +1,244 @@
+// Ground shader for every hole.
+//
+// The hole's shapes (fairway, green, bunkers, tee, ponds) are passed in as
+// uniform arrays. Each pixel works out how far it is from every shape and
+// picks the ground colour from that, which gives perfectly crisp, smooth
+// edges at any distance. The maths matches HoleLayout in GDScript, so the
+// ball physics and the colours agree.
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+uniform vec4 fair[32];
+uniform int fair_n = 0;
+uniform vec4 green_e[2];
+uniform float green_a[2];
+uniform vec4 bunker_e[24];
+uniform float bunker_a[24];
+uniform int bunker_n = 0;
+uniform vec4 pond_e[6];
+uniform float pond_a[6];
+uniform int pond_n = 0;
+uniform vec4 tee_box;
+uniform float tee_angle;
+uniform vec2 pin;
+uniform vec2 hole_dir = vec2(0.0, 1.0);
+uniform bool waste_on = false;
+uniform float fringe_w = 1.4;
+
+uniform vec3 rough_col : source_color;
+uniform vec3 rough2_col : source_color;
+uniform vec3 fairway_col : source_color;
+uniform vec3 green_col : source_color;
+uniform vec3 sand_col : source_color;
+uniform vec3 rock_col : source_color;
+uniform vec3 waste_col : source_color;
+
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D detail_nm : hint_normal, filter_linear_mipmap, repeat_enable;
+
+// Putting read: grid with dots that flow downhill.
+uniform bool grid_on = false;
+uniform vec2 grid_center;
+uniform float grid_radius = 18.0;
+
+varying vec3 wpos;
+varying vec3 wnorm;
+
+float ellipse_sdf(vec2 p, vec4 e, float ang) {
+	vec2 d = p - e.xy;
+	float c = cos(ang);
+	float s = sin(ang);
+	vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y) / e.zw;
+	float k0 = length(q);
+	float k1 = length(q / e.zw);
+	return k1 < 1e-6 ? -min(e.z, e.w) : k0 * (k0 - 1.0) / k1;
+}
+
+float fairway_sdf(vec2 p) {
+	float best = 1e9;
+	for (int i = 0; i < 31; i++) {
+		if (i >= fair_n - 1) break;
+		vec4 a = fair[i];
+		vec4 b = fair[i + 1];
+		vec2 ab = b.xy - a.xy;
+		float t = clamp(dot(p - a.xy, ab) / dot(ab, ab), 0.0, 1.0);
+		best = min(best, length(p - a.xy - ab * t) - mix(a.z, b.z, t));
+	}
+	if (fair_n == 1) best = length(p - fair[0].xy) - fair[0].z;
+	return best;
+}
+
+float tee_sdf(vec2 p) {
+	vec2 d = p - tee_box.xy;
+	float c = cos(tee_angle);
+	float s = sin(tee_angle);
+	vec2 q = abs(vec2(c * d.x + s * d.y, -s * d.x + c * d.y));
+	float r = 2.5;
+	vec2 b = tee_box.zw - vec2(r);
+	vec2 o = max(q - b, vec2(0.0));
+	return length(o) + min(max(q.x - b.x, q.y - b.y), 0.0) - r;
+}
+
+float waste_threshold(vec2 p) {
+	return 15.0 + 5.0 * sin(p.x * 0.045) * cos(p.y * 0.038) + 3.0 * sin(p.x * 0.11 + p.y * 0.07);
+}
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	// The ground has no UVs, so build a tangent frame for the detail normal map.
+	TANGENT = normalize(cross(NORMAL, vec3(0.0, 0.0, 1.0)));
+	BINORMAL = normalize(cross(TANGENT, NORMAL));
+}
+
+// Mix with an antialiased edge: 1 inside the shape, 0 outside.
+float inside(float sdf) {
+	float w = max(fwidth(sdf), 0.02);
+	return 1.0 - smoothstep(-w, w, sdf);
+}
+
+void fragment() {
+	vec2 p = wpos.xz;
+	float dist_cam = length(wpos - CAMERA_POSITION_WORLD);
+
+	// Shape distances.
+	float fw = fairway_sdf(p);
+	float gd = min(ellipse_sdf(p, green_e[0], green_a[0]), ellipse_sdf(p, green_e[1], green_a[1]));
+	float bd = 1e9;
+	for (int i = 0; i < 24; i++) {
+		if (i >= bunker_n) break;
+		bd = min(bd, ellipse_sdf(p, bunker_e[i], bunker_a[i]));
+	}
+	float pd = 1e9;
+	for (int i = 0; i < 6; i++) {
+		if (i >= pond_n) break;
+		pd = min(pd, ellipse_sdf(p, pond_e[i], pond_a[i]));
+	}
+	float td = tee_sdf(p);
+
+	// Shared noise.
+	float n_big = texture(noise_tex, p * 0.0071).r;
+	float n_mid = texture(noise_tex, p * 0.041 + vec2(0.3, 0.7)).r;
+	float n_fine = texture(noise_tex, p * 0.37).r;
+	float n_tiny = texture(noise_tex, p * 2.3).r;
+
+	// Rough: patchy, two tones.
+	vec3 col = mix(rough_col, rough2_col, smoothstep(0.35, 0.75, n_big));
+	col *= 0.86 + 0.22 * n_mid + 0.08 * (n_tiny - 0.5);
+	float rough_amt = 1.0;
+
+	// Desert waste areas.
+	if (waste_on) {
+		float wt = waste_threshold(p);
+		float wm = smoothstep(wt - 1.5, wt + 1.5, fw) * smoothstep(10.0, 13.0, gd) * smoothstep(6.0, 9.0, td);
+		vec3 wc = waste_col * (0.9 + 0.18 * n_mid + 0.1 * (n_fine - 0.5));
+		// Scattered dry tufts on the sand.
+		wc = mix(wc, rough2_col * 0.8, smoothstep(0.62, 0.7, n_fine) * 0.6);
+		col = mix(col, wc, wm);
+	}
+
+	// Mowing stripes: bands across the hole. Real stripes look light or dark
+	// depending on which way you look at them, so we use the view direction.
+	vec2 sdir = normalize(hole_dir);
+	vec2 sperp = vec2(-sdir.y, sdir.x);
+	float band = sin(dot(p, sdir) * 3.14159 / 9.0);
+	vec3 view_dir = normalize(wpos - CAMERA_POSITION_WORLD);
+	float vlook = dot(normalize(view_dir.xz + vec2(1e-4)), sdir);
+	float stripe = smoothstep(-0.15, 0.15, band) * 2.0 - 1.0;
+	float stripe_fade = 1.0 - smoothstep(120.0, 400.0, dist_cam) * 0.5;
+
+	// First cut (a slightly shorter ring of rough around the fairway).
+	float first_cut = inside(fw - 1.8);
+	col = mix(col, mix(rough_col, fairway_col, 0.55) * (0.93 + 0.12 * n_mid), first_cut * 0.9);
+
+	// Fairway.
+	float fm = inside(fw);
+	vec3 fcol = fairway_col * (0.94 + 0.1 * n_mid + 0.05 * (n_tiny - 0.5));
+	fcol *= 1.0 + 0.1 * stripe * (0.55 + 0.45 * vlook) * stripe_fade;
+	// Slightly darker, longer grass along the fairway edge.
+	fcol *= mix(0.9, 1.0, smoothstep(0.0, 1.6, -fw));
+	col = mix(col, fcol, fm);
+	rough_amt = mix(rough_amt, 0.0, max(fm, first_cut * 0.5));
+
+	// Tee box.
+	float tm = inside(td);
+	vec3 tcol = fairway_col * (0.97 + 0.06 * n_mid) * (1.0 + 0.05 * sin(dot(p, sperp) * 1.6));
+	col = mix(col, tcol, tm);
+	rough_amt = mix(rough_amt, 0.0, tm);
+
+	// Fringe and green, with finer stripes the other way.
+	float frm = inside(gd - fringe_w);
+	col = mix(col, mix(fairway_col, green_col, 0.4) * (0.96 + 0.08 * n_mid), frm);
+	float gm = inside(gd);
+	float gband = sin(dot(p, sperp) * 3.14159 / 2.6);
+	float gstripe = smoothstep(-0.2, 0.2, gband) * 2.0 - 1.0;
+	float glook = dot(normalize(view_dir.xz + vec2(1e-4)), sperp);
+	vec3 gcol = green_col * (0.97 + 0.05 * n_mid + 0.03 * (n_tiny - 0.5));
+	gcol *= 1.0 + 0.045 * gstripe * (0.5 + 0.5 * glook);
+	col = mix(col, gcol, gm);
+	rough_amt = mix(rough_amt, 0.0, frm);
+
+	// Bunkers: sand with a darker, firmer edge.
+	float bm = inside(bd);
+	// Grass lip: a shadowed ring just outside the sand.
+	float lip = (1.0 - smoothstep(0.0, 0.7, bd)) * (1.0 - bm);
+	col *= 1.0 - 0.28 * lip;
+	vec3 scol = sand_col * 0.93 * (0.93 + 0.1 * n_fine + 0.06 * (n_tiny - 0.5));
+	// The face under the lip is in shade; the floor is bright.
+	scol *= mix(0.74, 1.0, smoothstep(0.0, 1.8, -bd));
+	// Faint rake lines.
+	scol *= 1.0 + 0.035 * sin(dot(p, sdir) * 14.0 + n_fine * 7.0) * (1.0 - smoothstep(20.0, 60.0, dist_cam));
+	col = mix(col, scol, bm);
+
+	// Pond banks: darker damp ground near the water.
+	float wet = (1.0 - smoothstep(-1.0, 2.5, pd)) * (1.0 - bm);
+	col = mix(col, col * vec3(0.55, 0.6, 0.5), wet * 0.7);
+
+	// Steep slopes become rock (cliffs), unless it is a prepared surface.
+	float steep = 1.0 - smoothstep(0.58, 0.78, wnorm.y);
+	steep *= (1.0 - gm) * (1.0 - fm) * (1.0 - bm);
+	vec3 rcol = rock_col * (0.75 + 0.35 * n_mid) * (0.85 + 0.3 * smoothstep(0.3, 0.7, texture(noise_tex, vec2(p.x * 0.05, wpos.y * 0.35)).r));
+	col = mix(col, rcol, steep);
+	// Low coastal ground near sea level turns into beach sand and rock.
+	float beach = (1.0 - smoothstep(0.6, 2.2, wpos.y)) * (1.0 - steep);
+	col = mix(col, sand_col * 0.92 * (0.9 + 0.15 * n_fine), beach * 0.85);
+	float wet_beach = 1.0 - smoothstep(-0.2, 0.5, wpos.y);
+	col = mix(col, col * 0.55, wet_beach);
+
+	// The cup: dark hole with a white liner ring.
+	float cd = length(p - pin);
+	col = mix(col, vec3(0.92), (1.0 - smoothstep(0.054, 0.058, cd)) * smoothstep(0.044, 0.048, cd));
+	col = mix(col, vec3(0.02), 1.0 - smoothstep(0.044, 0.047, cd));
+
+	// Putting read overlay.
+	vec3 emission = vec3(0.0);
+	if (grid_on) {
+		float gr = length(p - grid_center);
+		float fade = (1.0 - smoothstep(grid_radius * 0.75, grid_radius, gr)) * inside(gd - fringe_w - 3.0);
+		vec2 cell = fract(p) - 0.5;
+		// Thin anti-aliased grid lines, one per metre.
+		vec2 gl = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
+		float line = (1.0 - clamp(min(gl.x, gl.y) - 0.5, 0.0, 1.0)) * (1.0 - smoothstep(10.0, 30.0, dist_cam));
+		vec2 down = wnorm.xz;
+		float sl = length(down) / max(wnorm.y, 0.01); // slope as rise/run
+		vec2 ddir = sl > 1e-4 ? normalize(down) : vec2(0.0);
+		float k = clamp(sl / 0.035, 0.0, 1.0);
+		vec3 gcolr = mix(vec3(0.45, 0.85, 1.0), mix(vec3(1.0, 0.86, 0.3), vec3(1.0, 0.35, 0.25), smoothstep(0.5, 1.0, k)), smoothstep(0.1, 0.5, k));
+		float ph = fract(TIME * (0.35 + 0.9 * k) + dot(floor(p), vec2(0.13, 0.27)));
+		vec2 dotpos = ddir * (ph - 0.5) * 0.8;
+		float dt = 1.0 - smoothstep(0.045, 0.075, length(cell - dotpos));
+		dt *= smoothstep(0.0, 0.2, ph) * (1.0 - smoothstep(0.8, 1.0, ph));
+		float a = (line * 0.14 + dt * 0.75) * fade;
+		col = mix(col, gcolr, a * 0.75);
+		emission = gcolr * a * 0.35;
+	}
+
+	ALBEDO = col;
+	EMISSION = emission;
+	ROUGHNESS = mix(0.86, 0.97, rough_amt);
+	SPECULAR = 0.18;
+	// Fine surface detail from a noise normal map, stronger in the rough.
+	vec3 nm = texture(detail_nm, p * 0.55).rgb;
+	NORMAL_MAP = nm;
+	NORMAL_MAP_DEPTH = mix(0.25, 0.9, max(rough_amt, bm)) * (1.0 - smoothstep(40.0, 150.0, dist_cam));
+}

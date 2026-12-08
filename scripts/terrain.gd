@@ -1,0 +1,310 @@
+class_name Terrain
+extends RefCounted
+## Height grid for one hole plus the meshes made from it.
+##
+## The detailed grid (1 m spacing) covers the playable corridor. The ball
+## physics reads heights from this same grid, using the same triangles as
+## the visible mesh, so the ball always sits exactly on what you see.
+## A second, coarse grid draws the far-away land out to the horizon.
+
+const STEP := 1.0
+const CHUNK := 96           # cells per mesh chunk (lets the GPU skip off-screen chunks)
+const OUTER_STEP := 16.0
+const OUTER_HALF := 2592.0
+
+var layout: HoleLayout
+var origin := Vector2.ZERO  # world x/z of grid vertex (0, 0)
+var nx := 0                 # vertices along x
+var nz := 0                 # vertices along z
+var heights := PackedFloat32Array()
+
+# Coarse map of ground types (2 m cells) for grass placement and the minimap.
+const SURF_STEP := 2.0
+var snx := 0
+var snz := 0
+var surf := PackedByteArray()
+
+
+func build(p_layout: HoleLayout) -> void:
+	layout = p_layout
+	var r := layout.bbox
+	origin = r.position
+	nx = int(round(r.size.x / STEP)) + 1
+	nz = int(round(r.size.y / STEP)) + 1
+	heights.resize(nx * nz)
+	for j in nz:
+		var z := origin.y + j * STEP
+		var row := j * nx
+		for i in nx:
+			var p := Vector2(origin.x + i * STEP, z)
+			heights[row + i] = layout.height_at(p)
+
+
+func build_surface_grid() -> void:
+	snx = int(layout.bbox.size.x / SURF_STEP)
+	snz = int(layout.bbox.size.y / SURF_STEP)
+	surf.resize(snx * snz)
+	for j in snz:
+		for i in snx:
+			var x := origin.x + (i + 0.5) * SURF_STEP
+			var z := origin.y + (j + 0.5) * SURF_STEP
+			surf[j * snx + i] = layout.surface_at(Vector2(x, z), height(x, z))
+
+
+func surface_cell(x: float, z: float) -> int:
+	var i := int((x - origin.x) / SURF_STEP)
+	var j := int((z - origin.y) / SURF_STEP)
+	if i < 0 or j < 0 or i >= snx or j >= snz:
+		return HoleLayout.Surf.OOB
+	return surf[j * snx + i]
+
+
+# ---------------------------------------------------------------------------
+# Sampling (used by the ball, the golfer, trees and markers)
+# ---------------------------------------------------------------------------
+
+func in_grid(x: float, z: float) -> bool:
+	return x >= origin.x and z >= origin.y and x <= origin.x + (nx - 1) * STEP and z <= origin.y + (nz - 1) * STEP
+
+
+## Height at any world x/z. Matches the mesh triangles exactly inside the
+## grid, and falls back to the far-terrain function outside it.
+func height(x: float, z: float) -> float:
+	var gx := (x - origin.x) / STEP
+	var gz := (z - origin.y) / STEP
+	if gx < 0.0 or gz < 0.0 or gx >= nx - 1 or gz >= nz - 1:
+		return layout.outer_height(Vector2(x, z))
+	var i := int(gx)
+	var j := int(gz)
+	var fx := gx - i
+	var fz := gz - j
+	var a := heights[j * nx + i]
+	var b := heights[j * nx + i + 1]
+	var c := heights[(j + 1) * nx + i]
+	var d := heights[(j + 1) * nx + i + 1]
+	# Same split as the mesh: triangles (a, b, c) and (b, d, c).
+	if fx + fz <= 1.0:
+		return a + (b - a) * fx + (c - a) * fz
+	return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+
+
+## Height read straight from the grid, clamped to its edges.
+func grid_height(x: float, z: float) -> float:
+	var gx := clampf((x - origin.x) / STEP, 0.0, nx - 1.001)
+	var gz := clampf((z - origin.y) / STEP, 0.0, nz - 1.001)
+	return height(origin.x + gx * STEP, origin.y + gz * STEP)
+
+
+## Surface normal of the triangle under x/z.
+func normal(x: float, z: float) -> Vector3:
+	var gx := (x - origin.x) / STEP
+	var gz := (z - origin.y) / STEP
+	if gx < 0.0 or gz < 0.0 or gx >= nx - 1 or gz >= nz - 1:
+		var e := 1.0
+		var hl := layout.outer_height(Vector2(x - e, z))
+		var hr := layout.outer_height(Vector2(x + e, z))
+		var hd := layout.outer_height(Vector2(x, z - e))
+		var hu := layout.outer_height(Vector2(x, z + e))
+		return Vector3(hl - hr, 2.0 * e, hd - hu).normalized()
+	var i := int(gx)
+	var j := int(gz)
+	var fx := gx - i
+	var fz := gz - j
+	var a := heights[j * nx + i]
+	var b := heights[j * nx + i + 1]
+	var c := heights[(j + 1) * nx + i]
+	var d := heights[(j + 1) * nx + i + 1]
+	var dhdx: float
+	var dhdz: float
+	if fx + fz <= 1.0:
+		dhdx = b - a
+		dhdz = c - a
+	else:
+		dhdx = d - c
+		dhdz = d - b
+	return Vector3(-dhdx / STEP, 1.0, -dhdz / STEP).normalized()
+
+
+## Smooth normal for lighting (central differences on the grid).
+func _smooth_normal(i: int, j: int) -> Vector3:
+	var il := maxi(i - 1, 0)
+	var ir := mini(i + 1, nx - 1)
+	var jd := maxi(j - 1, 0)
+	var ju := mini(j + 1, nz - 1)
+	var dx := (heights[j * nx + ir] - heights[j * nx + il]) / ((ir - il) * STEP)
+	var dz := (heights[ju * nx + i] - heights[jd * nx + i]) / ((ju - jd) * STEP)
+	return Vector3(-dx, 1.0, -dz).normalized()
+
+
+# ---------------------------------------------------------------------------
+# Meshes
+# ---------------------------------------------------------------------------
+
+## Detailed corridor mesh, split into chunks. Each chunk has a short skirt
+## hanging down around its edge to hide hairline gaps against the far land.
+func build_chunks() -> Array[ArrayMesh]:
+	var out: Array[ArrayMesh] = []
+	var ci := 0
+	while ci < nx - 1:
+		var cj := 0
+		while cj < nz - 1:
+			var w := mini(CHUNK, nx - 1 - ci)
+			var h := mini(CHUNK, nz - 1 - cj)
+			out.append(_chunk_mesh(ci, cj, w, h))
+			cj += CHUNK
+		ci += CHUNK
+	return out
+
+
+func _chunk_mesh(ci: int, cj: int, w: int, h: int) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var idx := PackedInt32Array()
+	var vw := w + 1
+	var vh := h + 1
+	verts.resize(vw * vh)
+	norms.resize(vw * vh)
+	for j in vh:
+		for i in vw:
+			var gi := ci + i
+			var gj := cj + j
+			var k := j * vw + i
+			verts[k] = Vector3(origin.x + gi * STEP, heights[gj * nx + gi], origin.y + gj * STEP)
+			norms[k] = _smooth_normal(gi, gj)
+	idx.resize(w * h * 6)
+	var n := 0
+	for j in h:
+		for i in w:
+			var a := j * vw + i
+			var b := a + 1
+			var c := a + vw
+			var d := c + 1
+			idx[n] = a
+			idx[n + 1] = b
+			idx[n + 2] = c
+			idx[n + 3] = b
+			idx[n + 4] = d
+			idx[n + 5] = c
+			n += 6
+	# Skirt along the outer edges of the whole grid.
+	var edge_loops: Array = []
+	if cj == 0:
+		edge_loops.append(_edge(ci, cj, w, 0, 1, 0))
+	if cj + h == nz - 1:
+		edge_loops.append(_edge(ci, cj + h, w, 0, 1, 0, true))
+	if ci == 0:
+		edge_loops.append(_edge(ci, cj, h, 1, 0, 1, true))
+	if ci + w == nx - 1:
+		edge_loops.append(_edge(ci + w, cj, h, 1, 0, 1))
+	for loop in edge_loops:
+		var base := verts.size()
+		var cnt: int = loop.size()
+		for p in loop:
+			verts.append(p)
+			norms.append(Vector3.UP)
+		for p in loop:
+			verts.append(p - Vector3(0, 2.5, 0))
+			norms.append(Vector3.UP)
+		for k in cnt - 1:
+			var t0 := base + k
+			var t1 := base + k + 1
+			var b0 := base + cnt + k
+			var b1 := base + cnt + k + 1
+			idx.append_array([t0, t1, b0, t1, b1, b0])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _edge(si: int, sj: int, count: int, step_j: int, step_i: int, _axis: int, reverse := false) -> Array:
+	var pts: Array = []
+	for k in count + 1:
+		var gi := si + k * step_i
+		var gj := sj + k * step_j
+		pts.append(Vector3(origin.x + gi * STEP, heights[gj * nx + gi], origin.y + gj * STEP))
+	if reverse:
+		pts.reverse()
+	return pts
+
+
+## Far land out to the horizon. The coarse grid is aligned with the edges
+## of the detailed grid: vertices on the edge copy the exact edge height,
+## vertices inside are pushed down so the detailed mesh always wins.
+func build_outer_mesh() -> ArrayMesh:
+	var center := layout.bbox.get_center()
+	var cx := floorf(center.x / OUTER_STEP) * OUTER_STEP
+	var cz := floorf(center.y / OUTER_STEP) * OUTER_STEP
+	var n := int(OUTER_HALF * 2.0 / OUTER_STEP) + 1
+	var ox := cx - OUTER_HALF
+	var oz := cz - OUTER_HALF
+	var hs := PackedFloat32Array()
+	hs.resize(n * n)
+	var bb := layout.bbox
+	var x0 := bb.position.x
+	var z0 := bb.position.y
+	var x1 := bb.end.x
+	var z1 := bb.end.y
+	for j in n:
+		for i in n:
+			var px := ox + i * OUTER_STEP
+			var pz := oz + j * OUTER_STEP
+			var hh: float
+			var inside_closed := px >= x0 - 0.01 and px <= x1 + 0.01 and pz >= z0 - 0.01 and pz <= z1 + 0.01
+			var inside_open := px > x0 + 0.01 and px < x1 - 0.01 and pz > z0 + 0.01 and pz < z1 - 0.01
+			if inside_open:
+				hh = grid_height(px, pz) - 4.0
+			elif inside_closed:
+				hh = grid_height(px, pz)
+			else:
+				hh = layout.outer_height(Vector2(px, pz))
+			hs[j * n + i] = hh
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	verts.resize(n * n)
+	norms.resize(n * n)
+	for j in n:
+		for i in n:
+			var k := j * n + i
+			verts[k] = Vector3(ox + i * OUTER_STEP, hs[k], oz + j * OUTER_STEP)
+			var il := maxi(i - 1, 0)
+			var ir := mini(i + 1, n - 1)
+			var jd := maxi(j - 1, 0)
+			var ju := mini(j + 1, n - 1)
+			var dx := (hs[j * n + ir] - hs[j * n + il]) / ((ir - il) * OUTER_STEP)
+			var dz := (hs[ju * n + i] - hs[jd * n + i]) / ((ju - jd) * OUTER_STEP)
+			norms[k] = Vector3(-dx, 1.0, -dz).normalized()
+	var idx := PackedInt32Array()
+	idx.resize((n - 1) * (n - 1) * 6)
+	var m := 0
+	for j in n - 1:
+		for i in n - 1:
+			# Cells covered by the detailed terrain are left out.
+			var cx0 := ox + i * OUTER_STEP
+			var cz0 := oz + j * OUTER_STEP
+			if cx0 >= x0 - 0.01 and cx0 + OUTER_STEP <= x1 + 0.01 and cz0 >= z0 - 0.01 and cz0 + OUTER_STEP <= z1 + 0.01:
+				continue
+			var a := j * n + i
+			var b := a + 1
+			var c := a + n
+			var d := c + 1
+			idx[m] = a
+			idx[m + 1] = b
+			idx[m + 2] = c
+			idx[m + 3] = b
+			idx[m + 4] = d
+			idx[m + 5] = c
+			m += 6
+	idx.resize(m)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh

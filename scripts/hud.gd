@@ -1,0 +1,914 @@
+class_name Hud
+extends CanvasLayer
+## Everything drawn on top of the 3D view during play: hole info, wind,
+## club, the swing meter, the minimap, messages, the scorecard, the
+## controls card, the pause menu and the end-of-round screen.
+## Built entirely in code (no scene files) so it is easy to read.
+
+signal menu_action(id: String)
+
+const PANEL := Color(0.06, 0.075, 0.08, 0.86)
+const PANEL_SOFT := Color(0.06, 0.075, 0.08, 0.6)
+const TEXT := Color(0.97, 0.97, 0.95)
+const DIM := Color(0.70, 0.74, 0.73)
+const ACCENT := Color(0.96, 0.76, 0.33)   # warm gold
+const GOOD := Color(0.47, 0.89, 0.58)
+const BAD := Color(0.98, 0.47, 0.40)
+
+var f_light: Font
+var f_reg: Font
+var f_med: Font
+var f_semi: Font
+var f_bold: Font
+var f_cond: Font        # condensed bold: big numbers and titles
+var f_cond_semi: Font   # condensed semibold: small caps-style labels
+
+var root: Control
+var hole_title: Label
+var hole_sub: Label
+var shot_label: Label
+var score_label: Label
+var wind_widget: WindWidget
+var club_name: Label
+var club_sub: Label
+var lie_label: Label
+var spin_label: Label
+var meter: SwingMeter
+var minimap: Minimap
+var pin_label: Label
+var toast_box: VBoxContainer
+var toast_title: Label
+var toast_sub: Label
+var toast_t := 0.0
+var hint_label: Label
+var loading: ColorRect
+var loading_title: Label
+var loading_sub: Label
+var loading_info: Label
+var help_panel: PanelContainer
+var score_panel: PanelContainer
+var score_view: ScorecardView
+var score_title: Label
+var pause_panel: Control
+var pause_box: VBoxContainer
+var end_panel: Control
+var end_title: Label
+var end_sub: Label
+var end_card: ScorecardView
+var end_buttons: HBoxContainer
+var play_ui: Control
+
+
+func _ready() -> void:
+	layer = 5
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Barlow (SIL Open Font License, see fonts/OFL.txt): a clean grotesque
+	# with a condensed cut that suits scoreboard-style numbers.
+	f_light = load("res://fonts/Barlow-Regular.ttf")
+	f_reg = load("res://fonts/Barlow-Regular.ttf")
+	f_med = load("res://fonts/Barlow-Medium.ttf")
+	f_semi = load("res://fonts/Barlow-SemiBold.ttf")
+	f_bold = load("res://fonts/Barlow-Bold.ttf")
+	f_cond = load("res://fonts/BarlowCondensed-Bold.ttf")
+	f_cond_semi = load("res://fonts/BarlowCondensed-SemiBold.ttf")
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	play_ui = Control.new()
+	play_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	play_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(play_ui)
+	_build_hole_card()
+	_build_wind()
+	_build_club_card()
+	_build_meter()
+	_build_minimap()
+	_build_pin_label()
+	_build_toast()
+	_build_hint()
+	_build_help()
+	_build_scorecard()
+	_build_pause()
+	_build_end()
+	_build_loading()
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+func label(text: String, font: Font, size: int, col := TEXT) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", font)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+## Text that sits straight on the 3D view gets a soft dark outline so it
+## stays readable over bright sky or grass.
+func outlined(l: Label, size := 6) -> Label:
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	l.add_theme_constant_override("outline_size", size)
+	return l
+
+
+## A dark card. With stripe on, a thin gold bar runs down its left edge.
+func panel(col := PANEL, radius := 6, pad := 18, stripe := false) -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = pad + (4 if stripe else 0)
+	sb.content_margin_right = pad
+	sb.content_margin_top = pad * 0.65
+	sb.content_margin_bottom = pad * 0.65
+	if stripe:
+		sb.border_width_left = 4
+		sb.border_color = ACCENT
+	sb.shadow_color = Color(0, 0, 0, 0.25)
+	sb.shadow_size = 10
+	p.add_theme_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
+
+
+func button(text: String, id: String, parent: Control, primary := false) -> Button:
+	var b := Button.new()
+	b.text = text.to_upper()
+	b.focus_mode = Control.FOCUS_ALL
+	b.custom_minimum_size = Vector2(320, 56)
+	b.add_theme_font_override("font", f_cond_semi)
+	b.add_theme_font_size_override("font_size", 25)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(1, 1, 1, 0.07) if not primary else ACCENT
+	normal.set_corner_radius_all(5)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(1, 1, 1, 0.17) if not primary else ACCENT.lightened(0.15)
+	var focus := hover.duplicate() as StyleBoxFlat
+	focus.border_color = ACCENT if not primary else Color(1, 1, 1, 0.95)
+	focus.set_border_width_all(2)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", hover)
+	b.add_theme_stylebox_override("focus", focus)
+	var tc := TEXT if not primary else Color(0.08, 0.07, 0.04)
+	b.add_theme_color_override("font_color", tc)
+	b.add_theme_color_override("font_hover_color", tc)
+	b.add_theme_color_override("font_focus_color", tc)
+	b.add_theme_color_override("font_pressed_color", tc)
+	b.pressed.connect(func(): menu_action.emit(id))
+	parent.add_child(b)
+	return b
+
+
+# ---------------------------------------------------------------------------
+# Building
+# ---------------------------------------------------------------------------
+
+func _build_hole_card() -> void:
+	var p := panel(PANEL, 6, 20, true)
+	p.position = Vector2(40, 36)
+	p.custom_minimum_size = Vector2(250, 0)
+	play_ui.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	p.add_child(v)
+	hole_title = label("HOLE 1", f_cond, 46)
+	v.add_child(hole_title)
+	hole_sub = label("PAR 4  ·  412 YDS", f_cond_semi, 23, DIM)
+	v.add_child(hole_sub)
+	var sep := HSeparator.new()
+	sep.add_theme_constant_override("separation", 14)
+	sep.add_theme_stylebox_override("separator", _line_style())
+	v.add_child(sep)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 28)
+	v.add_child(h)
+	shot_label = label("SHOT 1", f_cond_semi, 25)
+	h.add_child(shot_label)
+	score_label = label("TOTAL E", f_cond_semi, 25, ACCENT)
+	h.add_child(score_label)
+
+
+func _line_style() -> StyleBoxLine:
+	var s := StyleBoxLine.new()
+	s.color = Color(1, 1, 1, 0.14)
+	s.thickness = 1
+	return s
+
+
+func _build_wind() -> void:
+	var p := panel(PANEL, 6, 14)
+	p.anchor_left = 1.0
+	p.anchor_right = 1.0
+	p.offset_left = -204
+	p.offset_right = -40
+	p.offset_top = 36
+	play_ui.add_child(p)
+	wind_widget = WindWidget.new()
+	wind_widget.hud = self
+	wind_widget.custom_minimum_size = Vector2(136, 140)
+	p.add_child(wind_widget)
+
+
+func _build_club_card() -> void:
+	var p := panel(PANEL, 6, 20, true)
+	p.anchor_top = 1.0
+	p.anchor_bottom = 1.0
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p.offset_left = 40
+	p.offset_bottom = -40
+	p.custom_minimum_size = Vector2(270, 0)
+	play_ui.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	p.add_child(v)
+	club_name = label("7 IRON", f_cond, 44)
+	v.add_child(club_name)
+	club_sub = label("CARRY 165 YDS", f_cond_semi, 25)
+	v.add_child(club_sub)
+	lie_label = label("FAIRWAY  100%", f_cond_semi, 23, DIM)
+	v.add_child(lie_label)
+	spin_label = label("", f_cond_semi, 22, ACCENT)
+	v.add_child(spin_label)
+
+
+func _build_meter() -> void:
+	# The vertical swing meter sits on the left, between the hole card and
+	# the club card.
+	meter = SwingMeter.new()
+	meter.hud = self
+	meter.anchor_top = 0.5
+	meter.anchor_bottom = 0.5
+	meter.offset_left = 40
+	meter.offset_right = 250
+	meter.offset_top = -330
+	meter.offset_bottom = 230
+	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	play_ui.add_child(meter)
+
+
+func _build_minimap() -> void:
+	var p := panel(PANEL, 6, 10)
+	p.anchor_left = 1.0
+	p.anchor_right = 1.0
+	p.anchor_top = 1.0
+	p.anchor_bottom = 1.0
+	p.offset_left = -224
+	p.offset_right = -40
+	p.offset_top = -364
+	p.offset_bottom = -40
+	play_ui.add_child(p)
+	minimap = Minimap.new()
+	minimap.hud = self
+	minimap.custom_minimum_size = Vector2(164, 304)
+	p.add_child(minimap)
+
+
+func _build_pin_label() -> void:
+	pin_label = outlined(label("", f_cond_semi, 26), 7)
+	pin_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	play_ui.add_child(pin_label)
+
+
+func _build_toast() -> void:
+	toast_box = VBoxContainer.new()
+	toast_box.anchor_left = 0.5
+	toast_box.anchor_right = 0.5
+	toast_box.offset_left = -400
+	toast_box.offset_right = 400
+	toast_box.offset_top = 150
+	toast_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(toast_box)
+	toast_title = outlined(label("", f_cond, 72), 12)
+	toast_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_box.add_child(toast_title)
+	toast_sub = outlined(label("", f_cond_semi, 28, TEXT), 8)
+	toast_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_box.add_child(toast_sub)
+	toast_box.modulate.a = 0.0
+
+
+func _build_hint() -> void:
+	hint_label = outlined(label("", f_med, 21, Color(0.92, 0.93, 0.9)), 6)
+	hint_label.anchor_left = 0.5
+	hint_label.anchor_right = 0.5
+	hint_label.anchor_top = 1.0
+	hint_label.anchor_bottom = 1.0
+	hint_label.offset_left = -620
+	hint_label.offset_right = 620
+	hint_label.offset_top = -44
+	hint_label.offset_bottom = -14
+	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
+	hint_label.add_theme_constant_override("shadow_outline_size", 4)
+	play_ui.add_child(hint_label)
+
+
+func _build_help() -> void:
+	help_panel = panel(Color(0.05, 0.06, 0.065, 0.94), 8, 34, true)
+	help_panel.anchor_left = 0.5
+	help_panel.anchor_right = 0.5
+	help_panel.anchor_top = 0.5
+	help_panel.anchor_bottom = 0.5
+	help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	root.add_child(help_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	help_panel.add_child(v)
+	v.add_child(label("CONTROLS", f_cond, 40, ACCENT))
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 34)
+	grid.add_theme_constant_override("v_separation", 9)
+	v.add_child(grid)
+	grid.add_child(label("", f_cond_semi, 21, DIM))
+	grid.add_child(label("KEYBOARD / MOUSE", f_cond_semi, 21, DIM))
+	grid.add_child(label("GAMEPAD", f_cond_semi, 21, DIM))
+	var rows := [
+		["Swing", "Click (Space or left mouse) to start, click to set power, click when the marker hits the line", "A, A, A"],
+		["Aim", "A / D or arrow keys, or drag with right mouse", "Left stick / D-pad"],
+		["Club", "Q / E or mouse wheel", "LB / RB"],
+		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
+		["Landing view", "C", "Y"],
+		["Scorecard", "Tab", "Back / View"],
+		["Speed up ball", "Hold Space while it flies", "Hold A"],
+		["Pause", "Esc", "Start / Menu"],
+		["Controls", "H", "X"],
+		["Fullscreen", "F11", ""],
+	]
+	for r in rows:
+		grid.add_child(label(String(r[0]).to_upper(), f_cond_semi, 22))
+		var k := label(r[1], f_reg, 20, TEXT)
+		k.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		k.custom_minimum_size = Vector2(520, 0)
+		grid.add_child(k)
+		grid.add_child(label(r[2], f_reg, 20, DIM))
+	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin with no wind. If you miss your power, wait: the marker comes round again.", f_reg, 19, DIM)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.custom_minimum_size = Vector2(900, 0)
+	v.add_child(tip)
+	help_panel.visible = false
+
+
+func _build_scorecard() -> void:
+	score_panel = panel(Color(0.05, 0.06, 0.065, 0.95), 8, 30, true)
+	score_panel.anchor_left = 0.5
+	score_panel.anchor_right = 0.5
+	score_panel.anchor_top = 0.5
+	score_panel.anchor_bottom = 0.5
+	score_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	score_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	root.add_child(score_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	score_panel.add_child(v)
+	score_title = label("SCORECARD", f_cond, 40, ACCENT)
+	v.add_child(score_title)
+	score_view = ScorecardView.new()
+	score_view.hud = self
+	v.add_child(score_view)
+	score_panel.visible = false
+
+
+func _build_pause() -> void:
+	pause_panel = ColorRect.new()
+	(pause_panel as ColorRect).color = Color(0.02, 0.03, 0.03, 0.6)
+	pause_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(pause_panel)
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_panel.add_child(c)
+	pause_box = VBoxContainer.new()
+	pause_box.add_theme_constant_override("separation", 12)
+	c.add_child(pause_box)
+	var t := label("PAUSED", f_cond, 64)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_box.add_child(t)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 10)
+	pause_box.add_child(spacer)
+	button("Resume", "resume", pause_box, true)
+	button("Restart hole", "restart_hole", pause_box)
+	button("Restart round", "restart_round", pause_box)
+	button("Controls", "controls", pause_box)
+	button("Main menu", "menu", pause_box)
+	button("Quit game", "quit", pause_box)
+	pause_panel.visible = false
+
+
+func _build_end() -> void:
+	end_panel = ColorRect.new()
+	(end_panel as ColorRect).color = Color(0.02, 0.03, 0.03, 0.72)
+	end_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(end_panel)
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	end_panel.add_child(c)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	c.add_child(v)
+	end_title = label("ROUND COMPLETE", f_cond, 72)
+	end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(end_title)
+	end_sub = label("", f_cond_semi, 28, DIM)
+	end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(end_sub)
+	var p := panel(Color(0.05, 0.06, 0.065, 0.94), 8, 26, true)
+	v.add_child(p)
+	end_card = ScorecardView.new()
+	end_card.hud = self
+	p.add_child(end_card)
+	end_buttons = HBoxContainer.new()
+	end_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	end_buttons.add_theme_constant_override("separation", 16)
+	v.add_child(end_buttons)
+	button("Play again", "restart_round", end_buttons, true)
+	button("Main menu", "menu", end_buttons)
+	end_panel.visible = false
+
+
+func _build_loading() -> void:
+	loading = ColorRect.new()
+	loading.color = Color(0.035, 0.045, 0.05, 1.0)
+	loading.set_anchors_preset(Control.PRESET_FULL_RECT)
+	loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(loading)
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_CENTER)
+	v.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	v.grow_vertical = Control.GROW_DIRECTION_BOTH
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 8)
+	loading.add_child(v)
+	loading_sub = label("", f_cond_semi, 24, ACCENT)
+	loading_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(loading_sub)
+	loading_title = label("", f_cond, 84)
+	loading_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(loading_title)
+	loading_info = label("", f_cond_semi, 26, DIM)
+	loading_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(loading_info)
+	loading.visible = false
+
+
+# ---------------------------------------------------------------------------
+# Updating
+# ---------------------------------------------------------------------------
+
+func set_hole(hole_no: int, par: int, yards: int) -> void:
+	hole_title.text = "HOLE %d" % hole_no
+	hole_sub.text = "PAR %d  ·  %d YDS" % [par, yards]
+
+
+func set_shot(n: int, to_par_total: int, played: int) -> void:
+	shot_label.text = "SHOT %d" % n
+	if played == 0:
+		score_label.text = "TOTAL E"
+	else:
+		score_label.text = "TOTAL " + to_par_text(to_par_total)
+
+
+static func to_par_text(v: int) -> String:
+	if v == 0:
+		return "E"
+	return ("+%d" % v) if v > 0 else str(v)
+
+
+func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0) -> void:
+	club_name.text = String(club["name"]).to_upper()
+	if club["kind"] == "putter":
+		club_sub.text = "UP TO %d FT" % putt_range_ft
+		spin_label.text = ""
+	else:
+		club_sub.text = "CARRY %d YDS" % carry_yds
+		spin_label.text = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
+	var lname: String = HoleLayout.SURF_NAMES[lie]
+	lie_label.text = "%s  %d%%" % [lname.to_upper(), lie_pct]
+	lie_label.add_theme_color_override("font_color", DIM if lie_pct >= 95 else Color(0.95, 0.78, 0.5))
+
+
+func set_pin_label(screen: Vector2, on: bool, text: String) -> void:
+	pin_label.visible = on
+	if on:
+		pin_label.text = text
+		pin_label.size = Vector2(240, 34)
+		pin_label.position = screen - Vector2(120, 60)
+
+
+func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
+	toast_title.text = title
+	toast_title.add_theme_color_override("font_color", col)
+	toast_sub.text = sub
+	toast_t = dur
+	toast_box.modulate.a = 1.0
+
+
+func hint(text: String) -> void:
+	hint_label.text = text
+
+
+func show_loading(top: String, title: String, info: String) -> void:
+	loading.visible = true
+	loading.modulate.a = 1.0
+	loading_sub.text = top
+	loading_title.text = title
+	loading_info.text = info
+
+
+func hide_loading() -> void:
+	var tw := create_tween()
+	tw.tween_property(loading, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(func(): loading.visible = false)
+
+
+func show_help(on: bool) -> void:
+	help_panel.visible = on
+
+
+func show_scorecard(on: bool, data: Dictionary = {}) -> void:
+	score_panel.visible = on
+	if on:
+		score_title.text = String(data.get("title", "SCORECARD")).to_upper()
+		score_view.data = data
+		score_view.queue_redraw()
+		score_view.update_size()
+
+
+func show_pause(on: bool) -> void:
+	pause_panel.visible = on
+	if on:
+		(pause_box.get_child(2) as Button).grab_focus()
+
+
+func show_end(on: bool, data: Dictionary = {}) -> void:
+	end_panel.visible = on
+	play_ui.visible = not on
+	if on:
+		var total: int = data.get("total", 0)
+		var to_par: int = data.get("to_par", 0)
+		end_title.text = "ROUND COMPLETE"
+		end_sub.text = "%s  ·  %d strokes  ·  %s" % [data.get("title", ""), total, to_par_text(to_par)]
+		end_card.data = data
+		end_card.update_size()
+		end_card.queue_redraw()
+		(end_buttons.get_child(0) as Button).grab_focus()
+
+
+func show_play(on: bool) -> void:
+	play_ui.visible = on
+
+
+func _process(dt: float) -> void:
+	if toast_t > 0.0:
+		toast_t -= dt
+		if toast_t < 0.6:
+			toast_box.modulate.a = maxf(toast_t / 0.6, 0.0)
+
+
+# ===========================================================================
+# Custom-drawn widgets
+# ===========================================================================
+
+class WindWidget extends Control:
+	var hud: Hud
+	var angle := 0.0     # screen angle the wind blows toward (0 = up)
+	var mph := 0.0
+
+	func set_wind(a: float, speed: float) -> void:
+		angle = a
+		mph = speed
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := Vector2(size.x * 0.5, 52)
+		draw_arc(c, 44, 0, TAU, 64, Color(1, 1, 1, 0.16), 2.0, true)
+		for i in 8:
+			var a := TAU * i / 8.0
+			var d := Vector2(sin(a), -cos(a))
+			draw_line(c + d * 33, c + d * (38 if i % 2 == 0 else 36), Color(1, 1, 1, 0.3), 2.0, true)
+		if mph >= 0.5:
+			var d := Vector2(sin(angle), -cos(angle))
+			var side := Vector2(-d.y, d.x)
+			var tip := c + d * 28
+			var tail := c - d * 26
+			draw_line(tail, tip - d * 8, Hud.ACCENT, 4.0, true)
+			draw_colored_polygon(PackedVector2Array([tip, tip - d * 14 + side * 9, tip - d * 14 - side * 9]), Hud.ACCENT)
+		else:
+			draw_circle(c, 4, Hud.ACCENT)
+		var txt := "%d MPH" % roundi(mph) if mph >= 0.5 else "CALM"
+		var fs := 30
+		var w := hud.f_cond.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(hud.f_cond, Vector2(c.x - w * 0.5, 134), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Hud.TEXT)
+
+
+class SwingMeter extends Control:
+	## A vertical bar. Click once and a marker climbs the bar (that's your
+	## power); it bounces between the top and bottom until you click again.
+	## Then the marker drops toward the gold line at the bottom: click as it
+	## crosses the line for a straight shot. Early goes right, late goes left.
+	var hud: Hud
+	var power := 0.0
+	var locked_power := -1.0
+	var needle := -1.0       # the falling accuracy marker, -1 = hidden
+	var pin_power := -1.0
+	var accuracy := 0.0      # result, shown after the click
+	var show_result := false
+	var putter := false
+	const ZONE := 0.035      # half-height of the sweet spot
+	const LOW := -0.22       # bottom of the bar (the miss zone ends here)
+	const TOP_PAD := 58.0
+	const BOTTOM_PAD := 18.0
+	const CX := 62.0         # centre of the bar
+	const W := 30.0          # bar width
+
+	func _process(_dt: float) -> void:
+		queue_redraw()
+
+	func bar_y(v: float) -> float:
+		var h := size.y - TOP_PAD - BOTTOM_PAD
+		return TOP_PAD + (1.0 - v) / (1.0 - LOW) * h
+
+	func _draw() -> void:
+		var x0 := CX - W * 0.5
+		var y_top := bar_y(1.0)
+		var y_zero := bar_y(0.0)
+		var y_low := bar_y(LOW)
+		# Card behind the bar.
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Hud.PANEL
+		bg.set_corner_radius_all(6)
+		bg.shadow_color = Color(0, 0, 0, 0.25)
+		bg.shadow_size = 10
+		draw_style_box(bg, Rect2(0, 0, 136, size.y))
+		# Track.
+		draw_rect(Rect2(x0, y_top, W, y_low - y_top), Color(1, 1, 1, 0.08))
+		# Miss zone below the line, fading to red.
+		for i in 12:
+			var t0 := float(i) / 12.0
+			var t1 := float(i + 1) / 12.0
+			var ya := lerpf(y_zero, y_low, t0)
+			var yb := lerpf(y_zero, y_low, t1)
+			draw_rect(Rect2(x0, ya, W, yb - ya), Color(Hud.BAD, 0.08 + 0.3 * t1))
+		# Ticks every 10 %, labels every 25 %.
+		for i in range(1, 11):
+			var ty := bar_y(i * 0.1)
+			var major := i % 5 == 0 or i == 10
+			draw_line(Vector2(x0 + W, ty), Vector2(x0 + W + (10 if major else 5), ty), Color(1, 1, 1, 0.45 if major else 0.25), 1.5)
+		for v in [25, 50, 75, 100]:
+			draw_string(hud.f_cond_semi, Vector2(x0 + W + 14, bar_y(v / 100.0) + 7), str(v), HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Hud.DIM)
+		# Power fill.
+		var p := locked_power if locked_power >= 0.0 else power
+		if p > 0.0:
+			var yp := bar_y(p)
+			var steps := 16
+			for i in steps:
+				var t0 := float(i) / steps
+				var t1 := float(i + 1) / steps
+				if t0 * 1.0 > p:
+					break
+				var ya := bar_y(minf(t1, p))
+				var yb := bar_y(t0)
+				var col := Color(0.92, 0.94, 0.9).lerp(Hud.ACCENT, t1)
+				draw_rect(Rect2(x0 + 3, ya, W - 6, yb - ya), Color(col, 0.92))
+			if locked_power >= 0.0:
+				draw_line(Vector2(x0 - 6, yp), Vector2(x0 + W + 6, yp), Hud.ACCENT, 3.0)
+		# The sweet spot: a gold band with the line through it.
+		var zy0 := bar_y(ZONE)
+		var zy1 := bar_y(-ZONE)
+		draw_rect(Rect2(x0 - 4, zy0, W + 8, zy1 - zy0), Color(Hud.ACCENT, 0.55))
+		draw_line(Vector2(x0 - 10, y_zero), Vector2(x0 + W + 10, y_zero), Hud.ACCENT, 3.0)
+		# Pin flag: the power that would reach the hole with no wind.
+		if pin_power > 0.0 and pin_power <= 1.05:
+			var py := bar_y(minf(pin_power, 1.0))
+			var fx := x0 - 8.0
+			draw_line(Vector2(fx, py - 16), Vector2(fx, py), Color(1, 1, 1, 0.95), 2.0)
+			draw_colored_polygon(PackedVector2Array([Vector2(fx, py - 16), Vector2(fx - 14, py - 11), Vector2(fx, py - 6)]), Color(0.93, 0.3, 0.25))
+			draw_line(Vector2(x0, py), Vector2(x0 + W, py), Color(1, 1, 1, 0.8), 1.5)
+		# The moving marker: power while choosing, then the falling marker.
+		var m := -10.0
+		if locked_power < 0.0 and power > 0.0:
+			m = power
+		elif needle > -0.9:
+			m = needle
+		if m > -1.0:
+			var my := bar_y(maxf(m, LOW))
+			draw_rect(Rect2(x0 - 12, my - 4, W + 24, 8), Color(0.05, 0.05, 0.05, 0.85))
+			draw_rect(Rect2(x0 - 10, my - 2, W + 20, 4), Color(1, 1, 1))
+			draw_colored_polygon(PackedVector2Array([Vector2(x0 + W + 12, my), Vector2(x0 + W + 22, my - 7), Vector2(x0 + W + 22, my + 7)]), Color(1, 1, 1))
+		# Power readout at the top.
+		var pct := "%d%%" % roundi(p * 100.0) if p > 0.0 else "POWER"
+		var fs := 34 if p > 0.0 else 22
+		var w := hud.f_cond.get_string_size(pct, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(hud.f_cond, Vector2(68 - w * 0.5, 40), pct, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Hud.TEXT if p > 0.0 else Hud.DIM)
+		# Shot result next to the line.
+		if show_result:
+			var txt := "PERFECT"
+			var col := Hud.GOOD
+			if absf(accuracy) > Hud.SwingMeter.ZONE:
+				var bad := absf(accuracy) > 0.12
+				if putter:
+					txt = ("PUSHED" if accuracy > 0 else "PULLED")
+				else:
+					txt = ("SLICE" if accuracy > 0 else "HOOK") if bad else ("FADE" if accuracy > 0 else "DRAW")
+				if accuracy <= Game.MISS_AT + 0.001:
+					txt = "MISHIT"
+				col = Hud.BAD if bad else Hud.ACCENT
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(0.06, 0.075, 0.08, 0.9)
+			sb.set_corner_radius_all(4)
+			var tw := hud.f_cond.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+			draw_style_box(sb, Rect2(146, y_zero - 22, tw + 24, 42))
+			draw_rect(Rect2(146, y_zero - 22, 4, 42), col)
+			draw_string(hud.f_cond, Vector2(160, y_zero + 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, col)
+
+
+class Minimap extends Control:
+	## A top-down map of the hole, turned so the hole runs up the screen.
+	var hud: Hud
+	var tex: ImageTexture
+	var layout: HoleLayout
+	var origin := Vector2.ZERO   # world point at the map's bottom centre
+	var up := Vector2(0, 1)      # world direction that points up on the map
+	var scale_m := 1.0           # metres per pixel
+	var ball := Vector2.ZERO
+	var land := Vector2.ZERO
+	var show_land := false
+	var flight := PackedVector2Array()
+
+	const COLORS := {
+		HoleLayout.Surf.ROUGH: Color(0.27, 0.40, 0.19),
+		HoleLayout.Surf.FAIRWAY: Color(0.45, 0.62, 0.28),
+		HoleLayout.Surf.GREEN: Color(0.55, 0.75, 0.35),
+		HoleLayout.Surf.FRINGE: Color(0.5, 0.68, 0.32),
+		HoleLayout.Surf.SAND: Color(0.88, 0.83, 0.68),
+		HoleLayout.Surf.TEE: Color(0.45, 0.62, 0.28),
+		HoleLayout.Surf.WATER: Color(0.22, 0.42, 0.55),
+		HoleLayout.Surf.WASTE: Color(0.72, 0.6, 0.45),
+		HoleLayout.Surf.OOB: Color(0.18, 0.25, 0.15),
+	}
+
+	func setup(p_layout: HoleLayout, terrain: Terrain) -> void:
+		layout = p_layout
+		var tee := layout.tee_pos
+		var pin := layout.pin
+		up = (pin - tee).normalized()
+		var right := HoleLayout.right_of(up)
+		var w := int(custom_minimum_size.x)
+		var h := int(custom_minimum_size.y)
+		# Fit the route in the map with a margin.
+		var max_lat := 0.0
+		for p in layout.route:
+			max_lat = maxf(max_lat, absf((p - tee).dot(right)))
+		var length := tee.distance_to(pin) + 40.0
+		scale_m = maxf(length / (h - 16.0), (max_lat * 2.0 + 60.0) / w)
+		origin = tee - up * 20.0 + Vector2.ZERO
+		var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+		for y in h:
+			for x in w:
+				var wp := _to_world(Vector2(x, y))
+				var s := terrain.surface_cell(wp.x, wp.y)
+				var c: Color = COLORS.get(s, Color(0.2, 0.3, 0.15))
+				# Trees as dark dots would be costly; keep it clean.
+				img.set_pixel(x, y, c)
+		tex = ImageTexture.create_from_image(img)
+		queue_redraw()
+
+	func _to_world(px: Vector2) -> Vector2:
+		var w := custom_minimum_size.x
+		var h := custom_minimum_size.y
+		var right := HoleLayout.right_of(up)
+		var along := (h - 8.0 - px.y) * scale_m
+		var lat := (px.x - w * 0.5) * scale_m
+		return origin + up * along + right * lat
+
+	func to_map(wp: Vector2) -> Vector2:
+		var w := custom_minimum_size.x
+		var h := custom_minimum_size.y
+		var right := HoleLayout.right_of(up)
+		var d := wp - origin
+		return Vector2(w * 0.5 + d.dot(right) / scale_m, h - 8.0 - d.dot(up) / scale_m)
+
+	func _draw() -> void:
+		if tex == null:
+			return
+		draw_texture(tex, Vector2.ZERO)
+		var pin := to_map(layout.pin)
+		draw_line(pin, pin - Vector2(0, 14), Color(1, 1, 1), 1.5)
+		draw_colored_polygon(PackedVector2Array([pin - Vector2(0, 14), pin - Vector2(-8, 11), pin - Vector2(0, 8)]), Color(0.92, 0.3, 0.25))
+		var b := to_map(ball)
+		if show_land:
+			var l := to_map(land)
+			draw_dashed_line(b, l, Color(1, 1, 1, 0.8), 1.5, 4.0)
+			draw_arc(l, 4, 0, TAU, 16, Color(1, 1, 1, 0.9), 1.5, true)
+		if flight.size() >= 2:
+			var pts := PackedVector2Array()
+			for p in flight:
+				pts.append(to_map(p))
+			draw_polyline(pts, Color(1, 0.95, 0.8, 0.9), 1.5, true)
+		draw_circle(b, 4.0, Color(0.1, 0.1, 0.1))
+		draw_circle(b, 3.0, Color(1, 1, 1))
+
+
+class ScorecardView extends Control:
+	## Golf scorecard with the usual marks: circle = birdie, two circles =
+	## eagle or better, square = bogey, two squares = double bogey or worse.
+	var hud: Hud
+	var data := {}
+	const CW := 56.0
+	const RH := 42.0
+	const LW := 100.0
+
+	func update_size() -> void:
+		var holes: Array = data.get("holes", [])
+		var halves := 2 if holes.size() > 9 else 1
+		var per := mini(holes.size(), 9)
+		custom_minimum_size = Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * 4 * halves + (12.0 if halves == 2 else 0.0))
+		size = custom_minimum_size
+
+	func _draw() -> void:
+		var holes: Array = data.get("holes", [])
+		if holes.is_empty():
+			return
+		var halves := 2 if holes.size() > 9 else 1
+		for half in halves:
+			var part := holes.slice(half * 9, half * 9 + 9)
+			var y0 := half * (RH * 4 + 12.0)
+			_draw_half(part, y0, "OUT" if half == 0 else "IN", halves == 2 and half == 1, holes)
+
+	func _draw_half(part: Array, y0: float, sum_name: String, with_total: bool, all: Array) -> void:
+		var f: Font = hud.f_cond_semi
+		var fb: Font = hud.f_cond
+		var rows := ["HOLE", "YDS", "PAR", "SCORE"]
+		for r in 4:
+			var y := y0 + r * RH
+			if r % 2 == 0:
+				draw_rect(Rect2(0, y, LW + (part.size() + 1 + (1 if with_total else 0)) * CW, RH), Color(1, 1, 1, 0.04))
+			_text(rows[r], Vector2(8, y), LW, f, 20, Hud.DIM, HORIZONTAL_ALIGNMENT_LEFT)
+		var sum_y := 0
+		var sum_p := 0
+		var sum_s := 0
+		var all_played := true
+		for i in part.size():
+			var hd: Dictionary = part[i]
+			var x := LW + i * CW
+			_text(str(hd["n"]), Vector2(x, y0), CW, fb, 23, Hud.TEXT)
+			_text(str(hd["yards"]), Vector2(x, y0 + RH), CW, f, 20, Hud.DIM)
+			_text(str(hd["par"]), Vector2(x, y0 + RH * 2), CW, f, 23, Hud.TEXT)
+			sum_y += int(hd["yards"])
+			sum_p += int(hd["par"])
+			var sc = hd.get("score", null)
+			if sc != null:
+				sum_s += int(sc)
+				var cy := y0 + RH * 3 + RH * 0.5
+				var cx := x + CW * 0.5
+				var diff := int(sc) - int(hd["par"])
+				var col := Hud.TEXT
+				if diff <= -1:
+					col = Hud.GOOD
+					draw_arc(Vector2(cx, cy), 14, 0, TAU, 32, col, 1.5, true)
+					if diff <= -2:
+						draw_arc(Vector2(cx, cy), 17.5, 0, TAU, 32, col, 1.5, true)
+				elif diff >= 1:
+					col = Hud.ACCENT if diff == 1 else Hud.BAD
+					draw_rect(Rect2(cx - 13, cy - 13, 26, 26), col, false, 1.5)
+					if diff >= 2:
+						draw_rect(Rect2(cx - 16.5, cy - 16.5, 33, 33), col, false, 1.5)
+				_text(str(sc), Vector2(x, y0 + RH * 3), CW, fb, 25, col)
+			else:
+				all_played = false
+				if hd.get("current", false):
+					draw_rect(Rect2(x + 4, y0 + RH * 3 + 6, CW - 8, RH - 12), Color(Hud.ACCENT, 0.25))
+		var sx := LW + part.size() * CW
+		_text(sum_name, Vector2(sx, y0), CW, fb, 20, Hud.ACCENT)
+		_text(str(sum_y), Vector2(sx, y0 + RH), CW, f, 19, Hud.DIM)
+		_text(str(sum_p), Vector2(sx, y0 + RH * 2), CW, f, 23, Hud.TEXT)
+		_text(str(sum_s) if sum_s > 0 else "-", Vector2(sx, y0 + RH * 3), CW, fb, 25, Hud.TEXT)
+		if with_total:
+			var tx := sx + CW
+			var ty := 0
+			var tp := 0
+			var ts := 0
+			for hd in all:
+				ty += int(hd["yards"])
+				tp += int(hd["par"])
+				if hd.get("score", null) != null:
+					ts += int(hd["score"])
+			_text("TOT", Vector2(tx, y0), CW, fb, 20, Hud.ACCENT)
+			_text(str(ty), Vector2(tx, y0 + RH), CW, f, 12, Hud.DIM)
+			_text(str(tp), Vector2(tx, y0 + RH * 2), CW, f, 23, Hud.TEXT)
+			_text(str(ts) if ts > 0 else "-", Vector2(tx, y0 + RH * 3), CW, fb, 25, Hud.TEXT)
+
+	func _text(t: String, pos: Vector2, w: float, f: Font, fs: int, col: Color, align := HORIZONTAL_ALIGNMENT_CENTER) -> void:
+		var asc := f.get_ascent(fs)
+		var desc := f.get_descent(fs)
+		var baseline := pos.y + (ScorecardView.RH + asc - desc) * 0.5
+		draw_string(f, Vector2(pos.x, baseline), t, align, w, fs, col)

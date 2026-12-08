@@ -1,0 +1,168 @@
+class_name ShotVisuals
+extends Node3D
+## Things drawn in the world to help you play:
+##   - the ball itself (grows a little when far away so you can follow it)
+##   - a tracer line behind the ball in flight
+##   - the dotted preview arc and the landing ring while aiming
+##   - a short aim line on the green when putting
+
+var ball_mesh: MeshInstance3D
+var tracer: MeshInstance3D
+var tracer_mesh := ImmediateMesh.new()
+var tracer_pts := PackedVector3Array()
+var arc: MeshInstance3D
+var arc_mesh := ImmediateMesh.new()
+var arc_pts := PackedVector3Array()
+var ring: MeshInstance3D
+var ring_mat: ShaderMaterial
+var putt_line: MeshInstance3D
+var putt_mesh := ImmediateMesh.new()
+var putt_pts := PackedVector3Array()
+var camera: Camera3D
+var show_arc := false
+var show_putt := false
+var tracer_alpha := 0.0
+
+
+func _ready() -> void:
+	ball_mesh = MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = BallPhysics.RADIUS
+	s.height = BallPhysics.RADIUS * 2.0
+	s.radial_segments = 16
+	s.rings = 8
+	ball_mesh.mesh = s
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color(0.97, 0.97, 0.95)
+	bm.roughness = 0.45
+	bm.emission_enabled = true
+	bm.emission = Color(1, 1, 1)
+	bm.emission_energy_multiplier = 0.08
+	ball_mesh.material_override = bm
+	add_child(ball_mesh)
+
+	tracer = _ribbon_node(tracer_mesh, Color(1.0, 0.97, 0.9))
+	arc = _ribbon_node(arc_mesh, Color(1, 1, 1))
+	putt_line = _ribbon_node(putt_mesh, Color(1, 1, 1))
+
+	ring = MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	q.orientation = PlaneMesh.FACE_Y
+	ring.mesh = q
+	ring_mat = ShaderMaterial.new()
+	ring_mat.shader = load("res://shaders/marker.gdshader")
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring)
+	ring.visible = false
+
+
+func _ribbon_node(m: ImmediateMesh, c: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = c
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.no_depth_test = false
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+
+func set_ball(p: Vector3) -> void:
+	ball_mesh.global_position = p
+	if camera:
+		var d := camera.global_position.distance_to(p)
+		var s := maxf(1.0, d * 0.0055)
+		ball_mesh.scale = Vector3.ONE * s
+
+
+func clear_tracer() -> void:
+	tracer_pts.clear()
+	tracer_alpha = 1.0
+
+
+func add_tracer_point(p: Vector3) -> void:
+	if tracer_pts.is_empty() or tracer_pts[-1].distance_to(p) > 0.6:
+		tracer_pts.append(p)
+
+
+func set_arc(points: PackedVector3Array, landing: Vector3, ring_size: float, visible_arc: bool) -> void:
+	arc_pts = points
+	show_arc = visible_arc
+	ring.visible = visible_arc
+	ring.global_position = landing + Vector3.UP * 0.08
+	ring.scale = Vector3.ONE * ring_size
+
+
+func hide_aim() -> void:
+	show_arc = false
+	ring.visible = false
+	show_putt = false
+
+
+func set_putt_line(points: PackedVector3Array) -> void:
+	putt_pts = points
+	show_putt = true
+
+
+func _process(dt: float) -> void:
+	if camera == null:
+		return
+	var cam := camera.global_position
+	# Tracer: a fading ribbon, wider when far so it stays visible.
+	tracer_mesh.clear_surfaces()
+	if tracer_pts.size() >= 2 and tracer_alpha > 0.01:
+		_ribbon(tracer_mesh, tracer_pts, cam, 0.0035, Color(1.0, 0.96, 0.86, 0.85 * tracer_alpha), true, false)
+	arc_mesh.clear_surfaces()
+	if show_arc and arc_pts.size() >= 2:
+		_ribbon(arc_mesh, arc_pts, cam, 0.0028, Color(1, 1, 1, 0.75), false, true)
+	putt_mesh.clear_surfaces()
+	if show_putt and putt_pts.size() >= 2:
+		_ribbon(putt_mesh, putt_pts, cam, 0.0022, Color(1, 1, 1, 0.6), false, false)
+
+
+func fade_tracer(dt: float) -> void:
+	tracer_alpha = maxf(0.0, tracer_alpha - dt * 0.35)
+
+
+## Builds a camera-facing strip through the points. `width` is relative to
+## the distance from the camera, so lines look the same thickness on screen.
+func _ribbon(m: ImmediateMesh, pts: PackedVector3Array, cam: Vector3, width: float, col: Color, taper_start: bool, dashed: bool) -> void:
+	m.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	# A zero-size triangle so the surface is never empty.
+	for k in 3:
+		m.surface_set_color(Color(0, 0, 0, 0))
+		m.surface_add_vertex(pts[0])
+	var n := pts.size()
+	for i in n - 1:
+		if dashed and i % 2 == 1:
+			continue
+		var a := pts[i]
+		var b := pts[i + 1]
+		var seg := b - a
+		if seg.length() < 0.001:
+			continue
+		var wa := width * maxf(a.distance_to(cam), 1.0)
+		var wb := width * maxf(b.distance_to(cam), 1.0)
+		var sa := seg.cross(a - cam).normalized() * wa
+		var sb := seg.cross(b - cam).normalized() * wb
+		var ca := col
+		var cb := col
+		if taper_start:
+			ca.a *= clampf(float(i) / 8.0, 0.0, 1.0)
+			cb.a *= clampf(float(i + 1) / 8.0, 0.0, 1.0)
+		if dashed:
+			var f := float(i) / n
+			ca.a *= 1.0 - f * 0.5
+			cb.a *= 1.0 - f * 0.5
+		for v in [[a - sa, ca], [a + sa, ca], [b + sb, cb], [a - sa, ca], [b + sb, cb], [b - sb, cb]]:
+			m.surface_set_color(v[1])
+			m.surface_add_vertex(v[0])
+	m.surface_end()

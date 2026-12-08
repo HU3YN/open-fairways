@@ -1,0 +1,314 @@
+class_name BallPhysics
+extends RefCounted
+## Golf ball flight and roll.
+##
+## In the air the ball feels gravity, air drag and lift from its spin
+## (the Magnus effect): backspin makes it climb and hang, sidespin bends
+## it left or right, and wind pushes it. On the ground it bounces, checks
+## up with backspin, then rolls with friction that depends on the grass,
+## and slopes pull it downhill. It can hit trees, land in water or go out
+## of bounds, and fall into the cup.
+##
+## The same code runs the real shot and the preview arc, so what you see
+## when aiming matches what happens (apart from the wind, which the
+## preview ignores on purpose).
+
+const G := 9.81
+const RADIUS := 0.02135
+const AIR_K := 0.0191        # 0.5 * air density * area / mass
+const SPIN_DECAY := 22.0     # seconds for spin to drop to 1/e
+const DT := 1.0 / 240.0      # simulation step
+
+enum State { FLYING, ROLLING, STOPPED, HOLED, WATER, OOB }
+
+# How each surface treats a landing ball and a rolling one.
+# rest = bounce, fric = grab on impact, roll = rolling resistance (in g)
+const SURF := {
+	HoleLayout.Surf.FAIRWAY: {"rest": 0.34, "fric": 0.4, "roll": 0.2},
+	HoleLayout.Surf.TEE: {"rest": 0.34, "fric": 0.4, "roll": 0.2},
+	HoleLayout.Surf.ROUGH: {"rest": 0.22, "fric": 0.62, "roll": 0.55},
+	HoleLayout.Surf.GREEN: {"rest": 0.30, "fric": 0.30, "roll": 0.065},
+	HoleLayout.Surf.FRINGE: {"rest": 0.30, "fric": 0.42, "roll": 0.16},
+	HoleLayout.Surf.SAND: {"rest": 0.05, "fric": 0.92, "roll": 1.4},
+	HoleLayout.Surf.WASTE: {"rest": 0.24, "fric": 0.6, "roll": 0.5},
+	HoleLayout.Surf.OOB: {"rest": 0.25, "fric": 0.6, "roll": 0.42},
+	HoleLayout.Surf.WATER: {"rest": 0.0, "fric": 1.0, "roll": 5.0},
+}
+
+var world: HoleWorld
+var layout: HoleLayout
+var terrain: Terrain
+
+var pos := Vector3.ZERO
+var vel := Vector3.ZERO
+var spin := Vector3.ZERO     # angular velocity (rad/s), world axis
+var wind := Vector3.ZERO     # m/s
+var state := State.STOPPED
+var surface := HoleLayout.Surf.TEE
+var time_in_state := 0.0
+var flight_time := 0.0
+var max_height := 0.0
+var carry_point := Vector3.ZERO
+var landed := false
+var last_safe := Vector3.ZERO     # last spot on the ground inside bounds
+var last_dry := Vector3.ZERO      # last spot over dry land (for water drops)
+var start_pos := Vector3.ZERO
+var use_trees := true
+var events: Array = []            # [{type, pos, surface}] for sounds and messages
+var _surf_cache_pos := Vector2(1e9, 1e9)
+
+
+func _init(p_world: HoleWorld) -> void:
+	world = p_world
+	layout = world.layout
+	terrain = world.terrain
+
+
+func surface_at(p: Vector3) -> int:
+	return layout.surface_at(Vector2(p.x, p.z), terrain.height(p.x, p.z))
+
+
+func ground(p: Vector3) -> float:
+	return terrain.height(p.x, p.z) + RADIUS
+
+
+## Start a shot. `dir` is a unit vector on the ground plane.
+## `side_spin` is in rpm, positive curves to the right.
+func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backspin_rpm: float, side_spin_rpm: float) -> void:
+	pos = from
+	start_pos = from
+	var a := deg_to_rad(launch_deg)
+	var d3 := Vector3(dir.x, 0.0, dir.y)
+	vel = d3 * cos(a) * speed + Vector3.UP * sin(a) * speed
+	# Backspin turns around the axis pointing to the right of the flight
+	# (lift = spin x velocity then points up). Sidespin adds a vertical
+	# component to the axis: positive side spin curves the ball right.
+	var r2 := HoleLayout.right_of(dir)
+	var right := Vector3(r2.x, 0.0, r2.y)
+	var w := backspin_rpm * TAU / 60.0
+	var side := side_spin_rpm * TAU / 60.0
+	spin = right * w - Vector3.UP * side
+	state = State.FLYING
+	time_in_state = 0.0
+	flight_time = 0.0
+	max_height = from.y
+	landed = false
+	carry_point = from
+	last_safe = from
+	last_dry = from
+	events.clear()
+	if launch_deg < 1.0:
+		# Putts start on the ground.
+		state = State.ROLLING
+		landed = true
+		carry_point = from
+
+
+## Advance the ball by `dt` seconds (in small steps).
+func step(dt: float) -> void:
+	var t := 0.0
+	while t < dt - 1e-6 and (state == State.FLYING or state == State.ROLLING):
+		var h := minf(DT, dt - t)
+		if state == State.FLYING:
+			_fly(h)
+		else:
+			_roll(h)
+		t += h
+		time_in_state += h
+
+
+func is_moving() -> bool:
+	return state == State.FLYING or state == State.ROLLING
+
+
+func _fly(h: float) -> void:
+	flight_time += h
+	var rel := vel - wind
+	var v := rel.length()
+	var acc := Vector3(0.0, -G, 0.0)
+	if v > 0.5:
+		var w := spin.length()
+		var s := RADIUS * w / v
+		var cd := 0.25 + 0.14 * s
+		var cl := minf(0.3, 1.45 * s + 0.035) if w > 1.0 else 0.0
+		acc -= AIR_K * cd * v * rel
+		if w > 1.0:
+			var lift_dir := spin.cross(rel).normalized()
+			acc += AIR_K * cl * v * v * lift_dir
+	vel += acc * h
+	pos += vel * h
+	spin *= exp(-h / SPIN_DECAY)
+	max_height = maxf(max_height, pos.y)
+
+	# Trees.
+	if use_trees:
+		var hit := world.tree_hit(pos)
+		if not hit.is_empty():
+			_hit_tree(hit)
+
+	var g := ground(pos)
+	if pos.y <= g:
+		pos.y = g
+		_land()
+	elif surface_at(pos) != HoleLayout.Surf.WATER:
+		last_dry = pos
+	if pos.y < -60.0 or flight_time > 25.0:
+		state = State.OOB
+		events.append({"type": "oob", "pos": pos})
+
+
+func _hit_tree(hit: Dictionary) -> void:
+	var n: Vector3 = hit["normal"]
+	if hit["kind"] == "wood":
+		var vn := vel.dot(n)
+		if vn < 0.0:
+			vel -= n * vn * 1.45
+			vel *= 0.55
+			pos += n * 0.05
+			spin *= 0.3
+			events.append({"type": "tree", "pos": pos, "wood": true})
+	else:
+		# Leaves: the ball loses speed each step it spends inside the canopy
+		# and gets knocked around a little.
+		vel *= 0.982
+		vel += Vector3(randf_range(-0.6, 0.6), randf_range(-0.6, 0.2), randf_range(-0.6, 0.6))
+		spin *= 0.98
+		if events.is_empty() or events[-1]["type"] != "tree":
+			events.append({"type": "tree", "pos": pos, "wood": false})
+
+
+func _land() -> void:
+	var s := surface_at(pos)
+	surface = s
+	if not landed:
+		landed = true
+		carry_point = pos
+	if s == HoleLayout.Surf.WATER:
+		state = State.WATER
+		events.append({"type": "water", "pos": pos})
+		return
+	if s == HoleLayout.Surf.OOB:
+		state = State.OOB
+		events.append({"type": "oob", "pos": pos})
+		return
+	var n := terrain.normal(pos.x, pos.z)
+	var p: Dictionary = SURF[s]
+	var vn := vel.dot(n)
+	if vn >= 0.0:
+		return
+	var vt := vel - n * vn
+	# Backspin bites on landing: the spin pulls against the direction of
+	# travel. Steep, spinning wedge shots stop quickly or even spin back.
+	var spin_at_contact := spin.cross(-n * RADIUS)
+	var slip := vt + spin_at_contact
+	var grab: float = p["fric"]
+	var steep := clampf(-vn / maxf(vel.length(), 0.1), 0.0, 1.0)
+	var bite := grab * (0.35 + 0.65 * steep)
+	vt -= slip * bite * 0.95
+	vt *= 1.0 - 0.3 * steep * grab
+	spin *= (1.0 - bite * 0.75)
+	var bounce_n := -vn * float(p["rest"]) * (1.0 - 0.25 * steep)
+	events.append({"type": "bounce", "pos": pos, "surface": s, "speed": -vn})
+	if bounce_n < 0.9:
+		# Too slow to bounce again: start rolling.
+		vel = vt
+		state = State.ROLLING
+		time_in_state = 0.0
+	else:
+		vel = vt + n * bounce_n
+		pos += n * 0.002
+
+
+func _roll(h: float) -> void:
+	var g_here := terrain.height(pos.x, pos.z)
+	var p2 := Vector2(pos.x, pos.z)
+	if p2.distance_squared_to(_surf_cache_pos) > 0.04:
+		surface = surface_at(pos)
+		_surf_cache_pos = p2
+	var s := surface
+	if s == HoleLayout.Surf.WATER:
+		state = State.WATER
+		events.append({"type": "water", "pos": pos})
+		return
+	if s == HoleLayout.Surf.OOB:
+		state = State.OOB
+		events.append({"type": "oob", "pos": pos})
+		return
+	last_safe = Vector3(pos.x, g_here + RADIUS, pos.z)
+	last_dry = last_safe
+	var n := terrain.normal(pos.x, pos.z)
+	var p: Dictionary = SURF[s]
+	# Gravity along the slope (a rolling sphere gets 5/7 of it).
+	var g_t := Vector3(0.0, -G, 0.0) - n * (-G * n.y)
+	var acc := g_t * (5.0 / 7.0)
+	var v := Vector3(vel.x, 0.0, vel.z)
+	# Keep the velocity in the slope plane.
+	v = vel - n * vel.dot(n)
+	var speed := v.length()
+	var mu: float = p["roll"]
+	if speed > 0.001:
+		acc -= v / speed * mu * G * n.y
+	# Any leftover spin fades fast on the ground.
+	spin *= exp(-h * 6.0)
+	v += acc * h
+	if speed > 0.001 and v.dot(vel) < 0.0 and g_t.length() * (5.0 / 7.0) < mu * G:
+		v = Vector3.ZERO
+	vel = v
+	pos += vel * h
+	var gnew := ground(pos)
+	# Follow the ground, or take off if it drops away under a fast ball.
+	if pos.y > gnew + 0.03 and vel.length() > 4.0:
+		state = State.FLYING
+	else:
+		pos.y = gnew
+	_check_cup()
+	if state != State.ROLLING:
+		return
+	var slope_pull := g_t.length() * (5.0 / 7.0)
+	if vel.length() < 0.035 and slope_pull < mu * G * 1.05:
+		vel = Vector3.ZERO
+		state = State.STOPPED
+		events.append({"type": "stop", "pos": pos, "surface": s})
+	elif time_in_state > 40.0:
+		vel = Vector3.ZERO
+		state = State.STOPPED
+
+
+func _check_cup() -> void:
+	var d := Vector2(pos.x - layout.pin.x, pos.z - layout.pin.y)
+	var r := d.length()
+	if r > HoleLayout.CUP_RADIUS + 0.004:
+		return
+	var speed := Vector2(vel.x, vel.z).length()
+	if speed < 1.55:
+		state = State.HOLED
+		pos = Vector3(layout.pin.x, terrain.height(layout.pin.x, layout.pin.y) - 0.07, layout.pin.y)
+		vel = Vector3.ZERO
+		events.append({"type": "holed", "pos": pos})
+	elif r < HoleLayout.CUP_RADIUS * 0.6:
+		# Too fast: it hops the hole and slows down a little.
+		vel *= 0.8
+
+
+## Quick simulation without trees or wind, used for the aiming preview.
+## Returns {"points": PackedVector3Array (flight), "carry": Vector3, "rest": Vector3, "state": State}
+static func predict(p_world: HoleWorld, from: Vector3, dir: Vector2, speed: float, launch_deg: float, backspin: float, side_spin: float, p_wind := Vector3.ZERO, max_roll := 12.0) -> Dictionary:
+	var b := BallPhysics.new(p_world)
+	b.use_trees = false
+	b.wind = p_wind
+	b.launch(from, dir, speed, launch_deg, backspin, side_spin)
+	var pts := PackedVector3Array()
+	pts.append(from)
+	var t := 0.0
+	var step_t := 1.0 / 30.0
+	while b.state == State.FLYING and t < 20.0:
+		b.step(step_t)
+		t += step_t
+		if not b.landed:
+			pts.append(b.pos)
+	var carry := b.carry_point
+	var rt := 0.0
+	while b.is_moving() and rt < max_roll:
+		b.step(step_t)
+		rt += step_t
+	return {"points": pts, "carry": carry, "rest": b.pos, "state": b.state, "surface": b.surface, "ball": b}

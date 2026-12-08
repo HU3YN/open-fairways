@@ -1,0 +1,86 @@
+class_name Clubs
+extends RefCounted
+## The bag: 14 clubs. Each club has a ball speed, launch angle and backspin
+## for a full, centred swing. The ball physics turns those into a carry
+## distance, so these numbers are what make each club fly the way it does.
+##
+## speed  = ball speed off the face in m/s
+## launch = launch angle in degrees
+## spin   = backspin in rpm
+## carry  = rough carry in yards with no wind (shown in the HUD, and
+##          checked by the automatic test)
+
+const BAG := [
+	{"name": "Driver", "short": "DR", "speed": 72.0, "launch": 11.5, "spin": 2500.0, "carry": 252, "kind": "wood"},
+	{"name": "3 Wood", "short": "3W", "speed": 65.5, "launch": 12.5, "spin": 3300.0, "carry": 235, "kind": "wood"},
+	{"name": "5 Wood", "short": "5W", "speed": 61.5, "launch": 14.0, "spin": 4000.0, "carry": 218, "kind": "wood"},
+	{"name": "4 Iron", "short": "4i", "speed": 57.5, "launch": 14.5, "spin": 4600.0, "carry": 201, "kind": "iron"},
+	{"name": "5 Iron", "short": "5i", "speed": 55.0, "launch": 15.5, "spin": 5200.0, "carry": 189, "kind": "iron"},
+	{"name": "6 Iron", "short": "6i", "speed": 52.5, "launch": 17.0, "spin": 6000.0, "carry": 177, "kind": "iron"},
+	{"name": "7 Iron", "short": "7i", "speed": 50.0, "launch": 19.0, "spin": 6800.0, "carry": 165, "kind": "iron"},
+	{"name": "8 Iron", "short": "8i", "speed": 47.5, "launch": 21.5, "spin": 7600.0, "carry": 153, "kind": "iron"},
+	{"name": "9 Iron", "short": "9i", "speed": 45.0, "launch": 24.5, "spin": 8300.0, "carry": 140, "kind": "iron"},
+	{"name": "Pitching Wedge", "short": "PW", "speed": 42.5, "launch": 27.5, "spin": 9000.0, "carry": 128, "kind": "wedge"},
+	{"name": "Gap Wedge", "short": "GW", "speed": 39.5, "launch": 30.5, "spin": 9400.0, "carry": 115, "kind": "wedge"},
+	{"name": "Sand Wedge", "short": "SW", "speed": 36.0, "launch": 33.5, "spin": 9800.0, "carry": 100, "kind": "wedge"},
+	{"name": "Lob Wedge", "short": "LW", "speed": 32.0, "launch": 38.0, "spin": 10000.0, "carry": 82, "kind": "wedge"},
+	{"name": "Putter", "short": "PT", "speed": 0.0, "launch": 0.0, "spin": 0.0, "carry": 0, "kind": "putter"},
+]
+
+const PUTTER := 13
+const DRIVER := 0
+
+# Lie effects: how much of the club's power and spin you keep, and how
+# much a mishit is magnified. Wedges cope better with sand.
+const LIE := {
+	HoleLayout.Surf.TEE: {"power": 1.0, "spin": 1.0, "error": 1.0},
+	HoleLayout.Surf.FAIRWAY: {"power": 1.0, "spin": 1.0, "error": 1.0},
+	HoleLayout.Surf.FRINGE: {"power": 0.98, "spin": 0.95, "error": 1.0},
+	HoleLayout.Surf.GREEN: {"power": 1.0, "spin": 1.0, "error": 1.0},
+	HoleLayout.Surf.ROUGH: {"power": 0.86, "spin": 0.55, "error": 1.3},
+	HoleLayout.Surf.WASTE: {"power": 0.88, "spin": 0.7, "error": 1.25},
+	HoleLayout.Surf.SAND: {"power": 0.66, "spin": 0.45, "error": 1.6},
+}
+
+
+static func count() -> int:
+	return BAG.size()
+
+
+static func get_club(i: int) -> Dictionary:
+	return BAG[i]
+
+
+## Power and spin you keep from this lie with this club (0..1).
+static func lie_factor(lie: int, club: int) -> Dictionary:
+	var f: Dictionary = LIE.get(lie, LIE[HoleLayout.Surf.FAIRWAY]).duplicate()
+	var kind: String = BAG[club]["kind"]
+	if lie == HoleLayout.Surf.SAND and kind == "wedge":
+		f["power"] = 0.88
+		f["spin"] = 0.7
+		f["error"] = 1.15
+	if lie == HoleLayout.Surf.SAND and kind == "wood":
+		f["power"] = 0.5
+	if lie == HoleLayout.Surf.ROUGH and kind == "wood":
+		f["power"] = 0.78
+	return f
+
+
+## Which clubs make sense from this lie (no driver off the deck).
+static func allowed(lie: int, club: int) -> bool:
+	if club == DRIVER and lie != HoleLayout.Surf.TEE:
+		return false
+	if lie == HoleLayout.Surf.GREEN and club != PUTTER:
+		return false
+	return true
+
+
+## Putter range: the strongest putt reaches about this far (metres).
+const PUTT_RANGES := [4.0, 8.0, 15.0, 25.0, 40.0]
+
+
+static func best_putt_range(dist_m: float) -> int:
+	for i in PUTT_RANGES.size():
+		if PUTT_RANGES[i] >= dist_m * 1.25:
+			return i
+	return PUTT_RANGES.size() - 1

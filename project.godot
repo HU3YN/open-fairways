@@ -1,0 +1,38 @@
+; Engine configuration file for "Open Fairways".
+; Godot 4.7 project. Open this folder in the Godot editor to explore the code.
+
+config_version=5
+
+[application]
+
+config/name="Open Fairways"
+config/description="An original 3D golf game: three courses, 9 or 18 holes."
+config/version="1.0"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+boot_splash/bg_color=Color(0.035, 0.045, 0.05, 1)
+boot_splash/show_image=false
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/mode=3
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/vsync/vsync_mode=1
+
+[physics]
+
+common/physics_ticks_per_second=120
+common/max_physics_steps_per_frame=12
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
+textures/default_filters/anisotropic_filtering_level=4
+lights_and_shadows/directional_shadow/size=8192
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/directional_shadow/16_bits=false
+environment/defaults/default_clear_color=Color(0.035, 0.045, 0.05, 1)

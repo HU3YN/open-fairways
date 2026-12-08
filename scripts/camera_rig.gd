@@ -1,0 +1,170 @@
+class_name CameraRig
+extends Camera3D
+## The game camera. It moves smoothly between a few shots:
+##   AIM     - behind the golfer looking down the aim line
+##   LANDING - above where the ball should land
+##   FLIGHT  - chasing the ball through the air and along the ground
+##   FLYOVER - a quick tour of the hole before you tee off
+##   ORBIT   - slow circle used behind the start menu
+
+enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED }
+
+var mode := Mode.AIM
+var terrain: Terrain
+var target_pos := Vector3.ZERO
+var target_look := Vector3.ZERO
+var look := Vector3.ZERO
+var follow_speed := 4.0
+
+# Aim
+var ball := Vector3.ZERO
+var aim_dir := Vector2(0, 1)
+var putting := false
+var landing := Vector3.ZERO
+
+# Flight
+var ball_vel := Vector3.ZERO
+var chase_dir := Vector3.FORWARD
+var flight_t := 0.0
+var shot_start := Vector3.ZERO
+
+# Flyover
+var fly_points: Array[Vector3] = []
+var fly_looks: Array[Vector3] = []
+var fly_t := 0.0
+var fly_len := 5.5
+
+# Orbit
+var orbit_center := Vector3.ZERO
+var orbit_r := 60.0
+var orbit_h := 22.0
+var orbit_a := 0.0
+
+
+func _ready() -> void:
+	fov = 52.0
+	near = 0.05
+	far = 7000.0
+
+
+func snap() -> void:
+	_update_targets(0.0)
+	global_position = target_pos
+	look = target_look
+	_look()
+
+
+func set_aim(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> void:
+	ball = p_ball
+	aim_dir = p_dir
+	putting = p_putting
+
+
+func start_flight(p_ball: Vector3, dir: Vector2) -> void:
+	mode = Mode.FLIGHT
+	flight_t = 0.0
+	shot_start = p_ball
+	chase_dir = Vector3(dir.x, 0.0, dir.y)
+
+
+func start_flyover(points: Array[Vector3], looks: Array[Vector3], dur: float) -> void:
+	mode = Mode.FLYOVER
+	fly_points = points
+	fly_looks = looks
+	fly_t = 0.0
+	fly_len = dur
+	snap()
+
+
+func flyover_done() -> bool:
+	return fly_t >= fly_len
+
+
+func _process(dt: float) -> void:
+	_update_targets(dt)
+	var k := 1.0 - exp(-dt * follow_speed)
+	global_position = global_position.lerp(target_pos, k)
+	look = look.lerp(target_look, 1.0 - exp(-dt * follow_speed * 1.6))
+	_keep_above_ground()
+	_look()
+
+
+func _look() -> void:
+	if global_position.distance_to(look) > 0.01:
+		look_at(look, Vector3.UP)
+
+
+func _keep_above_ground() -> void:
+	if terrain == null:
+		return
+	var g := terrain.height(global_position.x, global_position.z)
+	var min_h := 0.6 if mode == Mode.AIM else 1.2
+	if global_position.y < g + min_h:
+		global_position.y = g + min_h
+
+
+func _update_targets(dt: float) -> void:
+	var d3 := Vector3(aim_dir.x, 0.0, aim_dir.y)
+	match mode:
+		Mode.AIM:
+			follow_speed = 5.0
+			# Behind the ball and a little to the right, so the golfer
+			# (who stands on the left of the line) doesn't block the view.
+			var r3 := Vector3(-d3.z, 0.0, d3.x)
+			if putting:
+				target_pos = ball - d3 * 3.4 + r3 * 0.55 + Vector3.UP * 1.45
+				target_look = ball + d3 * 5.0
+			else:
+				target_pos = ball - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95
+				target_look = ball + d3 * 30.0 + Vector3.UP * 2.5
+		Mode.LANDING:
+			follow_speed = 3.0
+			target_pos = landing - d3 * 22.0 + Vector3.UP * 14.0
+			target_look = landing
+		Mode.FLIGHT:
+			flight_t += dt
+			var hv := Vector3(ball_vel.x, 0.0, ball_vel.z)
+			if hv.length() > 1.0:
+				chase_dir = chase_dir.lerp(hv.normalized(), 1.0 - exp(-dt * 1.5)).normalized()
+			var speed := ball_vel.length()
+			var back := 7.0 + clampf(speed * 0.12, 0.0, 6.0)
+			var up := 2.2 + clampf(speed * 0.03, 0.0, 2.0)
+			if putting:
+				back = 2.8
+				up = 1.0
+			target_pos = ball - chase_dir * back + Vector3.UP * up
+			target_look = ball + chase_dir * (2.0 if putting else 6.0)
+			# Start close behind the golfer, then let the camera catch up.
+			follow_speed = lerpf(2.0, 3.2, clampf(flight_t / 2.0, 0.0, 1.0)) if not putting else 4.0
+		Mode.HOLED:
+			follow_speed = 1.5
+			target_pos = ball - chase_dir * 2.2 + Vector3.UP * 0.9
+			target_look = ball
+		Mode.FLYOVER:
+			fly_t += dt
+			var u := clampf(fly_t / fly_len, 0.0, 1.0)
+			u = u * u * (3.0 - 2.0 * u)
+			target_pos = _sample(fly_points, u)
+			target_look = _sample(fly_looks, u)
+			follow_speed = 6.0
+		Mode.ORBIT:
+			orbit_a += dt * 0.035
+			target_pos = orbit_center + Vector3(cos(orbit_a) * orbit_r, orbit_h, sin(orbit_a) * orbit_r)
+			target_look = orbit_center + Vector3(0, 2.0, 0)
+			follow_speed = 2.0
+
+
+## Smooth curve through the points (Catmull-Rom), u from 0 to 1.
+func _sample(pts: Array[Vector3], u: float) -> Vector3:
+	if pts.size() == 1:
+		return pts[0]
+	var f := u * (pts.size() - 1)
+	var i := clampi(int(f), 0, pts.size() - 2)
+	var t := f - i
+	var p0 := pts[maxi(i - 1, 0)]
+	var p1 := pts[i]
+	var p2 := pts[i + 1]
+	var p3 := pts[mini(i + 2, pts.size() - 1)]
+	var t2 := t * t
+	var t3 := t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)

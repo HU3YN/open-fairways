@@ -1,0 +1,55 @@
+// Trees and shrubs. Leaves are matte, glow slightly when the sun is behind
+// them and sway in the wind; bark does not move.
+// Vertex colour alpha = 1 for leaves, 0 for bark.
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+uniform vec2 wind_dir = vec2(1.0, 0.0);
+uniform float wind_strength = 0.4;
+uniform sampler2D leaf_tex : source_color, filter_linear_mipmap;
+// Leaves closer than this to the camera dissolve so the view never ends up
+// inside a dark canopy.
+uniform float near_fade = 6.0;
+
+varying float cam_dist;
+
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float leaf = COLOR.a;
+	float hfac = max(VERTEX.y, 0.0);
+	float ph = wp.x * 0.21 + wp.z * 0.17;
+	float sway = sin(TIME * 1.3 + ph) * 0.6 + sin(TIME * 2.7 + ph * 2.1) * 0.25;
+	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * (0.4 + sway) * wind_strength * 0.012 * hfac;
+	push += vec3(sin(TIME * 3.1 + VERTEX.y * 3.0 + ph), 0.0, cos(TIME * 2.5 + VERTEX.x * 3.0)) * 0.025 * leaf * wind_strength;
+	// Convert the world-space push into the instance's local space.
+	VERTEX += (inverse(mat3(MODEL_MATRIX)) * push) * (0.3 + leaf * 0.7);
+	cam_dist = length((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - CAMERA_POSITION_WORLD);
+}
+
+// Vertex colours are stored as normal (sRGB) colours, but lighting works in
+// linear space, so convert them first. Without this, leaves look pale.
+vec3 srgb_to_linear(vec3 c) {
+	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+
+void fragment() {
+	vec3 base = srgb_to_linear(COLOR.rgb);
+	// Leaf cards have UVs in 0..1; everything else has UV = -1 (solid).
+	float a = 1.0;
+	if (UV.x >= 0.0) {
+		vec4 t = texture(leaf_tex, UV);
+		base *= t.rgb;
+		a = t.a;
+	}
+	// Screen-door fade: a fixed dither pattern drops more pixels the closer
+	// the leaves are, which keeps the cheap alpha-scissor (no sorting).
+	float fade = smoothstep(near_fade * 0.4, near_fade, cam_dist);
+	float dith = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+	a *= step(dith, fade) * step(0.5, COLOR.a) + (1.0 - step(0.5, COLOR.a));
+	ALPHA = a;
+	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	ALBEDO = base;
+	ROUGHNESS = mix(0.9, 0.78, COLOR.a);
+	SPECULAR = mix(0.15, 0.25, COLOR.a);
+	BACKLIGHT = base * 0.55 * COLOR.a;
+}
