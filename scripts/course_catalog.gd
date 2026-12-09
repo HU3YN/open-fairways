@@ -12,11 +12,23 @@ extends RefCounted
 ##   d  = dogleg (-1 left .. +1 right, 0 straight)
 ##   d2 = second dogleg for S-shaped par 5s
 ##   w  = water: "" | "carry" | "front" | "side_l" | "side_r" | "creek"
-##   s  = sea (coastal course): "" | "left" | "right" | "carry"
+##   w  also "gside": water along one whole side of the green
+##   ws = which side "front"/"gside" water sits on (-1 left, +1 right)
+##   s  = sea (coastal course): "" | "left" | "right" | "carry" | "inlet"
+##        ("inlet": cliff-top par 3 carrying an ocean inlet to a far headland)
 ##   e  = elevation change from tee to green in metres (+ = uphill)
+##   g  = green template: redan | biarritz | punchbowl | stamp | island
+##   f  = hole feature: blind | cape | drivable
+##   cl = centre-line fairway bunker    x = cross bunkers at the par 5 lay-up
+## Hints for the scenery code (no effect on play):
+##   sea_wall       = true: the hole hugs the cliff edge; a low old stone wall
+##                    runs along it (HoleLayout.sea_wall_pts)
+##   flowers_behind = true: a bank of flowering shrubs behind the green
+##                    (HoleLayout.flower_bank)
 ##
 ## Theme keys are read by hole_layout.gd, hole_world.gd, landscape.gd and
 ## world_env.gd. "peaks" (optional) adds snow-capped mountains on the horizon.
+## "mow" is the fairway mowing pattern: stripes | diagonal | checker | chevron.
 
 
 static func courses() -> Array:
@@ -40,7 +52,7 @@ static func _halcyon() -> Dictionary:
 		"tagline": "Firm clifftop links: pot bunkers, blind shots, wind",
 		"seed": 1201,
 		"theme": {
-			"pots": true, "rough_sev": 1.1, "kind": "coastal",
+			"pots": true, "rough_sev": 1.1, "kind": "coastal", "mow": "stripes",
 			"base_h": 22.0, "amp": 2.0, "amp2": 0.6, "freq": 0.011, "valley": 2.0,
 			"hw": 17.0, "oob": 95.0, "waste": false,
 			"tree_types": ["cypress", "cypress", "shrub"], "tree_density": 0.22,
@@ -72,9 +84,9 @@ static func _halcyon() -> Dictionary:
 			{"n": "Spindrift", "p": 5, "y": 575, "d": 0.3, "d2": -0.25, "w": "", "s": "right", "e": 2.0},
 			{"n": "Osprey", "p": 4, "y": 458, "d": 0.35, "w": "", "s": "", "e": 3.0, "f": "blind"},
 			{"n": "Saltgrass", "p": 5, "y": 540, "d": 0.0, "w": "", "s": "left", "e": -5.0},
-			{"n": "Low Tide", "p": 3, "y": 198, "d": 0.0, "w": "", "s": "carry", "e": -6.0},
+			{"n": "Low Tide", "p": 3, "y": 198, "d": 0.0, "w": "", "s": "inlet", "e": -6.0},
 			{"n": "Shipwreck", "p": 4, "y": 425, "d": -0.25, "w": "", "s": "right", "e": 2.0},
-			{"n": "Cliff Walk", "p": 4, "y": 472, "d": 0.2, "w": "", "s": "left", "e": 4.0},
+			{"n": "Cliff Walk", "p": 4, "y": 472, "d": -0.3, "w": "", "s": "left", "e": 4.0, "sea_wall": true},
 			{"n": "Last Light", "p": 4, "y": 412, "d": -0.15, "w": "creek", "s": "", "e": 0.0},
 		],
 	}
@@ -89,7 +101,7 @@ static func _cedar() -> Dictionary:
 		"tagline": "Tree-lined doglegs, quick sloping greens, water late",
 		"seed": 3407,
 		"theme": {
-			"green_tilt": 1.35, "kind": "parkland",
+			"green_tilt": 1.35, "kind": "parkland", "mow": "checker",
 			"base_h": 30.0, "amp": 3.2, "amp2": 0.5, "freq": 0.007, "valley": 7.0,
 			"hw": 14.0, "oob": 70.0, "waste": false,
 			"tree_types": ["pine", "oak", "pine", "shrub"], "tree_density": 0.9,
@@ -118,8 +130,8 @@ static func _cedar() -> Dictionary:
 			{"n": "Mill Pond", "p": 4, "y": 460, "d": -0.4, "w": "", "s": "", "e": -4.0},
 			{"n": "Cedar Gate", "p": 4, "y": 495, "d": -0.45, "w": "", "s": "", "e": -12.0},
 			{"n": "Bramble", "p": 4, "y": 505, "d": -0.2, "w": "front", "s": "", "e": -6.0},
-			{"n": "Kingfisher", "p": 3, "y": 155, "d": 0.0, "w": "carry", "s": "", "e": -2.0},
-			{"n": "Hollow Run", "p": 5, "y": 510, "d": -0.45, "w": "front", "s": "", "e": -4.0},
+			{"n": "Kingfisher", "p": 3, "y": 155, "d": 0.0, "w": "creek", "s": "", "e": -2.0, "flowers_behind": true},
+			{"n": "Hollow Run", "p": 5, "y": 510, "d": -0.45, "w": "front", "ws": 1, "s": "", "e": -4.0},
 			{"n": "Copper Beech", "p": 4, "y": 440, "d": 0.15, "w": "", "s": "", "e": 3.0},
 			{"n": "Willow Bend", "p": 5, "y": 540, "d": 0.1, "w": "front", "s": "", "e": -3.0},
 			{"n": "Lookout", "p": 3, "y": 170, "d": 0.0, "w": "carry", "s": "", "e": -8.0},
@@ -138,7 +150,7 @@ static func _sunstone() -> Dictionary:
 		"tagline": "Narrow fairways and punishing rough among red rock",
 		"seed": 5813,
 		"theme": {
-			"rough_sev": 1.45, "kind": "desert",
+			"rough_sev": 1.45, "kind": "desert", "mow": "diagonal",
 			"base_h": 25.0, "amp": 2.4, "amp2": 0.7, "freq": 0.009, "valley": 3.0,
 			"hw": 12.5, "oob": 75.0, "waste": true,
 			"tree_types": ["desert_tree", "cactus", "dry_shrub", "dry_shrub"], "tree_density": 0.35,
@@ -187,7 +199,7 @@ static func _ironwood() -> Dictionary:
 		"tagline": "Long par 4s, mountain pines and an island par 3",
 		"seed": 7741,
 		"theme": {
-			"rough_sev": 1.2, "kind": "parkland", "peaks": true,
+			"rough_sev": 1.2, "kind": "parkland", "peaks": true, "mow": "chevron",
 			"base_h": 34.0, "amp": 4.2, "amp2": 0.7, "freq": 0.0075, "valley": 10.0,
 			"hw": 15.0, "oob": 72.0, "waste": false,
 			"tree_types": ["pine", "pine", "oak", "pine", "shrub"], "tree_density": 0.95,
@@ -210,7 +222,7 @@ static func _ironwood() -> Dictionary:
 			{"n": "Bear Creek", "p": 5, "y": 590, "d": 0.25, "d2": -0.3, "w": "creek", "s": "", "e": -6.0},
 			{"n": "Larkspur", "p": 3, "y": 215, "d": 0.0, "w": "carry", "s": "", "e": -12.0},
 			{"n": "Granite Knob", "p": 4, "y": 470, "d": 0.3, "w": "", "s": "", "e": 11.0},
-			{"n": "Snowmelt", "p": 4, "y": 310, "d": -0.25, "w": "front", "s": "", "e": -3.0, "f": "drivable"},
+			{"n": "Snowmelt", "p": 4, "y": 310, "d": -0.25, "w": "gside", "ws": 1, "s": "", "e": -3.0, "f": "drivable"},
 			{"n": "High Meadow", "p": 3, "y": 245, "d": 0.0, "w": "", "s": "", "e": -16.0},
 			{"n": "Elk Run", "p": 5, "y": 600, "d": -0.3, "w": "", "s": "", "e": 6.0},
 			{"n": "Lodgepole", "p": 4, "y": 490, "d": 0.2, "w": "", "s": "", "e": -8.0},

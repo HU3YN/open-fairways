@@ -389,6 +389,214 @@ def sprinkler():
     return lathe("Sprinkler", p, segments=40, angle_deg=50.0)
 
 
+# ---------------------------------------------------------------------------
+# 7. Tee signs. The face (hole map, number, par and yardages) is added in the
+#    game on a flat panel, so only the plinth is modelled here. The panel is
+#    the "Panel" material, centred at SIGN_FACE (Blender X, Y, Z) and tilted
+#    back by SIGN_TILT degrees from upright, facing -Y (Godot +Z).
+#    Keep these numbers in step with props.gd (SIGN_FACE_*).
+# ---------------------------------------------------------------------------
+
+SIGN_TILT = 32.0
+SIGN_FACE = (0.0, -0.005, 0.86)   # centre of the face, metres
+SIGN_W, SIGN_H = 0.56, 0.42
+
+
+def _face_panel(name, mat="Panel", inset=0.004, grow=0.04):
+    """The flat face panel: a thin rounded slab lying on the sloped top."""
+    t = math.radians(SIGN_TILT)
+    p = rbox(name, SIGN_W + grow, 0.012 if grow < 0.06 else 0.03, SIGN_H + grow, loc=(0, 0, 0), bevel=0.004 if grow < 0.06 else 0.01, segs=2, mat=mat)
+    # Stand it on edge, tilt it back, then move it to the face centre (a hair
+    # behind the face so the game's picture sits just in front of it).
+    p.rotation_euler = (-t, 0.0, 0.0)
+    nx, ny, nz = 0.0, -math.cos(t), math.sin(t)     # face normal (front, up)
+    p.location = (SIGN_FACE[0] - nx * (0.006 + inset), SIGN_FACE[1] - ny * (0.006 + inset), SIGN_FACE[2] - nz * (0.006 + inset))
+    bpy.ops.object.select_all(action="DESELECT")
+    p.select_set(True)
+    bpy.context.view_layer.objects.active = p
+    bpy.ops.object.transform_apply(location=True, rotation=True)
+    p.select_set(False)
+    return p
+
+
+def tee_sign_stone():
+    """A rough-dressed stone block with a sloping top and a dark face panel."""
+    parts = []
+    t = math.radians(SIGN_TILT)
+    depth = 0.34
+    # Simple, robust shape: a block 0.66 wide whose top follows the face plane.
+    blk = rbox("TS_block", 0.66, depth, 1.2, loc=(0, 0, 0.6), bevel=0.03, segs=3, mat="Stone")
+    bm = bmesh.new()
+    bm.from_mesh(blk.data)
+    n = (0.0, -math.cos(t), math.sin(t))
+    for v in bm.verts:
+        if v.co.z > 0.5:
+            # Project onto the face plane (offset 0.012 behind the face).
+            d = ((v.co.x - SIGN_FACE[0]) * n[0] + (v.co.y - SIGN_FACE[1]) * n[1] + (v.co.z - SIGN_FACE[2]) * n[2]) + 0.014
+            # Move straight down so the top lies on the plane.
+            v.co.z -= d / n[2]
+    bm.to_mesh(blk.data)
+    bm.free()
+    parts.append(blk)
+    # A slightly wider plinth course at the bottom, a little sunk.
+    parts.append(rbox("TS_foot", 0.76, depth + 0.1, 0.14, loc=(0, 0, 0.04), bevel=0.025, segs=3, mat="Stone2"))
+    parts.append(_face_panel("TS_face"))
+    o = join(parts, "TeeSignStone")
+    return o
+
+
+def tee_sign_wood():
+    """Two square timber posts holding a sloped board with a frame."""
+    parts = []
+    t = math.radians(SIGN_TILT)
+    for side in (-1, 1):
+        post = rbox("TW_post", 0.1, 0.1, 1.0, loc=(side * 0.27, 0.06, 0.42), bevel=0.012, segs=3, mat="Wood")
+        bm = bmesh.new()
+        bm.from_mesh(post.data)
+        n = (0.0, -math.cos(t), math.sin(t))
+        for v in bm.verts:
+            if v.co.z > 0.6:
+                d = ((v.co.x - SIGN_FACE[0]) * n[0] + (v.co.y - SIGN_FACE[1]) * n[1] + (v.co.z - SIGN_FACE[2]) * n[2]) + 0.03
+                v.co.z -= d / n[2]
+        bm.to_mesh(post.data)
+        bm.free()
+        parts.append(post)
+        parts.append(rbox("TW_cap", 0.14, 0.14, 0.05, loc=(side * 0.27, 0.06, 0.0), bevel=0.01, segs=2, mat="Iron"))
+    # Board frame behind the panel.
+    parts.append(_face_panel("TW_frame", mat="Wood", inset=0.02, grow=0.1))
+    parts.append(_face_panel("TW_face"))
+    return join(parts, "TeeSignWood")
+
+
+# ---------------------------------------------------------------------------
+# 8. Tee-box furniture: a litter bin and a divot box with a sand bottle.
+# ---------------------------------------------------------------------------
+
+def bin_():
+    parts = []
+    # A round slatted bin: painted body with vertical grooves, dark lid.
+    R, H = 0.22, 0.72
+    prof = [(0.0, 0.0, "Dark"), (R * 0.92, 0.0, "Dark"), (R * 0.95, 0.03, "Paint")]
+    prof += [(R, 0.06, "Paint"), (R, H - 0.06, "Paint"), (R + 0.012, H - 0.05, "Dark"),
+             (R + 0.012, H - 0.02, "Dark")]
+    prof += arc(0.0, H - 0.02, R + 0.012, 0.06, 0, 90, 5, "Dark")
+    prof[-1] = (0.0, H + 0.04, "Dark")
+    body = lathe("BIN_body", prof, segments=40, angle_deg=40.0)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    for v in bm.verts:
+        r = math.hypot(v.co.x, v.co.y)
+        if 0.07 < v.co.z < H - 0.07 and r > R * 0.98:
+            a = math.atan2(v.co.y, v.co.x)
+            k = 0.985 + 0.015 * (1.0 if math.cos(a * 20.0) > 0.0 else -1.0)
+            v.co.x *= k
+            v.co.y *= k
+    bm.to_mesh(body.data)
+    bm.free()
+    parts.append(body)
+    # The opening in the lid (dark slot facing the front).
+    parts.append(rbox("BIN_slot", 0.2, 0.05, 0.07, loc=(0, -R + 0.01, H - 0.035), bevel=0.01, segs=2, mat="Iron"))
+    return join(parts, "Bin")
+
+
+def divot_box():
+    """A seed-and-sand box on a post, with a sand bottle in a ring holder."""
+    parts = []
+    parts.append(rbox("DB_post", 0.06, 0.06, 0.82, loc=(0, 0.02, 0.41), bevel=0.008, segs=2, mat="Iron"))
+    box = rbox("DB_box", 0.34, 0.22, 0.2, loc=(0, 0.0, 0.84), bevel=0.012, segs=3, mat="Paint")
+    parts.append(box)
+    # Hinged lid, a touch darker, and a scoop handle.
+    parts.append(rbox("DB_lid", 0.36, 0.24, 0.03, loc=(0, 0.0, 0.955), bevel=0.01, segs=2, mat="Dark", rot=(-4, 0, 0)))
+    parts.append(rbox("DB_handle", 0.1, 0.02, 0.02, loc=(0, -0.12, 0.93), bevel=0.006, segs=2, mat="Metal"))
+    # Bottle holder ring on the side and the bottle in it.
+    parts.append(lathe("DB_ring", [(0.042, 0.58, "Metal"), (0.046, 0.585, "Metal"), (0.046, 0.6, "Metal"),
+                                    (0.042, 0.605, "Metal"), (0.042, 0.58, "Metal")], segments=24))
+    bottle = [(0.0, 0.5, "Bottle"), (0.036, 0.5, "Bottle")]
+    bottle += arc(0.032, 0.505, 0.006, 0.006, -90, 0, 2, "Bottle")
+    bottle += [(0.038, 0.72, "Bottle")]
+    bottle += arc(0.012, 0.72, 0.026, 0.03, 0, 90, 4, "Bottle")
+    bottle += [(0.012, 0.77, "Dark"), (0.014, 0.775, "Dark"), (0.014, 0.8, "Dark"), (0.0, 0.8, "Dark")]
+    b = lathe("DB_bottle", bottle, segments=24, angle_deg=45.0)
+    parts.append(b)
+    # The ring and bottle hang off the post's right side (+X).
+    for o in parts[-2:]:
+        o.location = (0.09, 0.02, 0.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.transform_apply(location=True)
+    parts.append(rbox("DB_arm", 0.06, 0.02, 0.02, loc=(0.045, 0.02, 0.59), bevel=0.005, segs=2, mat="Metal"))
+    return join(parts, "DivotBox")
+
+
+# ---------------------------------------------------------------------------
+# 9. Bunker rake, lying flat. Handle along -Y (Godot +Z points to the head),
+#    so turning the prop's +Z toward the sand puts the head in the bunker.
+#    1.6 m long; the head is 0.5 m wide with short teeth.
+# ---------------------------------------------------------------------------
+
+def rake():
+    parts = []
+    L = 1.55
+    r = 0.014
+    handle = cyl("RK_handle", r, -L * 0.5, L * 0.5, "Paint", segments=12)
+    handle.rotation_euler = (math.radians(90), 0, 0)
+    handle.location = (0, 0.0, r + 0.022)
+    bpy.ops.object.select_all(action="DESELECT")
+    handle.select_set(True)
+    bpy.context.view_layer.objects.active = handle
+    bpy.ops.object.transform_apply(location=True, rotation=True)
+    parts.append(handle)
+    hy = -L * 0.5 - 0.02
+    parts.append(rbox("RK_head", 0.5, 0.03, 0.025, loc=(0, hy, 0.03), bevel=0.005, segs=2, mat="Dark"))
+    for i in range(14):
+        x = -0.235 + i * 0.47 / 13.0
+        parts.append(rbox("RK_tooth%d" % i, 0.008, 0.008, 0.04, loc=(x, hy - 0.006, 0.012), bevel=0.0, segs=1, mat="Dark", rot=(20, 0, 0)))
+    parts.append(rbox("RK_grip", 0.032, 0.14, 0.032, loc=(0, L * 0.5 - 0.07, r + 0.022), bevel=0.01, segs=2, mat="Dark"))
+    return join(parts, "Rake")
+
+
+# ---------------------------------------------------------------------------
+# 10. Course stake (hazard / out-of-bounds): a round post with a dark tip,
+#     0.75 m above the ground. Painted at runtime (red, yellow, white).
+# ---------------------------------------------------------------------------
+
+def stake():
+    p = [(0.0, -0.05, "Paint"), (0.02, -0.05, "Paint"), (0.02, 0.66, "Paint"),
+         (0.0205, 0.66, "Dark"), (0.0205, 0.72, "Dark")]
+    p += arc(0.0, 0.72, 0.0205, 0.025, 0, 90, 3, "Dark")
+    p[-1] = (0.0, 0.745, "Dark")
+    return lathe("Stake", p, segments=10, angle_deg=50.0)
+
+
+# ---------------------------------------------------------------------------
+# 11. Small signs: a cart path sign on a post (text added in the game, on a
+#     plate facing -Y / Godot +Z) and a flat ground plate for yardages.
+# ---------------------------------------------------------------------------
+
+def cart_sign():
+    parts = []
+    parts.append(rbox("CS_post", 0.05, 0.05, 0.62, loc=(0, 0.01, 0.31), bevel=0.008, segs=2, mat="Iron"))
+    parts.append(rbox("CS_plate", 0.42, 0.02, 0.24, loc=(0, -0.012, 0.6), bevel=0.01, segs=3, mat="Panel"))
+    parts.append(rbox("CS_rim", 0.44, 0.014, 0.26, loc=(0, -0.003, 0.6), bevel=0.01, segs=3, mat="White"))
+    return join(parts, "CartSign")
+
+
+def ground_plate():
+    """A 26 cm round plate set flush in the turf: painted ring, dark centre
+    (the number is drawn on it in the game)."""
+    p = [(0.0, -0.01, "Plate"), (0.13, -0.01, "Paint"), (0.13, 0.006, "Paint"),
+         (0.126, 0.01, "Paint"), (0.108, 0.01, "Paint"), (0.104, 0.008, "Plate"),
+         (0.0, 0.008, "Plate")]
+    o = lathe("GroundPlate", p, segments=40, angle_deg=50.0)
+    return o
+
+
+MAT["Stone"] = material("Stone", (0.55, 0.52, 0.47), 0.0, 0.85)
+MAT["Stone2"] = material("Stone2", (0.42, 0.4, 0.37), 0.0, 0.9)
+MAT["Panel"] = material("Panel", (0.05, 0.08, 0.06), 0.0, 0.5)
+MAT["Bottle"] = material("Bottle", (0.85, 0.85, 0.8), 0.0, 0.3)
+
 tee_marker()
 flagstick()
 cup()
@@ -396,6 +604,14 @@ yardage_post()
 bench()
 ball_washer()
 sprinkler()
+tee_sign_stone()
+tee_sign_wood()
+bin_()
+divot_box()
+rake()
+stake()
+cart_sign()
+ground_plate()
 
 # Report triangle counts so they can be kept modest.
 for ob in bpy.data.objects:

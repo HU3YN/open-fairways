@@ -106,7 +106,7 @@ func read_putt(w: HoleWorld, pos: Vector3, lie: int) -> Dictionary:
 	var best := {"club": Clubs.PUTTER, "power": dist / Clubs.PUTT_RANGES[rr] * 1.05, "dir": base, "range": rr}
 	var best_d := 1e9
 	for a in range(-8, 9):
-		for k in [1.0, 1.08, 1.16, 0.94]:
+		for k in [1.0, 1.08, 1.16, 0.94, 1.3, 1.5, 1.8]:   # the stronger ones climb tiers
 			var dir := base.rotated(deg_to_rad(a * 1.2))
 			var pw := clampf(dist / Clubs.PUTT_RANGES[rr] * k, 0.02, 1.0)
 			var sp := ShotMaker.params(Clubs.PUTTER, pw, lie, 0, 0.0, rr)

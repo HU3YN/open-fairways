@@ -56,7 +56,11 @@ var end_title: Label
 var end_sub: Label
 var end_card: ScorecardView
 var end_buttons: HBoxContainer
+var end_stats: RoundStatsView
+var end_stats_panel: PanelContainer
 var play_ui: Control
+var intro_card: HoleIntroCard
+var shot_strip: ShotStrip
 
 
 func _ready() -> void:
@@ -87,6 +91,8 @@ func _ready() -> void:
 	_build_pin_label()
 	_build_toast()
 	_build_hint()
+	_build_shot_strip()
+	_build_intro_card()
 	_build_help()
 	_build_scorecard()
 	_build_pause()
@@ -429,6 +435,12 @@ func _build_end() -> void:
 	end_card = ScorecardView.new()
 	end_card.hud = self
 	p.add_child(end_card)
+	end_stats_panel = panel(Color(0.05, 0.06, 0.065, 0.94), 8, 22, true)
+	v.add_child(end_stats_panel)
+	end_stats = RoundStatsView.new()
+	end_stats.hud = self
+	end_stats_panel.add_child(end_stats)
+	end_stats_panel.visible = false
 	end_buttons = HBoxContainer.new()
 	end_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	end_buttons.add_theme_constant_override("separation", 16)
@@ -563,11 +575,49 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 		end_card.data = data
 		end_card.update_size()
 		end_card.queue_redraw()
+		end_stats.show_stats(data.get("stats", {}))
+		end_stats_panel.visible = end_stats.visible
 		(end_buttons.get_child(0) as Button).grab_focus()
 
 
 func show_play(on: bool) -> void:
 	play_ui.visible = on
+
+
+func _build_shot_strip() -> void:
+	shot_strip = ShotStrip.new()
+	shot_strip.hud = self
+	shot_strip.anchor_left = 0.5
+	shot_strip.anchor_right = 0.5
+	shot_strip.anchor_top = 1.0
+	shot_strip.anchor_bottom = 1.0
+	shot_strip.offset_left = -480
+	shot_strip.offset_right = 480
+	shot_strip.offset_top = -196
+	shot_strip.offset_bottom = -128
+	play_ui.add_child(shot_strip)
+
+
+func _build_intro_card() -> void:
+	intro_card = HoleIntroCard.new()
+	intro_card.setup(self)
+	play_ui.add_child(intro_card)
+
+
+## The broadcast-style stat line after a shot: a tag ("TEE SHOT") and
+## [label, value] pairs (CARRY 268 YDS, BALL SPEED 162 MPH ...).
+func show_shot_stats(tag: String, items: Array, dur := 5.0) -> void:
+	shot_strip.tag = tag.to_upper()
+	shot_strip.items = items
+	shot_strip.t = 0.0
+	shot_strip.dur = dur
+	shot_strip.visible = true
+	shot_strip.queue_redraw()
+
+
+func hide_shot_stats() -> void:
+	if shot_strip.visible and shot_strip.t < shot_strip.dur:
+		shot_strip.t = maxf(shot_strip.t, shot_strip.dur)
 
 
 func _process(dt: float) -> void:
@@ -580,6 +630,73 @@ func _process(dt: float) -> void:
 # ===========================================================================
 # Custom-drawn widgets
 # ===========================================================================
+
+class ShotStrip extends Control:
+	## Stat line after a shot: a gold tag, then label / value pairs. Rises in,
+	## holds, then fades.
+	var hud: Hud
+	var tag := ""
+	var items: Array = []
+	var t := 0.0
+	var dur := 5.0
+	const OUT := 0.4
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		visible = false
+
+	func _process(dt: float) -> void:
+		if not visible:
+			return
+		t += dt
+		if t > dur + OUT:
+			visible = false
+		queue_redraw()
+
+	func _draw() -> void:
+		var a_in := clampf(t / 0.35, 0.0, 1.0)
+		var a_out := 1.0 - clampf((t - dur) / OUT, 0.0, 1.0)
+		var a := minf(a_in, a_out)
+		if a <= 0.0:
+			return
+		var rise := (1.0 - (1.0 - pow(1.0 - a_in, 3.0))) * 18.0
+		var fl: Font = hud.f_cond_semi
+		var fv: Font = hud.f_cond
+		var tw := hud.f_cond.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 34.0
+		var widths: Array[float] = []
+		var total := tw
+		for it in items:
+			var w := fl.get_string_size(String(it[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+			w = maxf(w, fv.get_string_size(String(it[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x)
+			widths.append(w + 36.0)
+			total += w + 36.0
+		total += 8.0
+		var h := size.y
+		var x0 := (size.x - total) * 0.5
+		var y0 := rise
+		modulate.a = a
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.045, 0.058, 0.062, 0.9)
+		sb.set_corner_radius_all(6)
+		sb.shadow_color = Color(0, 0, 0, 0.28)
+		sb.shadow_size = 10
+		draw_style_box(sb, Rect2(x0, y0, total, h))
+		var kb := StyleBoxFlat.new()
+		kb.bg_color = ACCENT
+		kb.corner_radius_top_left = 6
+		kb.corner_radius_bottom_left = 6
+		draw_style_box(kb, Rect2(x0, y0, tw, h))
+		draw_string(fv, Vector2(x0, y0 + h * 0.5 + 9), tag, HORIZONTAL_ALIGNMENT_CENTER, tw, 24, Color(0.08, 0.07, 0.04))
+		var x := x0 + tw + 18.0
+		for i in items.size():
+			var it: Array = items[i]
+			if i > 0:
+				draw_line(Vector2(x - 18.0, y0 + 14), Vector2(x - 18.0, y0 + h - 14), Color(1, 1, 1, 0.12), 1.0)
+			draw_string(fl, Vector2(x, y0 + 24), String(it[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, DIM)
+			var vc: Color = it[2] if it.size() > 2 else TEXT
+			draw_string(fv, Vector2(x, y0 + h - 12), String(it[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, vc)
+			x += widths[i]
+
 
 class WindWidget extends Control:
 	var hud: Hud

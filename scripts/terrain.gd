@@ -17,6 +17,16 @@ var origin := Vector2.ZERO  # world x/z of grid vertex (0, 0)
 var nx := 0                 # vertices along x
 var nz := 0                 # vertices along z
 var heights := PackedFloat32Array()
+var route_s := PackedFloat32Array()   # distance along the hole's route at each vertex
+var route_lat := PackedFloat32Array() # signed distance from the route (+ = right)
+
+# Per-vertex shape channels for the terrain shader (CUSTOM0), 4 floats per
+# vertex: x = bunkers the shader can't hold as uniforms (signed distance),
+# y = chipping areas, z = middle / forward tee pads, w = mowing band
+# (follows the route round doglegs). Built only for the visible meshes.
+var feat := PackedFloat32Array()
+const FEAT_FAR := HoleLayout.FAR_SDF
+const STRIPE_M := 9.0      # width of one mowing stripe
 
 # Coarse map of ground types (2 m cells) for grass placement and the minimap.
 const SURF_STEP := 2.0
@@ -32,12 +42,75 @@ func build(p_layout: HoleLayout) -> void:
 	nx = int(round(r.size.x / STEP)) + 1
 	nz = int(round(r.size.y / STEP)) + 1
 	heights.resize(nx * nz)
+	route_s.resize(nx * nz)
+	route_lat.resize(nx * nz)
 	for j in nz:
 		var z := origin.y + j * STEP
 		var row := j * nx
 		for i in nx:
 			var p := Vector2(origin.x + i * STEP, z)
 			heights[row + i] = layout.height_at(p)
+			route_s[row + i] = layout.last_route_s
+			route_lat[row + i] = layout.last_route_side
+
+
+## Fill the per-vertex shape channels (see `feat`). Shapes are stamped into
+## the grid one at a time, each only over its own small bounding box.
+func build_features() -> void:
+	var n := nx * nz
+	feat.resize(n * 4)
+	var k4 := 0
+	var kw := PI / STRIPE_M
+	# Each course mows its fairways in its own pattern (theme "mow").
+	var mow: String = layout.theme.get("mow", "stripes")
+	var mode := 0
+	match mow:
+		"diagonal":
+			mode = 1
+		"checker":
+			mode = 2
+		"chevron":
+			mode = 3
+	for k in n:
+		feat[k4] = FEAT_FAR
+		feat[k4 + 1] = FEAT_FAR
+		feat[k4 + 2] = FEAT_FAR
+		var su := route_s[k]
+		var la := route_lat[k]
+		var band: float
+		match mode:
+			1:
+				band = sin((su + la) * kw * 0.8)
+			2:
+				band = sin(su * kw) * sin(la * kw) * 1.6
+			3:
+				band = sin((su - absf(la) * 0.85) * kw)
+			_:
+				band = sin(su * kw)
+		feat[k4 + 3] = band
+		k4 += 4
+	for i in range(HoleLayout.SHADER_BUNKERS, layout.bunker_e.size()):
+		var e: Vector4 = layout.bunker_e[i]
+		_stamp(Vector2(e.x, e.y), maxf(e.z, e.w) + 3.0, 0, func(p: Vector2) -> float: return HoleLayout.ellipse_sdf(p, e, layout.bunker_a[i]))
+	for i in layout.coll_e.size():
+		var e: Vector4 = layout.coll_e[i]
+		_stamp(Vector2(e.x, e.y), maxf(e.z, e.w) + 4.0, 1, func(p: Vector2) -> float: return HoleLayout.ellipse_sdf(p, e, layout.coll_a[i]))
+	for i in range(1, layout.pad_box.size()):
+		var b: Vector4 = layout.pad_box[i]
+		_stamp(Vector2(b.x, b.y), Vector2(b.z, b.w).length() + 4.0, 2, func(p: Vector2) -> float: return HoleLayout.box_sdf(p, b, layout.pad_ang[i]))
+
+
+func _stamp(c: Vector2, r: float, ch: int, sdf: Callable) -> void:
+	var i0 := maxi(int(floor((c.x - r - origin.x) / STEP)), 0)
+	var i1 := mini(int(ceil((c.x + r - origin.x) / STEP)), nx - 1)
+	var j0 := maxi(int(floor((c.y - r - origin.y) / STEP)), 0)
+	var j1 := mini(int(ceil((c.y + r - origin.y) / STEP)), nz - 1)
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var k := (j * nx + i) * 4 + ch
+			var d: float = sdf.call(Vector2(origin.x + i * STEP, origin.y + j * STEP))
+			if d < feat[k]:
+				feat[k] = d
 
 
 func build_surface_grid() -> void:
@@ -151,6 +224,8 @@ func _smooth_normal(i: int, j: int) -> Vector3:
 ## Detailed corridor mesh, split into chunks. Each chunk has a short skirt
 ## hanging down around its edge to hide hairline gaps against the far land.
 func build_chunks() -> Array[ArrayMesh]:
+	if feat.size() != nx * nz * 4:
+		build_features()
 	var out: Array[ArrayMesh] = []
 	var ci := 0
 	while ci < nx - 1:
@@ -167,11 +242,13 @@ func build_chunks() -> Array[ArrayMesh]:
 func _chunk_mesh(ci: int, cj: int, w: int, h: int) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	var cust := PackedFloat32Array()
 	var idx := PackedInt32Array()
 	var vw := w + 1
 	var vh := h + 1
 	verts.resize(vw * vh)
 	norms.resize(vw * vh)
+	cust.resize(vw * vh * 4)
 	for j in vh:
 		for i in vw:
 			var gi := ci + i
@@ -179,6 +256,11 @@ func _chunk_mesh(ci: int, cj: int, w: int, h: int) -> ArrayMesh:
 			var k := j * vw + i
 			verts[k] = Vector3(origin.x + gi * STEP, heights[gj * nx + gi], origin.y + gj * STEP)
 			norms[k] = _smooth_normal(gi, gj)
+			var g4 := (gj * nx + gi) * 4
+			cust[k * 4] = feat[g4]
+			cust[k * 4 + 1] = feat[g4 + 1]
+			cust[k * 4 + 2] = feat[g4 + 2]
+			cust[k * 4 + 3] = feat[g4 + 3]
 	idx.resize(w * h * 6)
 	var n := 0
 	for j in h:
@@ -210,9 +292,11 @@ func _chunk_mesh(ci: int, cj: int, w: int, h: int) -> ArrayMesh:
 		for p in loop:
 			verts.append(p)
 			norms.append(Vector3.UP)
+			cust.append_array([FEAT_FAR, FEAT_FAR, FEAT_FAR, 0.0])
 		for p in loop:
 			verts.append(p - Vector3(0, 2.5, 0))
 			norms.append(Vector3.UP)
+			cust.append_array([FEAT_FAR, FEAT_FAR, FEAT_FAR, 0.0])
 		for k in cnt - 1:
 			var t0 := base + k
 			var t1 := base + k + 1
@@ -223,10 +307,14 @@ func _chunk_mesh(ci: int, cj: int, w: int, h: int) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_CUSTOM0] = cust
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, CUSTOM_FLAGS)
 	return mesh
+
+
+const CUSTOM_FLAGS := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
 
 func _edge(si: int, sj: int, count: int, step_j: int, step_i: int, _axis: int, reverse := false) -> Array:
@@ -273,8 +361,14 @@ func build_outer_mesh() -> ArrayMesh:
 			hs[j * n + i] = hh
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	var cust := PackedFloat32Array()
 	verts.resize(n * n)
 	norms.resize(n * n)
+	cust.resize(n * n * 4)
+	for k in n * n:
+		cust[k * 4] = FEAT_FAR
+		cust[k * 4 + 1] = FEAT_FAR
+		cust[k * 4 + 2] = FEAT_FAR
 	for j in n:
 		for i in n:
 			var k := j * n + i
@@ -312,7 +406,8 @@ func build_outer_mesh() -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_CUSTOM0] = cust
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, CUSTOM_FLAGS)
 	return mesh
