@@ -10,6 +10,8 @@ var ball_mesh: MeshInstance3D
 var tracer: MeshInstance3D
 var tracer_mesh := ImmediateMesh.new()
 var tracer_pts := PackedVector3Array()
+var tracer_head := Vector3.ZERO   # round 9: the line always reaches the ball
+var _has_head := false
 var arc: MeshInstance3D
 var arc_mesh := ImmediateMesh.new()
 var arc_pts := PackedVector3Array()
@@ -85,10 +87,13 @@ func set_ball(p: Vector3) -> void:
 
 func clear_tracer() -> void:
 	tracer_pts.clear()
+	_has_head = false
 	tracer_alpha = 1.0
 
 
 func add_tracer_point(p: Vector3) -> void:
+	tracer_head = p
+	_has_head = true
 	if tracer_pts.is_empty() or tracer_pts[-1].distance_to(p) > 0.6:
 		tracer_pts.append(p)
 
@@ -118,8 +123,13 @@ func _process(dt: float) -> void:
 	var cam := camera.global_position
 	# Tracer: a fading ribbon, wider when far so it stays visible.
 	tracer_mesh.clear_surfaces()
-	if tracer_pts.size() >= 2 and tracer_alpha > 0.01:
-		_ribbon(tracer_mesh, tracer_pts, cam, 0.0035, Color(1.0, 0.96, 0.86, 0.85 * tracer_alpha), true, false)
+	if tracer_alpha > 0.01 and tracer_pts.size() >= 1:
+		var tp := tracer_pts
+		if _has_head and tp[-1].distance_squared_to(tracer_head) > 1e-6:
+			tp = tracer_pts.duplicate()
+			tp.append(tracer_head)
+		if tp.size() >= 2:
+			_ribbon(tracer_mesh, tp, cam, 0.0035, Color(1.0, 0.96, 0.86, 0.85 * tracer_alpha), true, false)
 	arc_mesh.clear_surfaces()
 	if show_arc and arc_pts.size() >= 2:
 		_ribbon(arc_mesh, arc_pts, cam, 0.0028, Color(1, 1, 1, 0.75), false, true)

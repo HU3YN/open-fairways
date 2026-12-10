@@ -58,6 +58,8 @@ var last_safe := Vector3.ZERO     # last spot on the ground inside bounds
 var last_dry := Vector3.ZERO      # last spot over dry land (for water drops)
 var start_pos := Vector3.ZERO
 var use_trees := true
+var _dry_k := 0
+var step_dt := DT                  # previews may use a coarser step
 var events: Array = []            # [{type, pos, surface}] for sounds and messages
 var _surf_cache_pos := Vector2(1e9, 1e9)
 
@@ -112,7 +114,7 @@ func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backsp
 func step(dt: float) -> void:
 	var t := 0.0
 	while t < dt - 1e-6 and (state == State.FLYING or state == State.ROLLING):
-		var h := minf(DT, dt - t)
+		var h := minf(step_dt, dt - t)
 		if state == State.FLYING:
 			_fly(h)
 		else:
@@ -154,8 +156,15 @@ func _fly(h: float) -> void:
 	if pos.y <= g:
 		pos.y = g
 		_land()
-	elif surface_at(pos) != HoleLayout.Surf.WATER:
-		last_dry = pos
+	else:
+		# Round 9: the surface lookup is costly, and it only keeps track of
+		# the last spot over dry land (for water drops), so check it every
+		# eighth step (about 3 cm of flight time) instead of every step.
+		_dry_k += 1
+		if _dry_k >= 8:
+			_dry_k = 0
+			if surface_at(pos) != HoleLayout.Surf.WATER:
+				last_dry = pos
 	if pos.y < -60.0 or flight_time > 25.0:
 		state = State.OOB
 		events.append({"type": "oob", "pos": pos})
@@ -299,6 +308,7 @@ func _check_cup() -> void:
 static func predict(p_world: HoleWorld, from: Vector3, dir: Vector2, speed: float, launch_deg: float, backspin: float, side_spin: float, p_wind := Vector3.ZERO, max_roll := 12.0) -> Dictionary:
 	var b := BallPhysics.new(p_world)
 	b.use_trees = false
+	b.step_dt = DT * 2.0   # round 9: previews use a coarser step (within 0.3 m, 2.5x faster)
 	b.wind = p_wind
 	b.launch(from, dir, speed, launch_deg, backspin, side_spin)
 	var pts := PackedVector3Array()

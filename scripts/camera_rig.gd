@@ -15,6 +15,11 @@ var target_pos := Vector3.ZERO
 var target_look := Vector3.ZERO
 var look := Vector3.ZERO
 var follow_speed := 4.0
+# Round 9: the camera rides a critically damped spring instead of a plain
+# lag, so it eases in and out of every move (no sudden starts when the
+# ball is struck or the shot changes) and never overshoots.
+var _pos_vel := Vector3.ZERO
+var _look_vel := Vector3.ZERO
 
 # Aim
 var ball := Vector3.ZERO
@@ -45,6 +50,9 @@ var orbit_look_side := 0.0   # look this far to the camera's left, so the centre
 
 
 func _ready() -> void:
+	# Move after everything else each frame, so the camera always frames
+	# where the ball and golfer are now, not where they were.
+	process_priority = 100
 	fov = 52.0
 	near = 0.05
 	far = 7000.0
@@ -54,6 +62,8 @@ func snap() -> void:
 	_update_targets(0.0)
 	global_position = target_pos
 	look = target_look
+	_pos_vel = Vector3.ZERO
+	_look_vel = Vector3.ZERO
 	_look()
 
 
@@ -85,11 +95,30 @@ func flyover_done() -> bool:
 
 func _process(dt: float) -> void:
 	_update_targets(dt)
-	var k := 1.0 - exp(-dt * follow_speed)
-	global_position = global_position.lerp(target_pos, k)
-	look = look.lerp(target_look, 1.0 - exp(-dt * follow_speed * 1.6))
+	# A long frame (a hitch) shouldn't throw the camera: cap the step.
+	var h := minf(dt, 0.05)
+	var r := _damp(global_position, target_pos, _pos_vel, 1.0 / follow_speed, h)
+	global_position = r[0]
+	_pos_vel = r[1]
+	r = _damp(look, target_look, _look_vel, 1.0 / (follow_speed * 1.6), h)
+	look = r[0]
+	_look_vel = r[1]
 	_keep_above_ground()
 	_look()
+
+
+## Critically damped spring toward `target` (the usual smooth-damp form).
+## Returns [new position, new velocity]. `t` is roughly the time to settle.
+static func _damp(cur: Vector3, target: Vector3, vel: Vector3, t: float, dt: float) -> Array:
+	t = maxf(t, 0.0001)
+	var omega := 2.0 / t
+	var x := omega * dt
+	var e := 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+	var change := cur - target
+	var tmp := (vel + omega * change) * dt
+	var nvel := (vel - omega * tmp) * e
+	var npos := target + (change + tmp) * e
+	return [npos, nvel]
 
 
 func _look() -> void:
@@ -104,6 +133,7 @@ func _keep_above_ground() -> void:
 	var min_h := 0.6 if mode == Mode.AIM else 1.2
 	if global_position.y < g + min_h:
 		global_position.y = g + min_h
+		_pos_vel.y = maxf(_pos_vel.y, 0.0)
 
 
 func _update_targets(dt: float) -> void:

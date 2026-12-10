@@ -683,8 +683,10 @@ func _update_focus(dt: float) -> void:
 		var tg: float = target[g]
 		if absf(a - tg) > 0.001:
 			# Fade out quickly, fade back in a little slower.
-			var rate := 5.0 if tg < a else 3.0
-			_focus_a[g] = move_toward(a, tg, rate * dt)
+			# Round 9: eased (fast start, soft landing) rather than linear.
+			var rate := 9.0 if tg < a else 5.5
+			var na := lerpf(a, tg, 1.0 - exp(-rate * dt))
+			_focus_a[g] = tg if absf(na - tg) < 0.004 else na
 			changed = true
 	if changed:
 		_apply_focus()
@@ -820,8 +822,14 @@ class SwingMeter extends Control:
 	const BOTTOM_PAD := 18.0
 	const CX := 62.0         # centre of the bar
 	const W := 30.0          # bar width
+	var _pulse := 0.0        # round 9: a short flash when a click lands
 
-	func _process(_dt: float) -> void:
+	## A quick flash on the bar, so every click is seen as well as heard.
+	func pulse() -> void:
+		_pulse = 1.0
+
+	func _process(dt: float) -> void:
+		_pulse = maxf(0.0, _pulse - dt * 3.2)
 		queue_redraw()
 
 	func bar_y(v: float) -> float:
@@ -869,6 +877,9 @@ class SwingMeter extends Control:
 				var col := Color(0.92, 0.94, 0.9).lerp(Hud.ACCENT, t1)
 				draw_rect(Rect2(x0 + 3, ya, W - 6, yb - ya), Color(col, 0.92))
 			if locked_power >= 0.0:
+				if _pulse > 0.0:
+					var e := _pulse * _pulse
+					draw_rect(Rect2(x0 - 6 - 10 * e, yp - 2 - 6 * e, W + 12 + 20 * e, 4 + 12 * e), Color(Hud.ACCENT, 0.45 * e))
 				draw_line(Vector2(x0 - 6, yp), Vector2(x0 + W + 6, yp), Hud.ACCENT, 3.0)
 		# The sweet spot: a gold band with the line through it.
 		var zy0 := bar_y(ZONE)
