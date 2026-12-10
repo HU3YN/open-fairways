@@ -419,9 +419,16 @@ func _process(dt: float) -> void:
 	vis.set_ball(ball_pos if state != S.FLIGHT else ball.pos)
 
 
+## Round 8: marshals raise QUIET signs while the player sets up.
+func _crowd_quiet(on: bool) -> void:
+	if gallery and is_instance_valid(gallery) and gallery.has_method("set_quiet"):
+		gallery.call("set_quiet", on)
+
+
 func _enter_aim() -> void:
 	_set_state(S.AIM)
 	hud.set_focus(Hud.Focus.FULL)
+	_crowd_quiet(true)
 	vis.tracer_alpha = 0.0
 	cam.mode = CameraRig.Mode.AIM
 	cam.set_aim(ball_pos, aim_dir, club == Clubs.PUTTER)
@@ -654,6 +661,7 @@ func _on_impact() -> void:
 	hud.minimap.show_land = false
 	_update_score_label()
 	hud.set_focus(Hud.Focus.FLIGHT, 0.7)
+	_crowd_quiet(false)
 	hud.hint("")
 	_set_state(S.FLIGHT)
 	last_bounce_sound = 0.0
