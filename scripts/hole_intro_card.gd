@@ -77,6 +77,12 @@ func present(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool
 	queue_redraw()
 
 
+## Fades the HUD minimap panel (which sits under the card) to alpha a.
+func _fade_minimap(a: float) -> void:
+	if hud and hud.minimap and hud.minimap.get_parent() is CanvasItem:
+		(hud.minimap.get_parent() as CanvasItem).modulate.a = a
+
+
 ## Slide away (if showing).
 func dismiss() -> void:
 	if visible and not leaving:
@@ -97,11 +103,14 @@ func _process(dt: float) -> void:
 		k = k * k
 		if out_t >= OUT_TIME:
 			visible = false
+			_fade_minimap(1.0)
 			return
 	else:
 		var u := clampf(t / IN_TIME, 0.0, 1.0)
 		k = pow(1.0 - u, 3.0)   # ease out
 	modulate.a = 1.0 - k
+	# The card carries its own hole map, so the minimap under it steps aside.
+	_fade_minimap(k)
 	# Slide in from (and out to) the right edge.
 	slide_px = k * (size.x * 0.5 + 40.0)
 	queue_redraw()

@@ -7,7 +7,7 @@ based on real carry distances.
 Everything is made from scratch for this project: the courses, the golfer,
 the trees, the sounds and the menus. Nothing is copied from another game.
 
-![Open Fairways](screenshots/round6/golden_hour_sun_shafts.png)
+![Open Fairways](screenshots/round7/island_green_par3.png)
 
 ## Download and play
 
