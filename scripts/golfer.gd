@@ -410,6 +410,8 @@ func address() -> void:
 
 func begin_backswing() -> void:
 	phase = Phase.BACKSWING
+	_alpha_v = 0.0
+	_beta_v = 0.0
 	impact_sent = false
 	# The idle motion stops now; idle_w fades out over a few frames so the
 	# head and club do not jump.
@@ -474,6 +476,20 @@ func debug_advance(dt: float) -> void:
 	_tick(dt)
 
 
+var _alpha_v := 0.0
+var _beta_v := 0.0
+
+
+## Critically damped spring for one number. Returns (new value, new speed).
+static func _damp_f(cur: float, target: float, vel: float, smooth: float, dt: float) -> Vector2:
+	var omega := 2.0 / maxf(smooth, 0.0001)
+	var x := omega * dt
+	var e := 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+	var change := cur - target
+	var tmp := (vel + omega * change) * dt
+	return Vector2(target + (change + tmp) * e, (vel - omega * tmp) * e)
+
+
 func _process(dt: float) -> void:
 	if frozen:
 		return
@@ -496,8 +512,14 @@ func _tick(dt: float) -> void:
 		Phase.BACKSWING:
 			var a_target := power * top_alpha()
 			var b_target := 0.0 if is_putter else deg_to_rad(120.0) * smoothstep(0.15, 0.85, power)
-			alpha = lerpf(alpha, a_target, 1.0 - exp(-dt * 14.0))
-			beta = lerpf(beta, b_target, 1.0 - exp(-dt * 11.0))
+			# Round 9: springs instead of a plain lag, so the club eases in
+			# and out when the power marker turns at the top or bottom.
+			var ra := _damp_f(alpha, a_target, _alpha_v, 0.11, dt)
+			alpha = ra.x
+			_alpha_v = ra.y
+			var rb := _damp_f(beta, b_target, _beta_v, 0.13, dt)
+			beta = rb.x
+			_beta_v = rb.y
 		Phase.DOWNSWING:
 			var dur := 0.3 if is_putter else 0.26
 			t += dt / dur

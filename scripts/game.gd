@@ -78,6 +78,19 @@ var fast_forward := false
 var rmb_drag := false
 var hole_rng := RandomNumberGenerator.new()
 
+# Round 9: swing clicks are read as input events, not polled once a frame.
+# Each press is time-stamped, so the power and accuracy are taken where the
+# marker was at the moment you clicked, even when the frame rate is low.
+# A second press within SWING_DEBOUNCE of the last one (a mouse that
+# chatters, or a double click) is ignored, and so are clicks that open or
+# close menus.
+const SWING_DEBOUNCE_US := 140000   # 0.14 s between accepted swing clicks
+const SWING_BUFFER_US := 150000     # a press waits this long to be used
+var _press_us := -1                 # time of the waiting press, or -1
+var _last_press_us := -10000000
+var _input_block_us := 0            # ignore swing presses before this time
+var _marker_us := 0                 # time the swing marker was last moved
+
 # Championship mode
 const GALLERY_PATH := "res://scripts/gallery.gd"
 const CADDY_PATH := "res://scripts/caddy.gd"
@@ -328,7 +341,7 @@ func _new_shot() -> void:
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
 	if champ:
 		_crowd_new_shot()
-		bcast.set_caddy(_caddy_advice())
+		_caddy_later()
 
 
 func _dist_to_pin() -> float:
@@ -382,7 +395,7 @@ func _process(dt: float) -> void:
 	state_t += dt
 	match state:
 		S.FLYOVER:
-			if cam.flyover_done() or (state_t > 0.3 and Input.is_action_just_pressed("swing")) or autoplay:
+			if cam.flyover_done() or (state_t > 0.3 and _take_press() >= 0) or autoplay:
 				_enter_aim()
 		S.AIM:
 			_aim_update(dt)
@@ -400,7 +413,7 @@ func _process(dt: float) -> void:
 			if result_wait <= 0.0:
 				_after_result()
 		S.HOLE_DONE:
-			if state_t > 4.0 or (state_t > 0.8 and Input.is_action_just_pressed("swing")) or (autoplay and state_t > 1.5):
+			if state_t > 4.0 or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
 				_next_hole()
 		S.ROUND_DONE:
 			if autoplay and waiting_next_round and state_t > 2.0:
@@ -427,6 +440,7 @@ func _crowd_quiet(on: bool) -> void:
 
 func _enter_aim() -> void:
 	_set_state(S.AIM)
+	_block_input(0.2)
 	hud.set_focus(Hud.Focus.FULL)
 	_crowd_quiet(true)
 	vis.tracer_alpha = 0.0
@@ -476,7 +490,7 @@ func _aim_update(dt: float) -> void:
 	preview_t -= dt
 	if preview_dirty and preview_t <= 0.0:
 		_update_preview()
-	if Input.is_action_just_pressed("swing") and not help_open and not scorecard_open:
+	if not help_open and not scorecard_open and _take_press() >= 0:
 		_start_backswing()
 	if autoplay and state_t > 0.6:
 		_auto_shot()
@@ -555,6 +569,7 @@ func _update_preview() -> void:
 func _start_backswing() -> void:
 	# First click: the power marker starts climbing the bar.
 	_set_state(S.BACKSWING)
+	_marker_us = Time.get_ticks_usec()
 	power = 0.0
 	power_dir = 1.0
 	hud.meter.power = 0.0
@@ -572,20 +587,33 @@ func _start_backswing() -> void:
 		cam.mode = CameraRig.Mode.AIM
 
 
+func _move_power(t: float) -> void:
+	power += power_dir * t / FILL_TIME
+	if power >= 1.0:
+		power = 2.0 - power
+		power_dir = -1.0
+	elif power <= 0.0:
+		power = -power
+		power_dir = 1.0
+	power = clampf(power, 0.0, 1.0)
+
+
 func _backswing_update(dt: float) -> void:
 	# The marker climbs to the top, then falls back to the bottom, and keeps
 	# going up and down until you click. Missing the spot you wanted just
 	# means waiting for it to come round again.
-	power += power_dir * dt / FILL_TIME
-	if power >= 1.0:
-		power = 1.0
-		power_dir = -1.0
-	elif power <= 0.0:
-		power = 0.0
-		power_dir = 1.0
+	var now := Time.get_ticks_usec()
+	var press := _take_press()
+	var clicked := false
+	if press >= 0 and state_t > 0.05:
+		# Move the marker only up to the moment of the click and lock there.
+		_move_power(clampf(float(press - _marker_us) / 1e6, 0.0, dt))
+		clicked = true
+	else:
+		_move_power(dt)
+	_marker_us = now
 	hud.meter.power = power
 	golfer.set_backswing(power)
-	var clicked := Input.is_action_just_pressed("swing") and state_t > 0.05
 	if autoplay:
 		clicked = power_dir > 0.0 and power >= _auto_target_power()
 	if clicked and power > 0.02:
@@ -595,6 +623,8 @@ func _backswing_update(dt: float) -> void:
 		needle = power
 		hud.meter.needle = needle
 		_set_state(S.RETURN)
+		sfx.play("ui_move", -10, 1.25)
+		hud.meter.pulse()
 		hud.hint("Click when the marker hits the line")
 
 
@@ -603,9 +633,16 @@ func _return_update(dt: float) -> void:
 	# Clicking above the line is early (the ball goes right), below it is
 	# late (the ball goes left). No click at all is a bad mishit.
 	var speed := NEEDLE_SPEED * (0.8 if club == Clubs.PUTTER else 1.0)
-	needle -= dt * speed * (0.75 + 0.5 * locked_power)
+	var rate := speed * (0.75 + 0.5 * locked_power)
+	var now := Time.get_ticks_usec()
+	var press := _take_press()
+	var tapped := press >= 0
+	if tapped:
+		needle -= rate * clampf(float(press - _marker_us) / 1e6, 0.0, dt)
+	else:
+		needle -= dt * rate
+	_marker_us = now
 	hud.meter.needle = needle
-	var tapped := Input.is_action_just_pressed("swing")
 	if autoplay:
 		tapped = needle <= _auto_accuracy
 	if tapped:
@@ -620,6 +657,7 @@ func _begin_downswing() -> void:
 	_set_state(S.SWING)
 	hud.meter.accuracy = accuracy
 	hud.meter.show_result = true
+	hud.meter.pulse()
 	var finish := 1.0 if locked_power > 0.6 else lerpf(0.45, 1.0, locked_power / 0.6)
 	golfer.begin_downswing(finish)
 	if club != Clubs.PUTTER and locked_power > 0.3:
@@ -642,6 +680,7 @@ func _on_impact() -> void:
 	hud.intro_card.dismiss()
 	hud.hide_shot_stats()
 	if champ:
+		_caddy_token += 1
 		bcast.set_caddy("")
 		bcast.hide_lower_third()
 		if strokes == 1 and lie == HoleLayout.Surf.TEE:
@@ -649,6 +688,8 @@ func _on_impact() -> void:
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
 	ball.launch(ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
 	_play_hit_sound()
+	if club != Clubs.PUTTER:
+		cam.impact_kick(locked_power * (1.0 if absf(accuracy) <= Hud.SwingMeter.ZONE else 0.6))
 	if absf(accuracy) <= Hud.SwingMeter.ZONE and club != Clubs.PUTTER:
 		sfx.play("perfect", -10)
 	vis.hide_aim()
@@ -933,6 +974,40 @@ func _update_wind_widget() -> void:
 # Menus and toggles
 # ---------------------------------------------------------------------------
 
+func _input(event: InputEvent) -> void:
+	if not event.is_action_pressed("swing"):
+		return
+	var now := Time.get_ticks_usec()
+	if paused or help_open or scorecard_open or now < _input_block_us:
+		return
+	if event is InputEventMouseButton:
+		# Clicks on a button (menus, results) are not swings.
+		var hov := get_viewport().gui_get_hovered_control()
+		if hov is BaseButton:
+			return
+	if now - _last_press_us < SWING_DEBOUNCE_US:
+		return
+	_last_press_us = now
+	_press_us = now
+
+
+## Takes the waiting swing press, if there is a fresh one. Returns its time
+## (microseconds) or -1.
+func _take_press() -> int:
+	if _press_us < 0:
+		return -1
+	var t := _press_us
+	_press_us = -1
+	if Time.get_ticks_usec() - t > SWING_BUFFER_US:
+		return -1
+	return t
+
+
+func _block_input(sec: float) -> void:
+	_press_us = -1
+	_input_block_us = Time.get_ticks_usec() + int(sec * 1e6)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("fullscreen"):
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
@@ -967,11 +1042,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _toggle_help(on: bool) -> void:
+	if on != help_open:
+		_block_input(0.25)
 	help_open = on
 	hud.show_help(on)
 
 
 func _open_scorecard(on: bool) -> void:
+	if on != scorecard_open:
+		_block_input(0.25)
 	scorecard_open = on
 	if on:
 		var d := _score_data()
@@ -984,6 +1063,7 @@ func _open_scorecard(on: bool) -> void:
 
 
 func _set_paused(on: bool) -> void:
+	_block_input(0.3)
 	paused = on
 	get_tree().paused = on
 	hud.show_pause(on)
@@ -1591,7 +1671,30 @@ func _flat(p: Vector3) -> float:
 	return Vector2(p.x - ball_pos.x, p.z - ball_pos.z).length()
 
 
+## Round 9: the caddie works out the advice over a few frames (it flies the
+## ball with every club), so the camera never stalls when a shot starts.
+var _caddy_token := 0
+var _work_us := 0
+
+
+func _caddy_later() -> void:
+	_caddy_token += 1
+	var tok := _caddy_token
+	bcast.set_caddy("")
+	var txt: String = await _caddy_advice()
+	if tok == _caddy_token and bcast and is_instance_valid(bcast) and state <= S.BACKSWING:
+		bcast.set_caddy(txt)
+
+
+## Lets a frame go by once this bit of work has taken about 4 ms.
+func _spread() -> void:
+	if Time.get_ticks_usec() - _work_us > 4000:
+		await get_tree().process_frame
+		_work_us = Time.get_ticks_usec()
+
+
 func _caddy_advice() -> String:
+	_work_us = Time.get_ticks_usec()
 	var dist := _dist_to_pin()
 	var from2 := Vector2(ball_pos.x, ball_pos.z)
 	var to_pin := (layout.pin - from2).normalized()
@@ -1613,6 +1716,7 @@ func _caddy_advice() -> String:
 			continue
 		longest = i
 		var c := _flat(_carry_with_wind(i, 1.0, to_pin))
+		await _spread()
 		if c >= dist * 0.97:
 			pick = i
 			pick_carry = c
@@ -1654,7 +1758,9 @@ func _caddy_advice() -> String:
 	var hi := 1.0
 	for k in 7:
 		var mid := (lo + hi) * 0.5
-		if _flat(_carry_with_wind(pick, mid, to_pin)) < dist:
+		var cm := _flat(_carry_with_wind(pick, mid, to_pin))
+		await _spread()
+		if cm < dist:
 			lo = mid
 		else:
 			hi = mid

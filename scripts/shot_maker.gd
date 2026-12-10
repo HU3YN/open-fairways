@@ -64,6 +64,7 @@ static func rotate_dir(d: Vector2, deg: float) -> Vector2:
 static func carry_point(world: HoleWorld, from: Vector3, dir: Vector2, sp: Dictionary, wind := Vector3.ZERO) -> Vector3:
 	var b := BallPhysics.new(world)
 	b.use_trees = false
+	b.step_dt = BallPhysics.DT * 2.0
 	b.wind = wind
 	b.launch(from, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
 	var t := 0.0

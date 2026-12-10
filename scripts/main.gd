@@ -21,6 +21,7 @@ extends Node3D
 ##   --menu-shot DIR      save a picture of the start menu and quit
 ##   --menu-mode M        start menu page: 0 = free play, 1 = championship
 ##   --seconds S          quit after S seconds
+##   --frametimes         print script time per frame (by game state) at quit
 
 const SETTINGS := Championship.SETTINGS   # user://settings.cfg
 
@@ -31,6 +32,8 @@ var shot_dir := ""
 var shot_t := 0.0
 var shot_n := 0
 var run_t := 0.0
+var _last_frame_us := 0
+var frame_ms := {}     # game state name -> PackedFloat32Array of script ms per frame
 
 
 func _ready() -> void:
@@ -167,7 +170,11 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 
 func _process(dt: float) -> void:
 	run_t += dt
+	if opts.has("frametimes"):
+		_record_frame()
 	if opts.has("seconds") and run_t > float(opts["seconds"]):
+		if opts.has("frametimes"):
+			_print_frame_stats()
 		get_tree().quit()
 	if shot_dir != "":
 		shot_t += dt
@@ -181,3 +188,30 @@ func _save_shot(dir: String, n: String) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var img := get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [dir, n])
+
+
+func _record_frame() -> void:
+	var st := "MENU"
+	if game and is_instance_valid(game):
+		st = Game.S.keys()[game.state]
+	if not frame_ms.has(st):
+		frame_ms[st] = PackedFloat32Array()
+	var now := Time.get_ticks_usec()
+	if _last_frame_us > 0:
+		frame_ms[st].append(float(now - _last_frame_us) / 1000.0)
+	_last_frame_us = now
+
+
+func _print_frame_stats() -> void:
+	for st in frame_ms:
+		var a: PackedFloat32Array = frame_ms[st]
+		var v := Array(a)
+		v.sort()
+		var n := v.size()
+		var tot := 0.0
+		var over := 0
+		for x in v:
+			tot += x
+			if x > 16.7:
+				over += 1
+		print("FRAMES %-10s n=%5d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f over16ms=%d" % [st, n, tot / n, v[n / 2], v[mini(n - 1, int(n * 0.95))], v[mini(n - 1, int(n * 0.99))], v[n - 1], over])
