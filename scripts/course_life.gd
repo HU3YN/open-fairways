@@ -81,8 +81,9 @@ const TERRACE := [4, 8, 12]
 const HOUSES := [3, 5, 8]
 const SPRINKLERS := [1, 2, 3]
 const TOWN := [[1, 18], [2, 26], [3, 34]]
-const BUTTERFLIES := [6, 14, 24]
-const LEAVES := [0, 36, 70]
+# Round 8: no butterflies (Huey found them distracting).
+const BUTTERFLIES := [0, 0, 0]
+const LEAVES := [0, 10, 18]
 const ANIMALS := [1, 2, 3]
 
 var world: HoleWorld

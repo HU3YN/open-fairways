@@ -26,6 +26,7 @@ var seq_events := []  # [time, callable]
 var seq_power := 0.0
 var last_pos := PackedVector3Array()
 var worst := []
+var _only: PackedStringArray = []
 
 func _init() -> void:
 	var env := Environment.new()
@@ -56,6 +57,12 @@ func _init() -> void:
 		golfer = Golfer.new()
 		root.add_child(golfer)
 		golfer.set_club(int(args[1]) if args.size() > 1 else 6)
+		if OS.get_environment("HTL") != "":
+			golfer.HAND_TWIST_L = float(OS.get_environment("HTL"))
+			golfer.HAND_TWIST_R = float(OS.get_environment("HTR"))
+			golfer.HAND_BLEND = float(OS.get_environment("HB"))
+		if OS.get_environment("ONLY") != "":
+			_only = OS.get_environment("ONLY").split(",")
 		var ball := MeshInstance3D.new()
 		var sm := SphereMesh.new()
 		sm.radius = 0.021
@@ -73,7 +80,15 @@ func _init() -> void:
 		views.append(["hands", Vector3(-0.9, 1.1, 0.9), Vector3(0.0, 0.8, 0.45), poses[0]])
 		views.append(["impact_hands", Vector3(0.55, 0.95, 1.55), Vector3(0.05, 0.72, 0.4), poses[4]])
 		views.append(["finish_foot", Vector3(0.35, 0.3, 0.9), Vector3(-0.16, 0.1, 0.0), poses[5]])
+		# Round 8: close views of the hands through the backswing.
+		views.append(["half_hands_dtl", Vector3(-1.3, 1.25, 0.2), Vector3(0.0, 1.0, 0.3), poses[1]])
+		views.append(["top_hands_dtl", Vector3(-1.3, 1.6, 0.0), Vector3(0.0, 1.45, 0.1), poses[2]])
+		views.append(["top_hands_back", Vector3(0.4, 1.7, -1.2), Vector3(0.0, 1.45, 0.1), poses[2]])
+		views.append(["top_hands_front", Vector3(0.0, 1.5, 1.4), Vector3(0.0, 1.45, 0.0), poses[2]])
+		views.append(["half_hands_front", Vector3(0.0, 1.1, 1.5), Vector3(0.0, 1.0, 0.0), poses[1]])
 		views.append(["face_pose", Vector3(0.3, 0.75, 0.95), Vector3(0.0, 1.42, 0.3), poses[0]])
+	if not _only.is_empty():
+		views = views.filter(func(v): return v[0] in _only)
 	elif args.size() > 0 and args[0] == "seq":
 		seq = true
 		golfer.frozen = true
