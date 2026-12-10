@@ -20,6 +20,13 @@ var follow_speed := 4.0
 # ball is struck or the shot changes) and never overshoots.
 var _pos_vel := Vector3.ZERO
 var _look_vel := Vector3.ZERO
+const BASE_FOV := 52.0
+var _kick := 0.0        # a small widening of the view at impact, eased back
+
+
+## A short, gentle punch of the view at impact (0..1).
+func impact_kick(strength: float) -> void:
+	_kick = clampf(strength, 0.0, 1.0)
 
 # Aim
 var ball := Vector3.ZERO
@@ -53,7 +60,7 @@ func _ready() -> void:
 	# Move after everything else each frame, so the camera always frames
 	# where the ball and golfer are now, not where they were.
 	process_priority = 100
-	fov = 52.0
+	fov = BASE_FOV
 	near = 0.05
 	far = 7000.0
 
@@ -104,6 +111,12 @@ func _process(dt: float) -> void:
 	look = r[0]
 	_look_vel = r[1]
 	_keep_above_ground()
+	if _kick > 0.0005:
+		_kick *= exp(-h * 5.0)
+		fov = BASE_FOV + 2.2 * _kick
+	elif fov != BASE_FOV:
+		_kick = 0.0
+		fov = BASE_FOV
 	_look()
 
 

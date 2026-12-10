@@ -341,7 +341,7 @@ func _new_shot() -> void:
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
 	if champ:
 		_crowd_new_shot()
-		bcast.set_caddy(_caddy_advice())
+		_caddy_later()
 
 
 func _dist_to_pin() -> float:
@@ -680,6 +680,7 @@ func _on_impact() -> void:
 	hud.intro_card.dismiss()
 	hud.hide_shot_stats()
 	if champ:
+		_caddy_token += 1
 		bcast.set_caddy("")
 		bcast.hide_lower_third()
 		if strokes == 1 and lie == HoleLayout.Surf.TEE:
@@ -687,6 +688,8 @@ func _on_impact() -> void:
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
 	ball.launch(ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
 	_play_hit_sound()
+	if club != Clubs.PUTTER:
+		cam.impact_kick(locked_power * (1.0 if absf(accuracy) <= Hud.SwingMeter.ZONE else 0.6))
 	if absf(accuracy) <= Hud.SwingMeter.ZONE and club != Clubs.PUTTER:
 		sfx.play("perfect", -10)
 	vis.hide_aim()
@@ -1668,7 +1671,30 @@ func _flat(p: Vector3) -> float:
 	return Vector2(p.x - ball_pos.x, p.z - ball_pos.z).length()
 
 
+## Round 9: the caddie works out the advice over a few frames (it flies the
+## ball with every club), so the camera never stalls when a shot starts.
+var _caddy_token := 0
+var _work_us := 0
+
+
+func _caddy_later() -> void:
+	_caddy_token += 1
+	var tok := _caddy_token
+	bcast.set_caddy("")
+	var txt: String = await _caddy_advice()
+	if tok == _caddy_token and bcast and is_instance_valid(bcast) and state <= S.BACKSWING:
+		bcast.set_caddy(txt)
+
+
+## Lets a frame go by once this bit of work has taken about 4 ms.
+func _spread() -> void:
+	if Time.get_ticks_usec() - _work_us > 4000:
+		await get_tree().process_frame
+		_work_us = Time.get_ticks_usec()
+
+
 func _caddy_advice() -> String:
+	_work_us = Time.get_ticks_usec()
 	var dist := _dist_to_pin()
 	var from2 := Vector2(ball_pos.x, ball_pos.z)
 	var to_pin := (layout.pin - from2).normalized()
@@ -1690,6 +1716,7 @@ func _caddy_advice() -> String:
 			continue
 		longest = i
 		var c := _flat(_carry_with_wind(i, 1.0, to_pin))
+		await _spread()
 		if c >= dist * 0.97:
 			pick = i
 			pick_carry = c
@@ -1731,7 +1758,9 @@ func _caddy_advice() -> String:
 	var hi := 1.0
 	for k in 7:
 		var mid := (lo + hi) * 0.5
-		if _flat(_carry_with_wind(pick, mid, to_pin)) < dist:
+		var cm := _flat(_carry_with_wind(pick, mid, to_pin))
+		await _spread()
+		if cm < dist:
 			lo = mid
 		else:
 			hi = mid

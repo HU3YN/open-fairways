@@ -71,6 +71,11 @@ The power bar stands upright just right of the middle of the screen, so you can 
    draws it left. Right on the line is "Perfect". If you never click, the
    marker drops into the red zone and the shot is a mishit.
 
+Each click counts where the marker was at the moment you clicked, even if
+the game is running slowly. A second click within a split second (a double
+click) is ignored, and the click that closes the controls panel or a menu
+never starts a swing. The bar flashes and clicks to show each click landed.
+
 The lie matters: rough takes distance and spin off, sand takes more, and you
 can't hit the driver off the ground. On the green you have a putter with five
 ranges and a grid that shows the slope.
@@ -173,7 +178,7 @@ it. Every script has comments. The main pieces:
 | `scripts/shot_maker.gd` | Turns power and accuracy into speed, launch angle and spin. |
 | `scripts/golfer.gd` | Poses the golfer's skeleton every frame: swing plane, body turn, arm and leg IK. |
 | `scripts/golfer_model.gd` | Loads the golfer model and gives it skin, cloth and eye materials. |
-| `scripts/camera_rig.gd` | Aim, flight, landing and flyover cameras. |
+| `scripts/camera_rig.gd` | Aim, flight, landing and flyover cameras, eased by a damped spring so every move starts and stops smoothly. |
 | `scripts/hud.gd` | Swing meter, wind, minimap, scorecard, menus. |
 | `scripts/sfx.gd` | Plays the sounds. |
 | `shaders/` | How the ground, grass, trees, water and sky are drawn. |
@@ -182,11 +187,15 @@ it. Every script has comments. The main pieces:
 | `tools/build_golfer.py` | Builds `assets/golfer.glb` (body, skeleton, clothes) from MakeHuman's free base mesh. |
 | `tools/blender_clubs.py` | Blender script that models the smooth club heads in `assets/clubs.glb`. |
 | `tools/autotest.gd` | A computer player that plays every hole to check they work. |
+| `tools/input_test.gd` | Checks the swing clicks: double clicks, click timing, clicks on the controls panel. |
+| `tools/bounce_probe.gd` | Counts hops, small bounces and sharp turns as the ball lands and rolls. |
 
 Command-line options for testing (start a championship straight away, let
 the game play itself, save screenshots) are listed at the top of
 `scripts/main.gd`, for example
-`godot --path . -- --championship 1 --length 1 --autoplay`.
+`godot --path . -- --championship 1 --length 1 --autoplay`. Add
+`--seconds 100 --frametimes` to print how long frames take in each part of
+a shot.
 
 A good first file to read is `ball_physics.gd`: it's the heart of the game
 and is about real physics you can check against a launch monitor.
