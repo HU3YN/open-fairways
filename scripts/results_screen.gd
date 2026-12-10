@@ -13,6 +13,8 @@ var title: Label
 var sub: Label
 var table: Standings
 var crowns: CrownStrip
+var stats_panel: PanelContainer
+var stats: RoundStatsView
 var banner: PanelContainer
 var banner_sub: Label
 var buttons: HBoxContainer
@@ -70,6 +72,13 @@ func setup(p_hud: Hud) -> void:
 	table = Standings.new()
 	table.hud = hud
 	tp.add_child(table)
+	# Your round in numbers (round_stats.gd): strokes gained and the classic
+	# stats, under the standings.
+	stats_panel = hud.panel(Color(0.05, 0.06, 0.065, 0.92), 8, 16, true)
+	stats = RoundStatsView.new()
+	stats.hud = hud
+	stats_panel.add_child(stats)
+	box.add_child(stats_panel)
 	crowns = CrownStrip.new()
 	crowns.hud = hud
 	crowns.custom_minimum_size = Vector2(780, 92)
@@ -87,6 +96,10 @@ func show_results(data: Dictionary) -> void:
 	title.text = String(data.get("title", "")).to_upper()
 	title.add_theme_color_override("font_color", data.get("title_col", Hud.TEXT))
 	sub.text = data.get("sub", "")
+	stats.show_stats(data.get("stats", {}))
+	stats_panel.visible = stats.visible
+	# Keep the card inside a 16:9 screen: fewer standings rows with the stats.
+	table.max_rows = 7 if stats.visible else 10
 	table.rows = data.get("rows", [])
 	table.player_row = data.get("player_row", {})
 	table.update_size()
@@ -114,11 +127,12 @@ class Standings extends Control:
 	var hud: Hud
 	var rows: Array = []
 	var player_row: Dictionary = {}
+	var max_rows := 10
 	const RH := 36.0
 	const W := 760.0
 
 	func _shown() -> Array:
-		var s: Array = rows.slice(0, 10)
+		var s: Array = rows.slice(0, max_rows)
 		if not player_row.is_empty() and not s.has(player_row):
 			s.append(player_row)
 		return s
@@ -140,7 +154,7 @@ class Standings extends Control:
 		for i in shown.size():
 			var r: Dictionary = shown[i]
 			var me: bool = r.get("player", false)
-			if i == shown.size() - 1 and i >= 10:
+			if i == shown.size() - 1 and i >= max_rows:
 				draw_line(Vector2(0, y + 1), Vector2(W, y + 1), Color(1, 1, 1, 0.14), 1.0)
 			if me:
 				draw_rect(Rect2(0, y, W, RH), Color(Hud.ACCENT, 0.2))

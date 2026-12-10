@@ -43,6 +43,8 @@ const LIE := {
 	HoleLayout.Surf.ROUGH: {"power": 0.86, "spin": 0.55, "error": 1.3},
 	HoleLayout.Surf.WASTE: {"power": 0.88, "spin": 0.7, "error": 1.25},
 	HoleLayout.Surf.SAND: {"power": 0.66, "spin": 0.45, "error": 1.6},
+	HoleLayout.Surf.FIRST_CUT: {"power": 0.96, "spin": 0.8, "error": 1.08},
+	HoleLayout.Surf.COLLECTION: {"power": 1.0, "spin": 1.0, "error": 1.0},
 }
 
 

@@ -48,6 +48,10 @@ uniform bool draw_cup = true;
 
 varying vec3 wpos;
 varying vec3 wnorm;
+// Per-vertex shape channels baked by Terrain (CUSTOM0): x = extra bunkers,
+// y = chipping areas, z = middle/forward tee pads (signed distances in
+// metres, 50 = far away), w = mowing band that follows the route.
+varying vec4 feat;
 
 float ellipse_sdf(vec2 p, vec4 e, float ang) {
 	vec2 d = p - e.xy;
@@ -84,6 +88,11 @@ float tee_sdf(vec2 p) {
 	return length(o) + min(max(q.x - b.x, q.y - b.y), 0.0) - r;
 }
 
+// Must match HoleLayout.first_cut_width().
+float first_cut_width(vec2 p) {
+	return 1.9 + 0.35 * sin(p.x * 0.13 + p.y * 0.07) * cos(p.y * 0.11 - p.x * 0.05);
+}
+
 float waste_threshold(vec2 p) {
 	return 15.0 + 5.0 * sin(p.x * 0.045) * cos(p.y * 0.038) + 3.0 * sin(p.x * 0.11 + p.y * 0.07);
 }
@@ -91,6 +100,7 @@ float waste_threshold(vec2 p) {
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	feat = CUSTOM0;
 	// The ground has no UVs, so build a tangent frame for the detail normal map.
 	TANGENT = normalize(cross(NORMAL, vec3(0.0, 0.0, 1.0)));
 	BINORMAL = normalize(cross(TANGENT, NORMAL));
@@ -122,12 +132,14 @@ void fragment() {
 		if (i >= bunker_n) break;
 		bd = min(bd, ellipse_sdf(p, bunker_e[i], bunker_a[i]));
 	}
+	bd = min(bd, feat.x);
 	float pd = 1e9;
 	for (int i = 0; i < 6; i++) {
 		if (i >= pond_n) break;
 		pd = min(pd, ellipse_sdf(p, pond_e[i], pond_a[i]));
 	}
-	float td = tee_sdf(p);
+	float td = min(tee_sdf(p), feat.z);
+	float cd = feat.y;
 
 
 	// Rough: patchy, two tones.
@@ -159,15 +171,27 @@ void fragment() {
 	// depending on which way you look at them, so we use the view direction.
 	vec2 sdir = normalize(hole_dir);
 	vec2 sperp = vec2(-sdir.y, sdir.x);
-	float band = sin(dot(p, sdir) * 3.14159 / 9.0);
+	// The pattern (stripes, diagonal, checkerboard or chevron, per course)
+	// is baked per vertex by Terrain and follows the hole round doglegs.
+	float band = feat.w;
 	vec3 view_dir = normalize(wpos - CAMERA_POSITION_WORLD);
 	float vlook = dot(normalize(view_dir.xz + vec2(1e-4)), sdir);
 	float stripe = smoothstep(-0.15, 0.15, band) * 2.0 - 1.0;
 	float stripe_fade = 1.0 - smoothstep(120.0, 400.0, dist_cam) * 0.5;
 
-	// First cut (a slightly shorter ring of rough around the fairway).
-	float first_cut = inside(fw - 1.8 + (n_mid - 0.5) * 0.9);
-	col = mix(col, mix(rough_col, fairway_col, 0.55) * (0.93 + 0.12 * n_mid), first_cut * 0.9);
+	// First cut (a slightly shorter ring of rough around the fairway and
+	// around each green's collar). Same widths as the ball physics.
+	float first_cut = max(inside(fw - first_cut_width(p)), inside(gd - fringe_w - 1.6));
+	vec3 fc_col = mix(rough_col, fairway_col, 0.55) * (0.93 + 0.12 * n_mid);
+	// Ring cuts: the first cut round a green is mown in laps that follow
+	// its outline, so it shows concentric light and dark bands.
+	float gring = sin(gd * 3.14159 / 1.6);
+	fc_col *= 1.0 + 0.05 * (smoothstep(-0.3, 0.3, gring) * 2.0 - 1.0) * inside(gd - fringe_w - 1.6) * stripe_fade;
+	col = mix(col, fc_col, first_cut * 0.9);
+	// Where the longer first cut meets the fairway it stands up in a crisp,
+	// darker line.
+	float cut_edge = inside(fw - 0.4) * (1.0 - inside(fw)) * (1.0 - smoothstep(60.0, 220.0, dist_cam) * 0.6);
+	col *= 1.0 - 0.16 * cut_edge;
 
 	// Fairway.
 	float fm = inside(fw);
@@ -183,6 +207,17 @@ void fragment() {
 	col = mix(col, fcol, fm);
 	rough_amt = mix(rough_amt, 0.0, max(fm, first_cut * 0.5));
 
+	// Chipping areas: shaved like a fairway, mown in a looser diagonal
+	// pattern and a touch paler where they run off the green.
+	float cm = inside(cd) * (1.0 - fm);
+	float cband = sin(dot(p, normalize(sdir + sperp)) * 3.14159 / 3.5);
+	vec3 ccol = mix(fairway_col, green_col, 0.3) * (0.95 + 0.1 * n_mid + 0.05 * (n_fine - 0.5));
+	ccol = mix(vec3(dot(ccol, vec3(0.3, 0.59, 0.11))), ccol, 0.92) * 0.98;
+	ccol *= 1.0 + 0.06 * (smoothstep(-0.2, 0.2, cband) * 2.0 - 1.0) * stripe_fade;
+	ccol = mix(ccol, ccol * vec3(1.06, 1.03, 0.85), dry * 0.3);
+	col = mix(col, ccol, cm);
+	rough_amt = mix(rough_amt, 0.0, cm);
+
 	// Tee box.
 	float tm = inside(td);
 	vec3 tcol = fairway_col * (0.97 + 0.06 * n_mid) * (1.0 + 0.05 * sin(dot(p, sperp) * 1.6));
@@ -191,8 +226,12 @@ void fragment() {
 
 	// Fringe and green, with finer stripes the other way.
 	float frm = inside(gd - fringe_w);
-	// Collar: a lighter, slightly longer ring around the green.
-	col = mix(col, mix(fairway_col, green_col, 0.4) * 1.04 * (0.96 + 0.08 * n_mid), frm);
+	// Collar: a lighter, slightly longer ring around the green, mown in
+	// two laps (an inner and an outer ring of different shade).
+	float collar_lap = smoothstep(-0.1, 0.1, gd - fringe_w * 0.5) * 2.0 - 1.0;
+	vec3 collar_col = mix(fairway_col, green_col, 0.4) * 1.04 * (0.96 + 0.08 * n_mid);
+	collar_col *= 1.0 + 0.045 * collar_lap * (0.5 + 0.5 * vlook) * stripe_fade;
+	col = mix(col, collar_col, frm);
 	float gm = inside(gd);
 	float gband = sin(dot(p, sperp) * 3.14159 / 2.6);
 	float gstripe = smoothstep(-0.2, 0.2, gband) * 2.0 - 1.0;
@@ -200,6 +239,10 @@ void fragment() {
 	vec3 gcol = green_col * (0.95 + 0.07 * n_mid + 0.05 * (n_fine - 0.5) + 0.04 * (n_tiny - 0.5));
 	gcol = mix(vec3(dot(gcol, vec3(0.3, 0.59, 0.11))), gcol, 0.93) * 0.95;
 	gcol *= 1.0 + 0.075 * gstripe * (0.45 + 0.55 * glook);
+	// Clean-up lap: the outermost pass of the greens mower runs round the
+	// edge, so a thin ring hides the straight stripes there.
+	float cleanup = 1.0 - smoothstep(-1.3, -0.9, gd);
+	gcol = mix(gcol, green_col * 0.95 * (0.97 + 0.06 * n_mid) * (1.0 - 0.04 * (0.5 + 0.5 * glook)), (1.0 - cleanup) * 0.8);
 	col = mix(col, gcol, gm);
 	rough_amt = mix(rough_amt, 0.0, frm);
 
@@ -218,11 +261,13 @@ void fragment() {
 
 	// Pond banks: darker damp ground near the water.
 	float wet = (1.0 - smoothstep(-1.0, 2.5, pd)) * (1.0 - bm);
+	// The dry land of an island green sits inside its pond's ellipse.
+	wet *= 1.0 - inside(gd - 7.3) * (1.0 - smoothstep(-4.0, -2.0, pd));
 	col = mix(col, col * vec3(0.55, 0.6, 0.5), wet * 0.7);
 
 	// Steep slopes become rock (cliffs), unless it is a prepared surface.
 	float steep = 1.0 - smoothstep(0.58, 0.78, wnorm.y);
-	steep *= (1.0 - gm) * (1.0 - fm) * (1.0 - bm);
+	steep *= (1.0 - gm) * (1.0 - fm) * (1.0 - bm) * (1.0 - cm) * smoothstep(2.0, 4.5, bd) * (1.0 - first_cut);
 	vec3 rcol = rock_col * (0.75 + 0.35 * n_mid) * (0.85 + 0.3 * smoothstep(0.3, 0.7, texture(noise_tex, vec2(p.x * 0.05, wpos.y * 0.35)).r));
 	col = mix(col, rcol, steep);
 	// Low coastal ground near sea level turns into beach sand and rock.

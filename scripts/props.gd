@@ -127,6 +127,112 @@ static func sprinkler() -> Node3D:
 	return _make("Sprinkler", {})
 
 
+## Tee sign face, as modelled in tools/blender_props.py: the centre of the
+## flat face panel (metres, in the prop's own space), its size, and how far
+## it leans back from upright. Its front faces +Z (and a little up).
+const SIGN_FACE := Vector3(0.0, 0.86, 0.005)
+const SIGN_SIZE := Vector2(0.56, 0.42)
+const SIGN_TILT := 32.0
+
+## A tee sign plinth with an empty dark face. stone = true for a dressed
+## stone block, false for a timber frame. Add the picture and text to the
+## node that sign_face() returns.
+static func tee_sign(stone: bool) -> Node3D:
+	var n := _make("TeeSignStone" if stone else "TeeSignWood", {})
+	var face := Node3D.new()
+	face.name = "Face"
+	face.position = SIGN_FACE
+	face.rotation.x = -deg_to_rad(SIGN_TILT)
+	n.add_child(face)
+	return n
+
+
+## The node lying on the face of a tee sign: x right, y up the face, z out.
+static func sign_face(sign: Node3D) -> Node3D:
+	return sign.get_node("Face")
+
+
+## A round litter bin, 0.76 m tall, painted col with a dark lid.
+static func bin(col: Color = Color(0.1, 0.24, 0.15)) -> Node3D:
+	return _make("Bin", {"Paint": _paint(col, 0.4, false)})
+
+
+## A divot (seed and sand) box on a post with a sand bottle hanging on its
+## right side (+X).
+static func divot_box(col: Color = Color(0.1, 0.24, 0.15)) -> Node3D:
+	return _make("DivotBox", {"Paint": _paint(col, 0.4, false)})
+
+
+## A bunker rake lying flat; its head is at the +Z end, 0.8 m from the origin.
+static func rake(col: Color = Color(0.85, 0.82, 0.74)) -> Node3D:
+	return _make("Rake", {"Paint": _paint(col, 0.45, false)})
+
+
+## A small cart-path sign on a post; the plate faces +Z, centre 0.6 m up.
+static func cart_sign() -> Node3D:
+	return _make("CartSign", {})
+
+
+## A 26 cm plate set flush in the ground, ring painted col. The number lies
+## on it (text = "" for none).
+static func ground_plate(col: Color, text: String, text_col := Color(0.96, 0.96, 0.92)) -> Node3D:
+	var n := _make("GroundPlate", {"Paint": _paint(col, 0.35, false)})
+	if text != "":
+		var l := label3d(text, 56, 0.0011, text_col)
+		l.rotation.x = -PI * 0.5
+		l.position = Vector3(0.0, 0.0105, 0.0)
+		l.visibility_range_end = 32.0
+		n.add_child(l)
+	return n
+
+
+## A flat text label in the game's sign font. size in font pixels; px =
+## metres per font pixel (so the letters are about size * px tall).
+static func label3d(text: String, size: int, px: float, col: Color, bold := true) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font = load("res://fonts/BarlowCondensed-Bold.ttf" if bold else "res://fonts/BarlowCondensed-SemiBold.ttf")
+	l.font_size = size
+	l.pixel_size = px
+	l.outline_size = 0
+	l.modulate = col
+	l.shaded = true
+	l.double_sided = false
+	l.alpha_cut = Label3D.ALPHA_CUT_OPAQUE_PREPASS
+	l.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return l
+
+
+## The mesh of a prop with our materials already on it, for MultiMeshes
+## (many copies drawn at once). paint_vc = true makes the "Paint" surface
+## take each copy's own colour (MultiMesh instance colours).
+static func instanced_mesh(mesh_name: String, paint_vc := false) -> Mesh:
+	var key := "MM:%s:%s" % [mesh_name, paint_vc]
+	if _mats.has(key):
+		return _mats[key]
+	_load()
+	var src: Mesh = _meshes.get(mesh_name)
+	if src == null:
+		push_error("Props: no mesh called %s in props.glb" % mesh_name)
+		return null
+	var m: Mesh = src.duplicate()
+	for i in m.get_surface_count():
+		var sm := m.surface_get_material(i)
+		var mname: String = sm.resource_name if sm else ""
+		var mat: Material
+		if mname == "Paint":
+			var pm := StandardMaterial3D.new()
+			pm.albedo_color = Color.WHITE
+			pm.roughness = 0.4
+			pm.vertex_color_use_as_albedo = paint_vc
+			mat = pm
+		else:
+			mat = _std(mname)
+		m.surface_set_material(i, mat)
+	_mats[key] = m
+	return m
+
+
 # ---------------------------------------------------------------------------
 # Loading and building
 # ---------------------------------------------------------------------------
@@ -192,6 +298,30 @@ static func _std(mname: String) -> Material:
 			m.roughness = 0.6
 		"Wood":
 			_wood(m)
+		"Panel":      # sign faces: deep green enamel
+			m.albedo_color = Color(0.035, 0.075, 0.05)
+			m.roughness = 0.45
+		"Stone", "Stone2":   # dressed sandstone, mottled
+			var noise := FastNoiseLite.new()
+			noise.frequency = 0.06
+			noise.fractal_octaves = 4
+			var ramp := Gradient.new()
+			var base := Color(0.6, 0.56, 0.49) if mname == "Stone" else Color(0.46, 0.43, 0.39)
+			ramp.set_color(0, base.darkened(0.18))
+			ramp.set_color(1, base.lightened(0.08))
+			var tex := NoiseTexture2D.new()
+			tex.width = 256
+			tex.height = 256
+			tex.seamless = true
+			tex.noise = noise
+			tex.color_ramp = ramp
+			m.albedo_texture = tex
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(2.0, 2.0, 2.0)
+			m.roughness = 0.9
+		"Bottle":     # translucent-looking white plastic
+			m.albedo_color = Color(0.86, 0.85, 0.8)
+			m.roughness = 0.3
 		_:
 			m.albedo_color = Color(0.5, 0.5, 0.5)
 	_mats[mname] = m

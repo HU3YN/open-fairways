@@ -33,6 +33,10 @@ const SURF := {
 	HoleLayout.Surf.WASTE: {"rest": 0.24, "fric": 0.6, "roll": 0.5},
 	HoleLayout.Surf.OOB: {"rest": 0.25, "fric": 0.6, "roll": 0.42},
 	HoleLayout.Surf.WATER: {"rest": 0.0, "fric": 1.0, "roll": 5.0},
+	# Intermediate cut between fairway and rough: a little grabby.
+	HoleLayout.Surf.FIRST_CUT: {"rest": 0.28, "fric": 0.52, "roll": 0.34},
+	# Chipping areas are mown like a fairway and run a touch faster.
+	HoleLayout.Surf.COLLECTION: {"rest": 0.33, "fric": 0.38, "roll": 0.17},
 }
 
 var world: HoleWorld
@@ -192,7 +196,7 @@ func _land() -> void:
 		events.append({"type": "oob", "pos": pos})
 		return
 	var n := terrain.normal(pos.x, pos.z)
-	var p: Dictionary = SURF[s]
+	var p: Dictionary = SURF.get(s, SURF[HoleLayout.Surf.ROUGH])
 	var vn := vel.dot(n)
 	if vn >= 0.0:
 		return
@@ -237,7 +241,7 @@ func _roll(h: float) -> void:
 	last_safe = Vector3(pos.x, g_here + RADIUS, pos.z)
 	last_dry = last_safe
 	var n := terrain.normal(pos.x, pos.z)
-	var p: Dictionary = SURF[s]
+	var p: Dictionary = SURF.get(s, SURF[HoleLayout.Surf.ROUGH])
 	# Gravity along the slope (a rolling sphere gets 5/7 of it).
 	var g_t := Vector3(0.0, -G, 0.0) - n * (-G * n.y)
 	var acc := g_t * (5.0 / 7.0)

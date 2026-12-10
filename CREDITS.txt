@@ -64,3 +64,8 @@ scripts/sea_life.gd, scripts/atmosphere.gd).
 
 Ambient sounds (wind gusts, mower, distant clapping, waves, insects):
 synthesized for this game by tools/make_life_sounds.py.
+
+Tee signs, tee markers, ball washers, benches, yardage posts and plates,
+hazard stakes, rakes, footbridges, the island green's bulkhead and the stone
+sea wall: modelled for this game in Blender by tools/blender_props.py or built
+in code (scripts/course_furniture.gd).

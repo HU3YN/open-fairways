@@ -7,7 +7,7 @@ based on real carry distances.
 Everything is made from scratch for this project: the courses, the golfer,
 the trees, the sounds and the menus. Nothing is copied from another game.
 
-![Open Fairways](screenshots/round6/golden_hour_sun_shafts.png)
+![Open Fairways](screenshots/round7/island_green_par3.png)
 
 ## Download and play
 
@@ -84,17 +84,32 @@ championship, using generic golf-design templates (no real course is copied):
   bunkers (some right in the fairway), wind, blind tee shots over ridges, a
   Redan par 3 (a diagonal green falling away to the back left), a Biarritz par
   3 (a long green with a swale through the middle), a Punchbowl green, a tiny
-  "postage stamp" par 3, a drivable par 4 and a burn crossing the 18th.
+  "postage stamp" par 3 ringed by pot bunkers (Lantern Hill, 7th), a drivable
+  par 4, a cliff-top par 3 carrying an ocean inlet to a green on the far
+  headland (Low Tide, 15th), a long par 4 hugging the cliff edge along an old
+  stone wall (Cliff Walk, 17th) and a burn crossing the 18th.
 - **Cedar Hollow** (par 72, 7,485 yd): an inland invitational. Tree-lined
   doglegs, quick sloping greens and a back nine where water decides it: a long
-  par 4 with a pond by the green, a short par 3 over a creek, two reachable
+  par 4 with a pond by the green, a short par 3 over a creek with a bank of
+  flowering shrubs behind the green (Kingfisher, 12th), two reachable
   par 5s with water in front and a par 3 over a pond.
 - **Sunstone Canyon** (par 70, 7,530 yd): a national-open setup in the desert.
   Narrow fairways, punishing rough, long par 4s, a 245-yard par 3, a drivable
   par 4, a Redan, and a Cape hole where you choose how much water to carry.
 - **Ironwood Ridge** (par 72, 7,730 yd): big mountain parkland among tall pines.
-  Long par 4s, big drops from the tees, a Cape hole, a drivable par 4, an island
-  green par 3 and snow-capped peaks on the horizon.
+  Long par 4s, big drops from the tees, a Cape hole, a drivable par 4 with water
+  by the green (Snowmelt, 6th), an island-green par 3 with a timber bulkhead and
+  a footbridge (Cold Spring, 12th) and snow-capped peaks on the horizon.
+
+Every hole now has back, middle and forward tee pads with markers and a tee
+sign showing a map of the hole, a first cut of rough, closely mown chipping
+areas around the greens, greens with tiers and false fronts, bunkers placed
+where drives land, yardage markers, hazard stakes and cart paths with
+footbridges. Hole designs follow general design principles (strategy, angles,
+risk and reward), written up in `notes/round7-design-principles.md`. No real
+course or hole is copied.
+
+Each hole opens with a hole card (number, par, yardage, a map and a tip). After every tee shot a stat line shows carry, total, ball speed and height, and the end of a round shows your stats.
 
 ## Championship mode
 

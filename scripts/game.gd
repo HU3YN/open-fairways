@@ -94,6 +94,11 @@ var shot_dist0 := 0.0         # distance to the pin before the shot
 var recorded_k := -1          # hole index already sent to the field
 var waiting_next_round := false
 
+# Shot and round stats (round_stats.gd, the stat line after tee shots).
+var round_stats := RoundStats.new()
+var shot_speed := 0.0         # ball speed at impact, m/s
+var shot_apex := 0.0          # highest point above where it was hit, m
+
 
 func setup(p_course: int, mode: int, p_quality: int, p_light: int = 0) -> void:
 	course_i = p_course
@@ -182,6 +187,7 @@ func start_round() -> void:
 	for i in holes.size():
 		scores.append(null)
 	hole_k = 0
+	round_stats.reset()
 	hud.show_end(false)
 	load_hole()
 
@@ -194,6 +200,8 @@ func load_hole() -> void:
 	_set_state(S.LOADING)
 	var h: int = holes[hole_k]
 	var spec: Dictionary = course["holes"][h]
+	round_stats.drop_hole(hole_k)
+	hud.hide_shot_stats()
 	hud.show_scorecard(false)
 	hud.show_play(false)
 	hud.toast_t = 0.0
@@ -285,6 +293,7 @@ func _start_flyover() -> void:
 	pts.append(ball_pos - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95)
 	looks.append(ball_pos + d3 * 30.0 + Vector3.UP * 2.5)
 	cam.start_flyover(pts, looks, dur)
+	hud.intro_card.present(layout, world.terrain, holes[hole_k] + 1, champ != null, {"wind": wind_mph, "hold": dur + 1.5})
 	_set_state(S.FLYOVER)
 	hud.hint("Press Space to skip")
 	golfer.visible = true
@@ -614,6 +623,11 @@ func _on_impact() -> void:
 	shot_dist0 = _dist_to_pin()
 	min_pin_d = 1e9
 	strokes += 1
+	shot_speed = float(sp["speed"])
+	shot_apex = 0.0
+	round_stats.shot_start(hole_k, layout.par, strokes, shot_dist0, lie, lie == HoleLayout.Surf.TEE)
+	hud.intro_card.dismiss()
+	hud.hide_shot_stats()
 	if champ:
 		bcast.set_caddy("")
 		bcast.hide_lower_third()
@@ -666,6 +680,7 @@ func _flight_update(dt: float) -> void:
 	cam.ball_vel = ball.vel
 	if ball.state == BallPhysics.State.FLYING:
 		vis.add_tracer_point(ball.pos)
+		shot_apex = maxf(shot_apex, ball.pos.y - shot_from.y)
 	elif ball.state == BallPhysics.State.ROLLING:
 		min_pin_d = minf(min_pin_d, Vector2(ball.pos.x - layout.pin.x, ball.pos.z - layout.pin.y).length())
 	var p2 := Vector2(ball.pos.x, ball.pos.z)
@@ -708,16 +723,19 @@ func _on_ball_stopped() -> void:
 	match ball.state:
 		BallPhysics.State.HOLED:
 			ball_pos = ball.pos
+			round_stats.shot_end(0.0, HoleLayout.Surf.GREEN, Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length(), 0, true)
 			_hole_finished(false)
 			return
 		BallPhysics.State.WATER:
 			strokes += 1
 			ball_pos = _drop_point(ball.last_dry, prev)
+			round_stats.shot_end(_dist_to_pin(), HoleLayout.Surf.ROUGH, Vector2(ball.last_dry.x - shot_from.x, ball.last_dry.z - shot_from.z).length(), 1, false)
 			pending_result = "water"
 			hud.toast("Water hazard", "One-stroke penalty. Drop near where it crossed.", Hud.BAD, 2.8)
 		BallPhysics.State.OOB:
 			strokes += 1
 			ball_pos = prev
+			round_stats.shot_end(_dist_to_pin(), lie, 0.0, 1, false)
 			pending_result = "oob"
 			hud.toast("Out of bounds", "Stroke and distance. Play again from the same spot.", Hud.BAD, 2.8)
 		_:
@@ -733,6 +751,9 @@ func _on_ball_stopped() -> void:
 			if club != Clubs.PUTTER:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
 			hud.toast(HoleLayout.SURF_NAMES[s], sub, Hud.TEXT, 2.4)
+			round_stats.shot_end(d, s, total, 0, false)
+			if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER:
+				_show_shot_stats(carry, total)
 	_update_score_label()
 	if champ:
 		_react(_shot_reaction())
@@ -773,6 +794,7 @@ func _drop_point(last_dry: Vector3, prev: Vector3) -> Vector3:
 
 func _hole_finished(picked_up: bool) -> void:
 	scores[hole_k] = strokes
+	round_stats.hole_done(hole_k, layout.par, strokes)
 	_set_state(S.HOLE_DONE)
 	cam.mode = CameraRig.Mode.HOLED
 	cam.ball = ball_pos
@@ -819,6 +841,7 @@ func _round_done() -> void:
 	_set_state(S.ROUND_DONE)
 	hud.hint("")
 	var data := _score_data()
+	data["stats"] = round_stats.summary()
 	hud.show_end(true, data)
 	cam.mode = CameraRig.Mode.ORBIT
 	cam.orbit_center = _v3(layout.pin)
@@ -843,6 +866,17 @@ func _score_data() -> Dictionary:
 		if scores[i] != null:
 			total += int(scores[i])
 	return {"holes": rows, "total": total, "to_par": _to_par(), "title": round_title}
+
+
+## The broadcast stat line after a tee shot: carry, total, ball speed,
+## height and how far off the aim line it finished.
+func _show_shot_stats(carry: float, total: float) -> void:
+	var items: Array = [["CARRY", "%d YDS" % roundi(carry * ShotMaker.YD)], ["TOTAL", "%d YDS" % roundi(total * ShotMaker.YD)],
+		["BALL SPEED", "%d MPH" % roundi(shot_speed * 2.237)], ["HEIGHT", "%d FT" % roundi(shot_apex * 3.281)]]
+	var off := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).dot(HoleLayout.right_of(aim_dir)) * ShotMaker.YD
+	if absf(off) >= 2.0:
+		items.append(["OFFLINE", "%d %s" % [roundi(absf(off)), "R" if off > 0.0 else "L"], Hud.DIM])
+	hud.show_shot_stats("TEE SHOT", items)
 
 
 func _update_score_label() -> void:
@@ -1266,6 +1300,7 @@ func _show_round_summary() -> void:
 		"sub": sub,
 		"rows": _board_rows(),
 		"player_row": _player_row(),
+		"stats": round_stats.summary(),
 		"buttons": [["Play %s" % champ.round_title(), "next_round", true], ["Main menu", "menu", false]],
 	})
 
@@ -1315,6 +1350,7 @@ func _event_done() -> void:
 		"title": title, "title_col": col, "sub": sub.strip_edges(),
 		"rows": _board_rows(), "player_row": _player_row(),
 		"crowns": lit, "crown_names": names, "four_new": four_new,
+		"stats": round_stats.summary(),
 		"buttons": [["Play again", "restart_event", true], ["Main menu", "menu", false]],
 	})
 	if res["won"]:

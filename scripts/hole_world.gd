@@ -15,6 +15,7 @@ var flag_mat: ShaderMaterial
 var water_mats: Array[ShaderMaterial] = []
 var flag_root: Node3D
 var landscape: Landscape
+var furniture: CourseFurniture
 
 # Tree collision data in world space.
 var trunks: Array[Vector4] = []      # x, base y, z, radius
@@ -468,68 +469,13 @@ func _build_flag() -> void:
 	terrain_mat.set_shader_parameter("draw_cup", false)
 
 
+## Tee markers, the tee sign and benches, yardage markers, stakes, the cart
+## path, rakes, divots: see course_furniture.gd. It builds itself one frame
+## later (once the clubhouse and crowd are in place, so it keeps clear).
 func _build_tee_markers() -> void:
-	var d := layout.route_dir(0.0)
-	var r := HoleLayout.right_of(d)
-	var front := layout.tee_pos + d * 1.5
-	var fc: Color = theme["flag"]
-	for sd in [-1.0, 1.0]:
-		var p: Vector2 = front + r * sd * 3.6
-		var m := Props.tee_marker(fc)
-		m.position = Vector3(p.x, terrain.height(p.x, p.y), p.y)
-		add_child(m)
-	_build_course_furniture(d, r)
-
-
-## Yardage posts along the fairway edge (distance to the middle of the
-## green), plus a bench and ball washer beside the tee.
-func _build_course_furniture(d: Vector2, r: Vector2) -> void:
-	var total := layout.route_cum[layout.route_cum.size() - 1]
-	for yd in [100, 150, 200]:
-		var want: float = yd * 0.9144
-		# Walk back from the green until the route is that far from it.
-		var s := total
-		while s > 0.0 and layout.route_point(s).distance_to(layout.green_c) < want:
-			s -= 1.0
-		if s < 60.0:
-			continue
-		var c := layout.route_point(s)
-		var rd := HoleLayout.right_of(layout.route_dir(s))
-		# Step out to just past the fairway edge on the right side.
-		var p := c
-		var off := 0.0
-		while off < 40.0 and layout.fairway_sdf(c + rd * off) < 1.2:
-			off += 0.5
-		p = c + rd * off
-		if off >= 40.0 or terrain.surface_cell(p.x, p.y) != HoleLayout.Surf.ROUGH or _near_tree(p, 2.5):
-			continue
-		var post := Props.yardage_marker(yd)
-		var y := terrain.height(p.x, p.y)
-		# Number faces back toward the tee.
-		var back := -layout.route_dir(s)
-		post.transform = Transform3D(Basis.looking_at(-Vector3(back.x, 0.0, back.y)), Vector3(p.x, y, p.y))
-		add_child(post)
-
-	# Bench and ball washer on the left of the tee, facing it.
-	var tc := Vector2(layout.tee_box.x, layout.tee_box.y)
-	var spot := tc - r * (layout.tee_box.z + 4.5) - d * 2.0
-	if terrain.surface_cell(spot.x, spot.y) == HoleLayout.Surf.ROUGH and terrain.normal(spot.x, spot.y).y > 0.93 and not _near_tree(spot, 2.5):
-		var to_tee := (tc - spot).normalized()
-		var bench := Props.bench()
-		bench.transform = Transform3D(Basis.looking_at(-Vector3(to_tee.x, 0.0, to_tee.y)), Vector3(spot.x, terrain.height(spot.x, spot.y), spot.y))
-		add_child(bench)
-		var wp := spot + d * 2.4
-		var washer := Props.ball_washer()
-		washer.transform = Transform3D(Basis.looking_at(-Vector3(to_tee.x, 0.0, to_tee.y)), Vector3(wp.x, terrain.height(wp.x, wp.y), wp.y))
-		add_child(washer)
-
-
-func _near_tree(p: Vector2, r: float) -> bool:
-	for t in layout.trees:
-		var tp: Vector2 = t["pos"]
-		if tp.distance_to(p) < r + 1.5 * float(t.get("scale", 1.0)):
-			return true
-	return false
+	furniture = CourseFurniture.new()
+	furniture.setup(self)
+	add_child(furniture)
 
 
 func _build_scenery() -> void:
