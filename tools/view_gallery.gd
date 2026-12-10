@@ -66,6 +66,8 @@ func _build() -> void:
 	var pin := Vector3(lay.pin.x, world.terrain.height(lay.pin.x, lay.pin.y), lay.pin.y)
 	gallery.on_new_shot(tee, golfer.global_position, pin)
 	gallery.set_focus(golfer.global_position + Vector3(0, 1, 0))
+	# Round 8: marshals raise their QUIET signs (env QUIET=0 keeps them down).
+	gallery.set_quiet(OS.get_environment("QUIET") != "0")
 	_advance(9.0)
 	gallery.react("great")
 	caddy.react("great")
@@ -84,6 +86,9 @@ func _build() -> void:
 		["caddy", caddy.global_position + (gp - caddy.global_position).normalized() * 3.2 + Vector3(0, 1.5, 0) - aim3 * 0.8, caddy.global_position + Vector3(0, 1.0, 0)],
 		["people", tee + aim3 * 14.0 - r3 * 6.0 + Vector3(0, 1.6, 0), tee + aim3 * 18.0 - r3 * 20.0 + Vector3(0, 1.2, 0)],
 		["sideline", tee + aim3 * 25.0 + Vector3(0, 1.7, 0), tee + aim3 * 25.0 - r3 * 30.0 + Vector3(0, 1.0, 0)],
+		["marshal", Vector3.ZERO, Vector3.ZERO],
+		["marshal_back", Vector3.ZERO, Vector3.ZERO],
+		["holders", Vector3.ZERO, Vector3.ZERO],
 		["walk", Vector3.ZERO, Vector3.ZERO],
 		["follow", Vector3.ZERO, Vector3.ZERO],
 		["green", Vector3.ZERO, Vector3.ZERO],
@@ -170,6 +175,32 @@ func _second_shot() -> void:
 
 func _set_view() -> void:
 	var v: Array = views[vi]
+	if v[0] in ["marshal", "marshal_back"] and not gallery._marshals.is_empty():
+		var m: Transform3D = gallery._marshals[0]["xf"]
+		var f := m.basis.z.normalized()
+		f.y = 0.0
+		var side := f.cross(Vector3.UP).normalized()
+		if v[0] == "marshal":
+			v[1] = m.origin + f * 4.5 + side * 1.2 + Vector3(0, 1.6, 0)
+		else:
+			v[1] = m.origin - f * 4.5 + side * 1.2 + Vector3(0, 1.7, 0)
+		v[2] = m.origin + Vector3(0, 1.5, 0)
+	if v[0] == "holders":
+		# The nearest static holder to the tee.
+		var best := 1e9
+		var bp := Vector3.ZERO
+		var bf := Vector3.FORWARD
+		for g in gallery._groups:
+			for it in g.get("items", []):
+				for i in it["map"]:
+					var xf: Transform3D = g["xf"][i]
+					var dd: float = xf.origin.distance_to(golfer.global_position)
+					if dd < best and dd > 8.0:
+						best = dd
+						bp = xf.origin
+						bf = xf.basis.z.normalized()
+		v[1] = bp + bf * 2.6 + Vector3(0, 1.5, 0) + bf.cross(Vector3.UP) * 0.8
+		v[2] = bp + Vector3(0, 1.1, 0)
 	if v[0] in ["walk", "follow", "green", "stands", "aerial", "board"] and not _second_done:
 		_second_shot()
 		if v[0] != "walk":
