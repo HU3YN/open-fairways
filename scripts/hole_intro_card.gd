@@ -78,9 +78,9 @@ func present(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool
 
 
 ## Fades the HUD minimap panel (which sits under the card) to alpha a.
-func _fade_minimap(a: float) -> void:
-	if hud and hud.minimap and hud.minimap.get_parent() is CanvasItem:
-		(hud.minimap.get_parent() as CanvasItem).modulate.a = a
+func _fade_minimap(_a: float) -> void:
+	# Round 8: the HUD's focus modes hide the minimap while this card shows.
+	pass
 
 
 ## Slide away (if showing).

@@ -23,6 +23,13 @@
 //    the ball in the air).
 //  * Walking. INSTANCE_CUSTOM.w > 0 swings the legs and arms (the following
 //    gallery); the script moves the person.
+//  * Round 8: holding things. INSTANCE_CUSTOM.x / 256 says what the right
+//    hand holds (1 beer, 2 water, 3 hot dog, 4 a marshal's QUIET sign). The
+//    held item is its own mesh drawn with item_mode = 1: it is skinned to
+//    the right forearm, so it follows the arm exactly. Drinkers take a sip
+//    now and then. Marshals lift their signs with sign_up.
+//  * Round 8: shuffling. With shuffle > 0 about half the people take a small
+//    step to a new spot every 9 to 18 seconds, so the crowd is never frozen.
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
@@ -31,6 +38,9 @@ uniform vec3 focus = vec3(0.0, 0.0, 100.0);
 uniform float focus_on = 1.0;          // 0 = everyone looks straight ahead
 uniform float body_drop = 0.0;         // seated people sit this much lower (m)
 uniform float body_turn_max = 0.9;     // how far the whole body may turn (rad)
+uniform float item_mode = 0.0;         // 1 = this mesh is a held item (vertex colours)
+uniform float sign_up = 0.0;           // 0 = marshals hold signs low, 1 = raised
+uniform float shuffle = 0.0;           // 1 = people take a small step now and then
 
 // Reaction: kind mix (x = cheer share, y = clap share, z = groan share,
 // w = hands-to-face share), where and when it started.
@@ -75,6 +85,13 @@ const vec4 P_CLAP  = vec4(18.0, 1.0, 81.0, 40.0);
 const vec4 P_CHEER = vec4(6.0, 162.0, 6.0, -31.0);
 const vec4 P_HEAD  = vec4(9.0, 130.0, 109.0, -85.0);
 const vec4 P_FACE  = vec4(78.0, 18.0, 116.0, 33.0);
+// Round 8: holding a drink or a hot dog in front of the belt, taking a sip,
+// and a marshal's sign held low or raised high. (Marshal poses are copied in
+// scripts/gallery.gd, which places the sign on the hand.)
+const vec4 P_HOLD  = vec4(10.0, 6.0, 82.0, 12.0);
+const vec4 P_SIP   = vec4(38.0, -6.0, 138.0, 36.0);
+const vec4 P_SIGN_DOWN = vec4(6.0, 8.0, 70.0, 0.0);
+const vec4 P_SIGN_UP   = vec4(112.0, 10.0, 14.0, 0.0);
 
 void vertex() {
 	// glTF stores V flipped (1 - v), so the part is read from 1 - UV.y.
@@ -84,6 +101,22 @@ void vertex() {
 	float seed = INSTANCE_CUSTOM.z;
 	float walk = clamp(INSTANCE_CUSTOM.w, 0.0, 1.0);
 	vec3 origin = MODEL_MATRIX[3].xyz;
+	int hold = int(mod(floor(INSTANCE_CUSTOM.x / 256.0), 8.0));
+	bool marshal = hold == 4;
+
+	// ---- shuffling: a small step to a new spot now and then ----------------
+	vec2 sh_off = vec2(0.0);
+	if (shuffle > 0.0 && !marshal && hash1(seed * 8.3) < 0.55) {
+		float period = 9.0 + 9.0 * hash1(seed * 4.1);
+		float tclk = now + seed * 53.0;
+		float k = floor(tclk / period);
+		float tin = tclk - k * period;
+		vec2 a0 = vec2(hash1(k * 1.7 + seed * 9.0), hash1(k * 2.9 + seed * 5.0)) - 0.5;
+		vec2 a1 = vec2(hash1((k + 1.0) * 1.7 + seed * 9.0), hash1((k + 1.0) * 2.9 + seed * 5.0)) - 0.5;
+		float m = smoothstep(0.0, 1.3, tin);
+		sh_off = mix(a0, a1, m) * 0.55 * shuffle;
+		walk = max(walk, sin(3.1416 * clamp(tin / 1.3, 0.0, 1.0)) * 0.7 * shuffle);
+	}
 
 	// ---- colours ----------------------------------------------------------
 	float cx = INSTANCE_CUSTOM.x;
@@ -103,10 +136,15 @@ void vertex() {
 	else if (region == 5) { col = mix(vec3(0.92, 0.91, 0.88), vec3(0.12, 0.1, 0.09), step(0.6, hash1(seed * 13.0))); rough = 0.5; }
 	else if (region == 6) { col = vec3(0.035, 0.032, 0.03); rough = 0.35; }
 	else if (region == 7) { col = vec3(0.9, 0.9, 0.88); rough = 0.85; }
+	if (item_mode > 0.5) {
+		col = COLOR.rgb;
+		rough = COLOR.a;
+		rim = 0.1;
+	}
 	v_col = col;
 	v_rough = rough;
 	v_rim = rim;
-	v_shade = COLOR.r;
+	v_shade = item_mode > 0.5 ? 1.0 : COLOR.r;
 
 	// ---- reaction for this person -------------------------------------------
 	float dist_r = length(origin.xz - react_origin.xz);
@@ -147,6 +185,20 @@ void vertex() {
 	pose_l.x -= 18.0 * swing;   // arms swing against the legs when walking
 	pose_r.x += 18.0 * swing;
 	if (habit < 0.30 && habit >= 0.18) { pose_r.x += 4.0; }  // folded arms: one sits over the other
+	if (marshal) {
+		pose_r = mix(P_SIGN_DOWN, P_SIGN_UP, sign_up);
+		pose_l = mix(P_REST, P_CLASP, 0.5);
+	} else if (hold > 0) {
+		// Drinks and hot dogs: held in front, a sip or a bite every so often,
+		// lifted a little when the crowd cheers. Folded arms become a loose rest.
+		float sip_period = 11.0 + 10.0 * hash1(seed * 6.6);
+		float ts = mod(now + seed * 29.0, sip_period);
+		float sip = smoothstep(0.0, 0.7, ts) * (1.0 - smoothstep(2.0, 2.8, ts)) * (1.0 - walk);
+		vec4 hp = mix(P_HOLD, P_SIP, sip);
+		hp.x += 2.0 * sin(tt * 0.6) + 22.0 * w_cheer + 6.0 * swing;
+		pose_r = hp;
+		if (habit < 0.30 && habit >= 0.18) { pose_l = mix(P_REST, pose_l, w_clap + w_cheer); }
+	}
 	pose_l = radians(pose_l);
 	pose_r = radians(pose_r);
 
@@ -201,6 +253,7 @@ void vertex() {
 		pitch *= focus_on;
 	}
 	ang += 0.18 * sin(tt * 0.23) * (1.0 - walk);   // glancing around
+	if (marshal) { ang = 0.0; pitch = 0.0; }        // marshals face the crowd, still
 	float body_yaw = clamp(ang * 0.65, -body_turn_max, body_turn_max) * (1.0 - walk);
 	float head_yaw = clamp(ang - body_yaw, -1.1, 1.1) * (1.0 - walk * 0.7);
 	if (part == 1) {
@@ -212,10 +265,11 @@ void vertex() {
 		n = rh * n;
 	}
 	// Whole body: turn, weight shift, little bounce when cheering or walking.
-	mat3 rb = rot_y(body_yaw) * rot_z(0.018 * sin(tt * 0.45) * (1.0 - walk));
+	mat3 rb = rot_y(body_yaw) * rot_z(0.018 * sin(tt * 0.45) * (1.0 - walk) * (marshal ? 0.0 : 1.0));
 	v = rb * v;
 	n = rb * n;
 	v.y += (0.05 * abs(sin(tt * 4.5)) * w_cheer + 0.025 * abs(sin(phase)) * walk) * react_energy;
+	v.xz += sh_off;
 	VERTEX = v;
 	NORMAL = n;
 }

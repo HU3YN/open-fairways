@@ -82,6 +82,24 @@ const SKIN_PAL := [Color(0.94, 0.78, 0.66), Color(0.87, 0.68, 0.54), Color(0.76,
 	Color(0.44, 0.3, 0.21), Color(0.3, 0.2, 0.14)]
 const HAIR_PAL := [Color(0.05, 0.04, 0.035), Color(0.17, 0.11, 0.07), Color(0.33, 0.22, 0.13), Color(0.72, 0.58, 0.36),
 	Color(0.6, 0.6, 0.58), Color(0.42, 0.18, 0.09)]
+## Round 8: what people hold (share of each group, then beer / water /
+## hot dog weights), people walking between holes behind the crowd, and the
+## marshals with QUIET signs.
+const HOLD_SHARE_STATIC := 0.22
+const HOLD_SHARE_FOLLOW := 0.3
+const HOLD_SHARE_PASSER := 0.45
+const HOLD_WEIGHTS := [0.42, 0.3, 0.28]
+const PASSERS := [6, 12, 18]
+const MARSHALS := [2, 4, 4]
+## The marshal's arm poses, copied from shaders/crowd.gdshader (degrees:
+## forward raise, sideways raise, elbow bend, forearm turn-in).
+const P_SIGN_DOWN := Vector4(6.0, 8.0, 70.0, 0.0)
+const P_SIGN_UP := Vector4(112.0, 10.0, 14.0, 0.0)
+const SHOULDER_R := Vector3(-0.175, 1.43, -0.01)
+const ELBOW_R := Vector3(-0.215, 1.15, -0.02)
+const HAND_R := Vector3(-0.212, 0.845, 0.0)
+const ITEM_UV := Vector2(0.06, 1.0 - 5.5 / 16.0)   # region 0, part 5 (right forearm)
+
 ## Made-up names for the leaderboard until the game sets its own.
 const BOARD_NAMES := ["MARLOWE", "OKAFOR", "LINDQVIST", "TANAKA", "REYES", "DUBOIS"]
 
@@ -98,6 +116,8 @@ var rng := RandomNumberGenerator.new()
 
 var mat_stand: ShaderMaterial
 var mat_seat: ShaderMaterial
+var mat_item: ShaderMaterial
+static var _item_meshes: Array = []   # [beer, water, hot dog], skinned to the right forearm
 var _mats: Array[ShaderMaterial] = []
 var _now := 0.0
 var _focus := Vector3.ZERO
@@ -121,6 +141,17 @@ var _hidden: Array = []   # [group, index] pairs currently hidden around the gol
 var _followers: Array = []
 var _fol_mms: Array = []          # MultiMesh per standing variant
 var _fol_index: Array = []        # follower -> [variant, index in that MultiMesh]
+
+## Round 8: marshals ([{"xf", "sign"}]) and their QUIET signs.
+var _marshal_mm: MultiMesh
+var _marshals: Array = []
+var _quiet := false
+var _sign_up := 0.0
+var _quiet_delay := 0.0
+var _last_golfer := Vector3.ZERO
+## Round 8: for each rope line, how far behind the rope people can walk
+## between holes, every 3 m along it (-1 where there is no way through).
+var _back_d: Array = []
 
 var board: Node3D            # the leaderboard (null if there was no room)
 var board_labels: Array[Label3D] = []
@@ -152,6 +183,9 @@ func setup(p_world: HoleWorld, p_quality: int, p_sfx: Sfx, p_density: float) -> 
 	var standing := _place_standing(int(COUNTS[quality] * density) - seated.size() - int(FOLLOWERS[quality] * density))
 	_build_static(standing, seated)
 	_build_followers(int(FOLLOWERS[quality] * density))
+	_build_back_paths()
+	_build_passers(int(PASSERS[quality] * density))
+	_build_marshals(MARSHALS[quality])
 	var tee3 := _ground3(layout.tee_pos)
 	_focus = tee3
 	_focus_target = tee3
@@ -173,8 +207,12 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 	_clear_around(ball_pos, golfer_pos, pin_pos)
 	var b2 := Vector2(ball_pos.x, ball_pos.z)
 	var g2 := Vector2(golfer_pos.x, golfer_pos.z)
+	_last_golfer = golfer_pos
+	_place_marshals(ball_pos, golfer_pos, pin_pos)
 	var by_line := [[], []]
 	for f in _followers:
+		if f.get("passer", false):
+			continue
 		by_line[f["line"]].append(f)
 	for li in 2:
 		var group: Array = by_line[li]
@@ -288,8 +326,16 @@ func _process(dt: float) -> void:
 	_set_all("now", _now)
 	_set_all("focus", _focus)
 	for f in _followers:
+		if f.get("passer", false):
+			_update_passer(f, dt)
+			continue
+		if not f["walking"]:
+			f["idle_t"] = float(f["idle_t"]) - dt
+			if f["idle_t"] <= 0.0:
+				_wander(f)
 		if f["walking"] or f["blend"] > 0.0:
 			_update_follower(f, dt)
+	_update_signs(dt)
 
 
 func _exit_tree() -> void:
@@ -330,7 +376,12 @@ func _make_materials() -> void:
 	mat_seat.shader = _shader
 	mat_seat.set_shader_parameter("body_drop", SEAT_DROP)
 	mat_seat.set_shader_parameter("body_turn_max", 0.3)
-	_mats = [mat_stand, mat_seat]
+	mat_item = ShaderMaterial.new()
+	mat_item.shader = _shader
+	mat_item.set_shader_parameter("item_mode", 1.0)
+	for m in [mat_stand, mat_item]:
+		m.set_shader_parameter("shuffle", 1.0)
+	_mats = [mat_stand, mat_seat, mat_item]
 	var pals := {"shirt_pal": SHIRT_PAL, "pants_pal": PANTS_PAL, "hat_pal": HAT_PAL, "skin_pal": SKIN_PAL, "hair_pal": HAIR_PAL}
 	for k in pals:
 		var arr := PackedVector3Array()
@@ -346,7 +397,7 @@ func _set_all(param: String, v: Variant) -> void:
 
 
 ## Per-person data for the shader: outfit palette numbers and a random seed.
-func _outfit(female: bool) -> Color:
+func _outfit(female: bool, hold_share := 0.0) -> Color:
 	var shirt := rng.randi_range(0, 15)
 	var pants := rng.randi_range(0, 7)
 	if rng.randf() < 0.45:
@@ -356,7 +407,17 @@ func _outfit(female: bool) -> Color:
 	var hair := rng.randi_range(0, 5)
 	if female and rng.randf() < 0.4:
 		hair = 3
-	return Color(shirt + 32 * pants, hat + 32 * skin + 256 * hair, rng.randf(), 0.0)
+	var hold := 0
+	if rng.randf() < hold_share:
+		var r := rng.randf()
+		hold = 1 if r < HOLD_WEIGHTS[0] else (2 if r < HOLD_WEIGHTS[0] + HOLD_WEIGHTS[1] else 3)
+	return Color(shirt + 32 * pants + 256 * hold, hat + 32 * skin + 256 * hair, rng.randf(), 0.0)
+
+
+## What a person's custom data says they hold (0 nothing, 1 beer, 2 water,
+## 3 hot dog, 4 QUIET sign).
+static func held(custom: Color) -> int:
+	return int(floor(custom.r / 256.0)) % 8
 
 
 # ---------------------------------------------------------------------------
@@ -952,7 +1013,7 @@ func _place_standing(want: int) -> Array:
 		var v := _pick_standing()
 		var sc := rng.randf_range(0.88, 0.98) if FEMALE[v] else rng.randf_range(0.95, 1.08)
 		var xf := Transform3D(_face(face).scaled(Vector3.ONE * sc), _ground3(p) + Vector3(0, -0.015, 0))
-		res.append([xf, v, _outfit(FEMALE[v])])
+		res.append([xf, v, _outfit(FEMALE[v], HOLD_SHARE_STATIC)])
 	return res
 
 
@@ -1006,7 +1067,44 @@ func _build_static(standing: Array, seated: Array) -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mmi)
 			g["mms"].append(mm)
+		if v < 100:
+			g["items"] = _make_items(xf, cu, float(ranges[0]) * 1.5)
 		_groups.append(g)
+
+
+## Held items for one group of people: one MultiMesh per kind, skinned to
+## each holder's right forearm by the crowd shader (so they share the
+## person's transform and custom data). Only drawn up close.
+func _make_items(xf: Array, cu: Array, range_end: float) -> Array:
+	_load_items()
+	var out := []
+	for kind in range(1, 4):
+		var idx := []
+		for i in cu.size():
+			if held(cu[i]) == kind:
+				idx.append(i)
+		if idx.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = _item_meshes[kind - 1]
+		mm.instance_count = idx.size()
+		var map := {}
+		for j in idx.size():
+			var i: int = idx[j]
+			mm.set_instance_transform(j, xf[i])
+			mm.set_instance_custom_data(j, cu[i])
+			map[i] = j
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat_item
+		mmi.visibility_range_end = range_end
+		mmi.visibility_range_end_margin = 4.0
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
+		out.append({"mm": mm, "map": map})
+	return out
 
 
 func _bucket(buckets: Dictionary, xf: Transform3D, v: int, custom: Color) -> void:
@@ -1026,6 +1124,9 @@ func _clear_around(ball: Vector3, golfer: Vector3, pin: Vector3) -> void:
 		var i: int = h[1]
 		for mm in g["mms"]:
 			(mm as MultiMesh).set_instance_transform(i, g["xf"][i])
+		for it in g.get("items", []):
+			if it["map"].has(i):
+				(it["mm"] as MultiMesh).set_instance_transform(it["map"][i], g["xf"][i])
 	_hidden.clear()
 	var b := Vector2(ball.x, ball.z)
 	var gp := Vector2(golfer.x, golfer.z)
@@ -1049,6 +1150,9 @@ func _clear_around(ball: Vector3, golfer: Vector3, pin: Vector3) -> void:
 			if hide:
 				for mm in g["mms"]:
 					(mm as MultiMesh).set_instance_transform(i, zero)
+				for it in g.get("items", []):
+					if it["map"].has(i):
+						(it["mm"] as MultiMesh).set_instance_transform(it["map"][i], zero)
 				_hidden.append([g, i])
 
 
@@ -1070,7 +1174,8 @@ func _build_followers(count: int) -> void:
 		var f := {"line": li, "u": u, "target": u, "d": rng.randf_range(FRONT_MIN, FRONT_MAX),
 			"speed": 1.5, "walking": false, "blend": 0.0, "variant": v,
 			"scale": rng.randf_range(0.88, 0.98) if FEMALE[v] else rng.randf_range(0.95, 1.08),
-			"custom": _outfit(FEMALE[v]), "yaw": 0.0, "face_to": _ground3(layout.tee_pos)}
+			"custom": _outfit(FEMALE[v], HOLD_SHARE_FOLLOW), "yaw": 0.0, "face_to": _ground3(layout.tee_pos),
+			"idle_t": rng.randf_range(4.0, 20.0)}
 		f["index"] = per_var[v].size()
 		per_var[v].append(f)
 		_followers.append(f)
@@ -1095,6 +1200,7 @@ func _build_followers(count: int) -> void:
 		for f in list:
 			f["mm"] = mm
 			_update_follower(f, 0.0)
+	_attach_items(_followers)
 	# They start standing behind the tee, facing it.
 	for f in _followers:
 		f["yaw"] = _yaw_to(f, f["face_to"])
@@ -1132,6 +1238,9 @@ func _update_follower(f: Dictionary, dt: float) -> void:
 	var c: Color = f["custom"]
 	c.a = f["blend"]
 	mm.set_instance_custom_data(f["index"], c)
+	if f.has("item_mm"):
+		(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], xf)
+		(f["item_mm"] as MultiMesh).set_instance_custom_data(f["item_i"], c)
 
 
 ## Where the followers are now (for tests).
@@ -1140,3 +1249,440 @@ func follower_positions() -> Array:
 	for f in _followers:
 		out.append(_ground3(_line_pos(f["line"], f["u"], f["d"])))
 	return out
+
+
+# ---------------------------------------------------------------------------
+# Round 8: held items, wandering, people between holes, marshals
+# ---------------------------------------------------------------------------
+
+## Meshes for a beer cup, a water bottle and a hot dog, built in the crowd
+## mesh's rest pose at the right hand (arm hanging down), so that after the
+## elbow bends the drink stands upright. Vertex colour = albedo, alpha =
+## roughness; the UVs put every vertex on the right forearm.
+static func _load_items() -> void:
+	if not _item_meshes.is_empty():
+		return
+	var up := Vector3(0, 0, 1)        # "up" once the forearm points forward
+	var out := Vector3(1, 0, 0)       # across the body
+	var palm := HAND_R + Vector3(0.012, 0.0, 0.0)
+	# Beer: a tall plastic cup of amber beer with a white head.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_cyl(st, palm + up * -0.055, palm + up * 0.06, 0.036, 0.043, Color(0.86, 0.58, 0.14, 0.25), true)
+	_cyl(st, palm + up * 0.06, palm + up * 0.078, 0.043, 0.044, Color(0.96, 0.94, 0.86, 0.6), true)
+	_item_meshes.append(st.commit())
+	# Water: a clear blue bottle with a white cap.
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_cyl(st, palm + up * -0.07, palm + up * 0.08, 0.031, 0.031, Color(0.62, 0.8, 0.95, 0.15), true)
+	_cyl(st, palm + up * 0.08, palm + up * 0.11, 0.031, 0.014, Color(0.62, 0.8, 0.95, 0.15), false)
+	_cyl(st, palm + up * 0.11, palm + up * 0.128, 0.015, 0.015, Color(0.95, 0.95, 0.95, 0.5), true)
+	_item_meshes.append(st.commit())
+	# Hot dog: a bun across the hand with the sausage and a line of mustard.
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := palm + up * 0.02
+	_cyl(st, c - out * 0.085, c + out * 0.085, 0.03, 0.03, Color(0.86, 0.62, 0.33, 0.8), true)
+	_cyl(st, c + up * 0.022 - out * 0.1, c + up * 0.022 + out * 0.1, 0.015, 0.015, Color(0.62, 0.24, 0.14, 0.45), true)
+	_cyl(st, c + up * 0.037 - out * 0.07, c + up * 0.037 + out * 0.07, 0.004, 0.004, Color(0.95, 0.78, 0.12, 0.5), false)
+	_item_meshes.append(st.commit())
+
+
+## A capped cylinder (cone if the radii differ) from a to b.
+static func _cyl(st: SurfaceTool, a: Vector3, b: Vector3, ra: float, rb: float, col: Color, caps: bool) -> void:
+	var ax := (b - a).normalized()
+	var u := ax.cross(Vector3(0, 1, 0) if absf(ax.y) < 0.9 else Vector3(1, 0, 0)).normalized()
+	var w := ax.cross(u)
+	var n := 10
+	for i in n:
+		var t0 := TAU * i / n
+		var t1 := TAU * (i + 1) / n
+		var d0 := u * cos(t0) + w * sin(t0)
+		var d1 := u * cos(t1) + w * sin(t1)
+		var quad := [[a + d0 * ra, d0], [b + d0 * rb, d0], [b + d1 * rb, d1], [a + d1 * ra, d1]]
+		for k in [0, 1, 2, 0, 2, 3]:
+			st.set_color(col)
+			st.set_uv(ITEM_UV)
+			st.set_normal(quad[k][1])
+			st.add_vertex(quad[k][0])
+		if caps:
+			for cap in [[a, -ax, ra, false], [b, ax, rb, true]]:
+				var cc: Vector3 = cap[0]
+				var cn: Vector3 = cap[1]
+				var r: float = cap[2]
+				var tri := [cc, cc + d0 * r, cc + d1 * r] if cap[3] else [cc, cc + d1 * r, cc + d0 * r]
+				for q in tri:
+					st.set_color(col)
+					st.set_uv(ITEM_UV)
+					st.set_normal(cn)
+					st.add_vertex(q)
+
+
+## Gives followers and passers who hold something an item instance.
+func _attach_items(people: Array) -> void:
+	_load_items()
+	var by_kind := [[], [], []]
+	for f in people:
+		var k := held(f["custom"])
+		if k >= 1 and k <= 3:
+			by_kind[k - 1].append(f)
+	var bb := layout.bbox
+	for k in 3:
+		if by_kind[k].is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = _item_meshes[k]
+		mm.instance_count = by_kind[k].size()
+		mm.custom_aabb = AABB(Vector3(bb.position.x - 200.0, -200.0, bb.position.y - 200.0), Vector3(bb.size.x + 400.0, 600.0, bb.size.y + 400.0))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat_item
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
+		for j in by_kind[k].size():
+			by_kind[k][j]["item_mm"] = mm
+			by_kind[k][j]["item_i"] = j
+
+
+## A follower who has been standing a while shuffles along the rope a few
+## steps, or now and then wanders further down it to see something else.
+func _wander(f: Dictionary) -> void:
+	f["idle_t"] = rng.randf_range(7.0, 24.0)
+	var li: int = f["line"]
+	var umax: float = lines[li]["u"][lines[li]["u"].size() - 1]
+	var b2 := Vector2(_last_ball.x, _last_ball.z)
+	var g2 := Vector2(_last_golfer.x, _last_golfer.z)
+	for _try in 6:
+		var far := rng.randf() < 0.15
+		var du := rng.randf_range(12.0, 35.0) if far else rng.randf_range(1.0, 4.5)
+		var u := clampf(float(f["u"]) + du * (1.0 if rng.randf() < 0.5 else -1.0), 3.0, umax - 3.0)
+		var d := rng.randf_range(FRONT_MIN, FRONT_MAX)
+		var p := _line_pos(li, u, d)
+		if p.distance_to(b2) < 6.0 or p.distance_to(g2) < 6.0 or not _spot_ok(p, 0.6):
+			continue
+		f["target"] = u
+		f["d"] = d
+		f["speed"] = rng.randf_range(1.2, 1.5) if far else rng.randf_range(0.7, 1.0)
+		f["walking"] = true
+		return
+
+
+## The way behind the crowd that people take between holes: for every 3 m
+## along each rope line, a distance behind the rope that is clear ground.
+func _build_back_paths() -> void:
+	_back_d.clear()
+	for li in lines.size():
+		var L: Dictionary = lines[li]
+		var umax: float = L["u"][L["u"].size() - 1]
+		var arr := PackedFloat32Array()
+		var u := 0.0
+		while u <= umax + 3.0:
+			var got := -1.0
+			for d in [10.5, 12.5, 9.0, 14.5, 7.6]:
+				if _spot_ok(_line_pos(li, u, d), 0.8):
+					got = d
+					break
+			arr.append(got)
+			u += 3.0
+		_back_d.append(arr)
+
+
+func _back_at(li: int, u: float) -> float:
+	var arr: PackedFloat32Array = _back_d[li]
+	var i := clampi(int(round(u / 3.0)), 0, arr.size() - 1)
+	var i2 := clampi(int(floor(u / 3.0)), 0, arr.size() - 2)
+	var a := arr[i2]
+	var b := arr[i2 + 1]
+	if a < 0.0 or b < 0.0:
+		return arr[i]
+	return lerpf(a, b, clampf(u / 3.0 - i2, 0.0, 1.0))
+
+
+## People on their way between holes: they walk the length of the hole
+## behind the gallery, some in twos, carrying drinks and food, and come back
+## a while after they leave.
+func _build_passers(count: int) -> void:
+	if count <= 0 or lines.size() < 2:
+		return
+	var per_var: Array = []
+	for v in STANDING.size():
+		per_var.append([])
+	var list := []
+	var i := 0
+	while i < count:
+		var li := i % 2
+		var umax: float = lines[li]["u"][lines[li]["u"].size() - 1]
+		var u := rng.randf_range(0.0, umax)
+		var to_end := rng.randf() < 0.5
+		var pair := 2 if rng.randf() < 0.35 and i + 1 < count else 1
+		for k in pair:
+			var v := _pick_standing()
+			var f := {"line": li, "u": clampf(u - k * 1.1, 0.0, umax), "target": umax + 6.0 if to_end else -6.0,
+				"d": 0.0, "lat": k * 0.7, "speed": 1.25, "walking": true, "blend": 1.0, "variant": v,
+				"scale": rng.randf_range(0.88, 0.98) if FEMALE[v] else rng.randf_range(0.95, 1.08),
+				"custom": _outfit(FEMALE[v], HOLD_SHARE_PASSER), "yaw": 0.0, "face_to": Vector3.ZERO,
+				"passer": true, "wait": 0.0}
+			f["speed"] = rng.randf_range(1.1, 1.4)
+			f["index"] = per_var[v].size()
+			per_var[v].append(f)
+			list.append(f)
+			i += 1
+	var lvl := 0 if quality >= 1 else 1
+	var bb := layout.bbox
+	for v in STANDING.size():
+		if per_var[v].is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = _meshes.get(STANDING[v] + LODS[lvl])
+		mm.instance_count = per_var[v].size()
+		mm.custom_aabb = AABB(Vector3(bb.position.x - 200.0, -200.0, bb.position.y - 200.0), Vector3(bb.size.x + 400.0, 600.0, bb.size.y + 400.0))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Passers_%d" % v
+		mmi.multimesh = mm
+		mmi.material_override = mat_stand
+		add_child(mmi)
+		for f in per_var[v]:
+			f["mm"] = mm
+	_attach_items(list)
+	for f in list:
+		_followers.append(f)
+		f["passer_mm"] = f["mm"]
+		_update_passer(f, 0.0)
+
+
+func _update_passer(f: Dictionary, dt: float) -> void:
+	var mm: MultiMesh = f["mm"]
+	var li: int = f["line"]
+	var umax: float = lines[li]["u"][lines[li]["u"].size() - 1]
+	var zero := Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -500, 0))
+	if float(f["wait"]) > 0.0:
+		f["wait"] = float(f["wait"]) - dt
+		if f["wait"] <= 0.0:
+			# Back from another hole, from one end or the other.
+			var from_start := rng.randf() < 0.5
+			f["u"] = -6.0 if from_start else umax + 6.0
+			f["target"] = umax + 6.0 if from_start else -6.0
+		else:
+			mm.set_instance_transform(f["index"], zero)
+			if f.has("item_mm"):
+				(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], zero)
+			return
+	var du: float = float(f["target"]) - float(f["u"])
+	f["u"] = float(f["u"]) + signf(du) * minf(absf(du), float(f["speed"]) * dt)
+	if absf(du) < 0.1:
+		# Gone to another hole; back in a while.
+		f["wait"] = rng.randf_range(12.0, 50.0)
+		return
+	var u: float = f["u"]
+	var uc := clampf(u, 0.0, umax)
+	var d := _back_at(li, uc)
+	var xf := zero
+	if d >= 0.0:
+		var dir := _line_dir(li, uc) * signf(du)
+		var p := _line_pos(li, uc, d + float(f["lat"])) + dir * (u - uc) * signf(du)
+		if dir.length() > 0.1 and dt > 0.0:
+			f["yaw"] = lerp_angle(float(f["yaw"]), atan2(dir.x, dir.y), 1.0 - exp(-dt * 6.0))
+		elif dir.length() > 0.1:
+			f["yaw"] = atan2(dir.x, dir.y)
+		xf = Transform3D(Basis(Vector3.UP, f["yaw"]).scaled(Vector3.ONE * float(f["scale"])), _ground3(p) + Vector3(0, -0.015, 0))
+	mm.set_instance_transform(f["index"], xf)
+	var c: Color = f["custom"]
+	c.a = 1.0
+	mm.set_instance_custom_data(f["index"], c)
+	if f.has("item_mm"):
+		(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], xf)
+		(f["item_mm"] as MultiMesh).set_instance_custom_data(f["item_i"], c)
+
+
+## Marshals in green shirts at the ropes, each with a QUIET sign on a pole.
+## They raise the signs while the player gets ready to hit.
+func _build_marshals(count: int) -> void:
+	if count <= 0 or lines.size() < 2:
+		return
+	_marshal_mm = MultiMesh.new()
+	_marshal_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_marshal_mm.use_custom_data = true
+	_marshal_mm.mesh = _meshes.get(STANDING[1] + LODS[0])
+	_marshal_mm.instance_count = count
+	var bb := layout.bbox
+	_marshal_mm.custom_aabb = AABB(Vector3(bb.position.x - 200.0, -200.0, bb.position.y - 200.0), Vector3(bb.size.x + 400.0, 600.0, bb.size.y + 400.0))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Marshals"
+	mmi.multimesh = _marshal_mm
+	mmi.material_override = mat_stand
+	add_child(mmi)
+	for i in count:
+		# Green shirt and cap, khaki trousers; marshal = holds item 4.
+		var skin := rng.randi_range(0, 5)
+		var custom := Color(12 + 32 * 0 + 256 * 4, 9 + 32 * skin + 256 * rng.randi_range(0, 5), rng.randf(), 0.0)
+		var sign := _make_sign()
+		add_child(sign)
+		var m := {"custom": custom, "sign": sign, "xf": Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -500, 0))}
+		_marshals.append(m)
+		_marshal_mm.set_instance_custom_data(i, custom)
+		_marshal_mm.set_instance_transform(i, m["xf"])
+		sign.visible = false
+
+
+## A white paddle with QUIET on both faces, on a wooden pole. Local +Y runs
+## up the pole from the hand, +Z is the front face.
+func _make_sign() -> Node3D:
+	var root := Node3D.new()
+	root.name = "QuietSign"
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.55, 0.42, 0.28)
+	wood.roughness = 0.8
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.013
+	cm.bottom_radius = 0.013
+	cm.height = 0.95
+	cm.radial_segments = 8
+	pole.mesh = cm
+	pole.material_override = wood
+	pole.position = Vector3(0, 0.38, 0)
+	root.add_child(pole)
+	var board_m := StandardMaterial3D.new()
+	board_m.albedo_color = Color(0.96, 0.96, 0.93)
+	board_m.roughness = 0.6
+	var paddle := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.56, 0.3, 0.02)
+	paddle.mesh = bm
+	paddle.material_override = board_m
+	paddle.position = Vector3(0, 0.92, 0)
+	root.add_child(paddle)
+	var rim := StandardMaterial3D.new()
+	rim.albedo_color = Color(0.1, 0.33, 0.2)
+	var frame := MeshInstance3D.new()
+	var fm := BoxMesh.new()
+	fm.size = Vector3(0.6, 0.34, 0.012)
+	frame.mesh = fm
+	frame.material_override = rim
+	frame.position = Vector3(0, 0.92, 0)
+	root.add_child(frame)
+	for side in [1.0, -1.0]:
+		var l := Label3D.new()
+		l.text = "QUIET"
+		l.font = load("res://fonts/BarlowCondensed-Bold.ttf")
+		l.font_size = 96
+		l.pixel_size = 0.0021
+		l.modulate = Color(0.08, 0.3, 0.18)
+		l.outline_size = 0
+		l.double_sided = false
+		l.shaded = true
+		l.position = Vector3(0, 0.92, 0.0115 * side)
+		if side < 0.0:
+			l.rotation = Vector3(0, PI, 0)
+		root.add_child(l)
+	for c in root.get_children():
+		if c is GeometryInstance3D:
+			(c as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	return root
+
+
+## Puts the marshals at the ropes a little ahead of the ball, facing the
+## crowd, so they are in view down the shot.
+func _place_marshals(ball: Vector3, golfer: Vector3, pin: Vector3) -> void:
+	if _marshals.is_empty():
+		return
+	var b2 := Vector2(ball.x, ball.z)
+	var g2 := Vector2(golfer.x, golfer.z)
+	var per_line := int(ceil(_marshals.size() / 2.0))
+	var mi := 0
+	for li in 2:
+		var L: Dictionary = lines[li]
+		var umax: float = L["u"][L["u"].size() - 1]
+		var u0 := _project(li, b2)
+		# Toward the green along this line.
+		var ahead := 1.0 if _line_pos(li, minf(u0 + 5.0, umax), 0.0).distance_to(Vector2(pin.x, pin.z)) < _line_pos(li, maxf(u0 - 5.0, 0.0), 0.0).distance_to(Vector2(pin.x, pin.z)) else -1.0
+		for k in per_line:
+			if mi >= _marshals.size():
+				break
+			var placed := false
+			for off in [11.0, 15.0, 7.0, 19.0, 24.0]:
+				var u := clampf(u0 + ahead * (off + k * 7.0), 1.0, umax - 1.0)
+				var p := _line_pos(li, u, 0.3)
+				if p.distance_to(b2) < 7.0 or p.distance_to(g2) < 7.0 or not _spot_ok(p, 0.5):
+					continue
+				var outward: Vector2 = L["n"][clampi(L["u"].bsearch(u) - 1, 0, L["n"].size() - 1)]
+				var xf := Transform3D(_face(outward), _ground3(p) + Vector3(0, -0.015, 0))
+				_marshals[mi]["xf"] = xf
+				placed = true
+				break
+			if not placed:
+				_marshals[mi]["xf"] = Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -500, 0))
+			_marshal_mm.set_instance_transform(mi, _marshals[mi]["xf"])
+			(_marshals[mi]["sign"] as Node3D).visible = placed
+			mi += 1
+	_place_signs()
+
+
+## QUIET signs up (the player is getting ready) or down (after the shot).
+func set_quiet(on: bool) -> void:
+	if on == _quiet:
+		return
+	_quiet = on
+	_quiet_delay = 0.35 if not on else 0.0
+	if sfx and density > 0.0:
+		sfx.set_crowd_ambience(density * (0.3 if on else 1.0))
+
+
+func _update_signs(dt: float) -> void:
+	if _marshals.is_empty():
+		return
+	if _quiet_delay > 0.0:
+		_quiet_delay -= dt
+		return
+	var tgt := 1.0 if _quiet else 0.0
+	if absf(_sign_up - tgt) < 0.0005:
+		return
+	_sign_up = move_toward(_sign_up, tgt, dt * 1.6)
+	var e := smoothstep(0.0, 1.0, _sign_up)
+	for m in _mats:
+		m.set_shader_parameter("sign_up", e)
+	_place_signs()
+
+
+## The sign sits in the marshal's right hand. The arm is turned exactly as
+## the crowd shader turns it (shoulder, then elbow), so the pole stays in
+## the hand.
+func _place_signs() -> void:
+	var e := smoothstep(0.0, 1.0, _sign_up)
+	var pose := P_SIGN_DOWN.lerp(P_SIGN_UP, e)
+	var px := deg_to_rad(pose.x)
+	var py := deg_to_rad(pose.y)
+	var pz := deg_to_rad(pose.z)
+	var pw := deg_to_rad(pose.w)
+	var sx := -1.0
+	var rs := _rz(py * sx) * _rx(-px)
+	var re := _ry(-pw * sx) * _rx(-pz)
+	var te := Transform3D(re, ELBOW_R - re * ELBOW_R)
+	var ts := Transform3D(rs, SHOULDER_R - rs * SHOULDER_R)
+	var s0 := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0)), HAND_R + Vector3(0.012, 0, 0))
+	for m in _marshals:
+		var sign: Node3D = m["sign"]
+		if sign.visible:
+			sign.global_transform = global_transform * (m["xf"] as Transform3D) * ts * te * s0
+
+
+static func _rx(a: float) -> Basis:
+	var c := cos(a)
+	var s := sin(a)
+	return Basis(Vector3(1, 0, 0), Vector3(0, c, s), Vector3(0, -s, c))
+
+
+static func _ry(a: float) -> Basis:
+	var c := cos(a)
+	var s := sin(a)
+	return Basis(Vector3(c, 0, -s), Vector3(0, 1, 0), Vector3(s, 0, c))
+
+
+static func _rz(a: float) -> Basis:
+	var c := cos(a)
+	var s := sin(a)
+	return Basis(Vector3(c, s, 0), Vector3(-s, c, 0), Vector3(0, 0, 1))

@@ -180,6 +180,7 @@ func _build_hole_card() -> void:
 	p.position = Vector2(40, 36)
 	p.custom_minimum_size = Vector2(250, 0)
 	play_ui.add_child(p)
+	add_focus_item("info", p)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 0)
 	p.add_child(v)
@@ -215,6 +216,7 @@ func _build_wind() -> void:
 	p.offset_right = -40
 	p.offset_top = 36
 	play_ui.add_child(p)
+	add_focus_item("info", p)
 	wind_widget = WindWidget.new()
 	wind_widget.hud = self
 	wind_widget.custom_minimum_size = Vector2(136, 140)
@@ -230,6 +232,7 @@ func _build_club_card() -> void:
 	p.offset_bottom = -40
 	p.custom_minimum_size = Vector2(270, 0)
 	play_ui.add_child(p)
+	add_focus_item("club", p)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 0)
 	p.add_child(v)
@@ -253,12 +256,16 @@ func _build_meter() -> void:
 	meter.anchor_bottom = 0.5
 	meter.anchor_left = 0.6
 	meter.anchor_right = 0.6
+	# Round 8: smaller (about three quarters size) and see-through, so it
+	# sits quietly beside the shot instead of in front of it.
 	meter.offset_left = 0
 	meter.offset_right = 210
-	meter.offset_top = -330
-	meter.offset_bottom = 230
+	meter.offset_top = -257   # keeps the scaled bar where the full-size one was centred
+	meter.offset_bottom = 303
+	meter.scale = Vector2(METER_SCALE, METER_SCALE)
 	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_ui.add_child(meter)
+	add_focus_item("meter", meter)
 
 
 func _build_minimap() -> void:
@@ -272,6 +279,7 @@ func _build_minimap() -> void:
 	p.offset_top = -364
 	p.offset_bottom = -40
 	play_ui.add_child(p)
+	add_focus_item("info", p)
 	minimap = Minimap.new()
 	minimap.hud = self
 	minimap.custom_minimum_size = Vector2(164, 304)
@@ -282,6 +290,7 @@ func _build_pin_label() -> void:
 	pin_label = outlined(label("", f_cond_semi, 26), 7)
 	pin_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	play_ui.add_child(pin_label)
+	add_focus_item("pin", pin_label)
 
 
 func _build_toast() -> void:
@@ -512,7 +521,7 @@ func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mod
 
 
 func set_pin_label(screen: Vector2, on: bool, text: String) -> void:
-	pin_label.visible = on
+	pin_label.visible = on and _focus_a["pin"] > 0.01
 	if on:
 		pin_label.text = text
 		pin_label.size = Vector2(240, 34)
@@ -620,7 +629,69 @@ func hide_shot_stats() -> void:
 		shot_strip.t = maxf(shot_strip.t, shot_strip.dur)
 
 
+## How much of the HUD shows (round 8). FULL while you line up a shot;
+## INTRO while the camera flies over a new hole (only the hole card);
+## SWING while you swing (the bar and your club, the rest fades away);
+## FLIGHT while the ball is in the air (nothing but the ball).
+enum Focus { FULL, INTRO, SWING, FLIGHT }
+const METER_SCALE := 0.74
+const METER_ALPHA := 0.8
+const FOCUS_ALPHA := {
+	Focus.FULL: {"info": 1.0, "club": 1.0, "meter": METER_ALPHA, "pin": 1.0},
+	Focus.INTRO: {"info": 0.0, "club": 0.0, "meter": 0.0, "pin": 0.0},
+	Focus.SWING: {"info": 0.0, "club": 0.85, "meter": METER_ALPHA, "pin": 0.0},
+	Focus.FLIGHT: {"info": 0.0, "club": 0.0, "meter": 0.0, "pin": 0.0},
+}
+var focus := Focus.FULL
+var _focus_items := {"info": [], "club": [], "meter": [], "pin": []}
+var _focus_a := {"info": 1.0, "club": 1.0, "meter": METER_ALPHA, "pin": 1.0}
+var _focus_delay := 0.0
+
+
+## Puts a card in one of the focus groups, so it fades with that group.
+func add_focus_item(group: String, item: CanvasItem) -> void:
+	_focus_items[group].append(item)
+	item.modulate.a = _focus_a[group]
+
+
+## delay: seconds before the fade starts (FLIGHT waits a moment so the
+## shot result on the bar can be read).
+func set_focus(f: Focus, delay := 0.0, instant := false) -> void:
+	focus = f
+	_focus_delay = delay
+	if instant:
+		for g in _focus_a:
+			_focus_a[g] = FOCUS_ALPHA[f][g]
+		_apply_focus()
+
+
+func _apply_focus() -> void:
+	for g in _focus_items:
+		for it in _focus_items[g]:
+			if is_instance_valid(it):
+				(it as CanvasItem).modulate.a = _focus_a[g]
+
+
+func _update_focus(dt: float) -> void:
+	if _focus_delay > 0.0:
+		_focus_delay -= dt
+		return
+	var target: Dictionary = FOCUS_ALPHA[focus]
+	var changed := false
+	for g in _focus_a:
+		var a: float = _focus_a[g]
+		var tg: float = target[g]
+		if absf(a - tg) > 0.001:
+			# Fade out quickly, fade back in a little slower.
+			var rate := 5.0 if tg < a else 3.0
+			_focus_a[g] = move_toward(a, tg, rate * dt)
+			changed = true
+	if changed:
+		_apply_focus()
+
+
 func _process(dt: float) -> void:
+	_update_focus(dt)
 	if toast_t > 0.0:
 		toast_t -= dt
 		if toast_t < 0.6:
@@ -743,7 +814,7 @@ class SwingMeter extends Control:
 	var accuracy := 0.0      # result, shown after the click
 	var show_result := false
 	var putter := false
-	const ZONE := 0.035      # half-height of the sweet spot
+	const ZONE := 0.045      # half-height of the sweet spot (round 8: a little wider)
 	const LOW := -0.22       # bottom of the bar (the miss zone ends here)
 	const TOP_PAD := 58.0
 	const BOTTOM_PAD := 18.0
@@ -764,10 +835,8 @@ class SwingMeter extends Control:
 		var y_low := bar_y(LOW)
 		# Card behind the bar.
 		var bg := StyleBoxFlat.new()
-		bg.bg_color = Hud.PANEL
-		bg.set_corner_radius_all(6)
-		bg.shadow_color = Color(0, 0, 0, 0.25)
-		bg.shadow_size = 10
+		bg.bg_color = Color(Hud.PANEL, 0.42)
+		bg.set_corner_radius_all(8)
 		draw_style_box(bg, Rect2(0, 0, 136, size.y))
 		# Track.
 		draw_rect(Rect2(x0, y_top, W, y_low - y_top), Color(1, 1, 1, 0.08))

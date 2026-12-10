@@ -20,8 +20,8 @@ signal exit_to_menu
 enum S { LOADING, FLYOVER, AIM, BACKSWING, RETURN, SWING, FLIGHT, RESULT, HOLE_DONE, ROUND_DONE }
 
 const MAX_STROKES := 10
-const FILL_TIME := 1.1      # seconds for the power marker to climb the whole bar
-const NEEDLE_SPEED := 1.35  # how fast the marker comes back down (bars per second)
+const FILL_TIME := 1.65     # seconds for the power marker to climb the whole bar (round 8: slower)
+const NEEDLE_SPEED := 0.95  # how fast the marker comes back down (bars per second; round 8: slower)
 const MISS_AT := -0.2       # marker position where a missed tap becomes a mishit
 
 var course_i := 0
@@ -204,6 +204,7 @@ func load_hole() -> void:
 	hud.hide_shot_stats()
 	hud.show_scorecard(false)
 	hud.show_play(false)
+	hud.set_focus(Hud.Focus.INTRO, 0.0, true)
 	hud.toast_t = 0.0
 	hud.toast_box.modulate.a = 0.0
 	if champ:
@@ -289,7 +290,7 @@ func _start_flyover() -> void:
 		pts.append(ball_pos + r3 * 3.4 + d3 * 3.2 + Vector3.UP * 1.25)
 		looks.append(ball_pos - r3 * 0.7 + Vector3.UP * 1.05)
 		dur = 7.0
-		_show_tee_caption()
+		# Round 8: no lower-third caption here; the hole card says it all.
 	pts.append(ball_pos - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95)
 	looks.append(ball_pos + d3 * 30.0 + Vector3.UP * 2.5)
 	cam.start_flyover(pts, looks, dur)
@@ -418,8 +419,16 @@ func _process(dt: float) -> void:
 	vis.set_ball(ball_pos if state != S.FLIGHT else ball.pos)
 
 
+## Round 8: marshals raise QUIET signs while the player sets up.
+func _crowd_quiet(on: bool) -> void:
+	if gallery and is_instance_valid(gallery) and gallery.has_method("set_quiet"):
+		gallery.call("set_quiet", on)
+
+
 func _enter_aim() -> void:
 	_set_state(S.AIM)
+	hud.set_focus(Hud.Focus.FULL)
+	_crowd_quiet(true)
 	vis.tracer_alpha = 0.0
 	cam.mode = CameraRig.Mode.AIM
 	cam.set_aim(ball_pos, aim_dir, club == Clubs.PUTTER)
@@ -553,6 +562,10 @@ func _start_backswing() -> void:
 	hud.meter.needle = -1.0
 	hud.meter.show_result = false
 	golfer.begin_backswing()
+	hud.set_focus(Hud.Focus.SWING)
+	hud.intro_card.dismiss()
+	if bcast:
+		bcast.hide_lower_third()
 	hud.hint("Click to set the power")
 	if landing_view:
 		landing_view = false
@@ -647,6 +660,9 @@ func _on_impact() -> void:
 	flight_track = PackedVector2Array([Vector2(ball_pos.x, ball_pos.z)])
 	hud.minimap.show_land = false
 	_update_score_label()
+	hud.set_focus(Hud.Focus.FLIGHT, 0.7)
+	_crowd_quiet(false)
+	hud.hint("")
 	_set_state(S.FLIGHT)
 	last_bounce_sound = 0.0
 

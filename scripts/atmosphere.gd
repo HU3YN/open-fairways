@@ -41,8 +41,7 @@ func setup(p_env: WorldEnv, p_theme: Dictionary, p_quality: int) -> void:
 	var se := float(theme["sun_energy"])
 	_sun_light = Vector3(sc.r, sc.g, sc.b) * se
 	_build_dome()
-	if quality >= 1:
-		_build_motes()
+	# Round 8: the floating sun motes read as bugs, so they're off.
 
 
 func _ready() -> void:

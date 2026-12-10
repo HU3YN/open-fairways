@@ -76,6 +76,10 @@ func setup(p_hud: Hud, p_event_name: String) -> void:
 	caddy_label.custom_minimum_size = Vector2(470, 0)
 	h.add_child(caddy_label)
 	caddy_panel.visible = false
+	# Round 8: the leaderboard, ticker and caddy line fade away while you
+	# swing and while the ball is in the air (see Hud.set_focus).
+	for it in [board, ticker, caddy_panel]:
+		hud.add_focus_item("info", it)
 
 
 ## Positions that depend on the HUD's own cards (their size depends on the font).

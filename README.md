@@ -7,7 +7,7 @@ based on real carry distances.
 Everything is made from scratch for this project: the courses, the golfer,
 the trees, the sounds and the menus. Nothing is copied from another game.
 
-![Open Fairways](screenshots/round7/island_green_par3.png)
+![Open Fairways](screenshots/round6/golden_hour_sun_shafts.png)
 
 ## Download and play
 
@@ -133,10 +133,15 @@ screen shows which you have won and your best finishes.
   same holes as you; their scores are simulated hole by hole as you go.
 - **Championship setup:** tougher pin positions near the edges of the
   greens (a new set each round), slightly steeper greens and more wind.
-- **On the course:** a live leaderboard, a caption on every tee, a news
-  ticker with the field's birdies and bogeys, your caddy's advice for every
-  shot ("152 to the pin, plays 160 into the wind. Smooth 8-iron, about 93%."),
-  crowds lining the holes and a caddy at your side.
+- **On the course:** a live leaderboard, a news ticker with the field's
+  birdies and bogeys, your caddy's advice for every shot ("152 to the pin,
+  plays 160 into the wind. Smooth 8-iron, about 93%."), crowds lining the
+  holes and a caddy at your side. Fans drink beer and water, eat hot dogs,
+  shuffle about and walk between holes, and marshals raise QUIET signs while
+  you set up.
+- **A clean screen:** the panels fade out during the hole flyover, during
+  your swing only the club card and power bar stay, and in ball flight the
+  screen is clear so you can watch the ball.
 - A tie for the lead goes to a sudden-death playoff on the 18th. Win and the
   trophy is presented on the green.
 

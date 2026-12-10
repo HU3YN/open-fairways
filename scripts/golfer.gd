@@ -105,6 +105,15 @@ var _hands := Vector3.ZERO
 var _cdir := Vector3.DOWN
 var _wrist_l_target := Vector3.ZERO
 var _wrist_r_target := Vector3.ZERO
+# Round 8: each hand points partway between its forearm and the shaft (the
+# shaft runs across the palm, as in a real grip), so the wrist never bends
+# more than a real wrist can. These hold last frame's forearm directions.
+var _fore_l := Vector3.DOWN
+var _fore_r := Vector3.DOWN
+var HAND_BLEND := 0.5
+const HAND_MAX_DEG := 42.0
+var HAND_TWIST_L := -0.35
+var HAND_TWIST_R := 1.4
 var _foot_l := Vector3.ZERO
 var _foot_r := Vector3.ZERO
 
@@ -454,6 +463,8 @@ func debug_pose(a_deg: float, b_deg: float, ph := Phase.BACKSWING) -> void:
 		_fin_beta = beta
 		_imp = _impact_body(1.0)
 		_fin = _finish_body(1.0)
+	# Twice, so the hands settle (they use the forearms of the last solve).
+	_apply_pose()
 	_apply_pose()
 
 
@@ -919,7 +930,7 @@ func _apply_pose() -> void:
 
 	# The body, made to keep the hands within reach (not needed once he is
 	# relaxing after the finish, where the hands move to the body instead).
-	_reach_target = _hands - _cdir * 0.07
+	_reach_target = _hands - _hand_dir(_fore_l, _cdir) * 0.07
 	# It only matters near the ball: in the middle of the swing nobody can
 	# see a centimetre, so the fix fades out as the arms swing up.
 	_reach_fix_w = (1.0 - _relax_k()) * (1.0 - smoothstep(0.2, 0.7, absf(alpha)))
@@ -941,7 +952,7 @@ func _apply_pose() -> void:
 	elif r > 0.0:
 		_hands = _hands.lerp(pivot + arm_reach * (ball_local - pivot).normalized(), r * 0.5)
 		_cdir = _cdir.slerp((ball_local - pivot).normalized(), r * 0.5)
-	_wrist_l_target = _hands - _cdir * 0.07
+	_wrist_l_target = _hands - _hand_dir(_fore_l, _cdir) * 0.07
 
 	# Feet: planted, toes turned out a little. The trail heel comes up after
 	# impact and the foot rolls onto its toes; the ankle swings up and toward
@@ -1018,12 +1029,14 @@ func _solve() -> void:
 				"lowerarm01.L", "lowerarm02.L":
 					out = _aim(carried, _wrist_l_target)
 				"wrist.L":
-					out = _aim_dir(carried, _cdir, -0.35)
+					_fore_l = G[p].basis.y.normalized()
+					var hd_l := _hand_dir(_fore_l, _cdir)
+					out = _aim_dir(carried, hd_l, HAND_TWIST_L)
 					# The club hangs from where the lead hand really is (if the
 					# arm could not quite reach, the club follows the hand).
-					grip_point = out.origin + _cdir * 0.07
+					grip_point = out.origin + hd_l * 0.07
 					club_dir = _cdir
-					_wrist_r_target = grip_point + _cdir * 0.055
+					_wrist_r_target = grip_point + _cdir * 0.055 - _hand_dir(_fore_r, _cdir) * 0.07
 				"upperarm01.R":
 					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm,
 						Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35))
@@ -1033,7 +1046,8 @@ func _solve() -> void:
 				"lowerarm01.R", "lowerarm02.R":
 					out = _aim(carried, _wrist_r_target)
 				"wrist.R":
-					out = _aim_dir(carried, _cdir, 0.35)
+					_fore_r = G[p].basis.y.normalized()
+					out = _aim_dir(carried, _hand_dir(_fore_r, _cdir), HAND_TWIST_R)
 				"upperleg01.L":
 					# The lead knee kicks in toward the ball in the backswing.
 					knee_l = _ik(carried.origin, _foot_l, len_thigh, len_shin, Vector3(0.25 - 0.75 * b_knee_in, 0.0, 1.0))
@@ -1060,6 +1074,21 @@ func _solve() -> void:
 		var local := out if p < 0 else G[p].affine_inverse() * out
 		sk.set_bone_pose_position(i, local.origin)
 		sk.set_bone_pose_rotation(i, local.basis.get_rotation_quaternion())
+
+
+## Where a hand points: turned from its forearm toward the shaft by about
+## half the angle between them, and never more than HAND_MAX_DEG.
+func _hand_dir(fore: Vector3, club: Vector3) -> Vector3:
+	var f := fore.normalized()
+	var c := club.normalized()
+	var ang := f.angle_to(c)
+	if ang < 1e-4:
+		return c
+	var turn := minf(ang * HAND_BLEND, deg_to_rad(HAND_MAX_DEG))
+	var axis := f.cross(c)
+	if axis.length() < 1e-6:
+		return f
+	return (Basis(axis.normalized(), turn) * f).normalized()
 
 
 ## Trail heel lift, eased so the foot peels off the ground smoothly.
