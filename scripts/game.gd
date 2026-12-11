@@ -32,6 +32,11 @@ var quality := 1
 var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
 var autoplay := false         # the game swings by itself (used for testing)
 var hold_aim := false         # with autoplay: stay at the first aim (frame-time tests)
+const DIP_OUT := 0.28     # seconds to dip to dark between shots
+const DIP_IN := 0.45      # seconds to fade back in
+var _dipping := false
+var _skip_at := -1.0      # when the flyover skip was pressed (state time)
+var human_pace := false       # with autoplay: play at a person's pace (feel tests)
 var round_title := ""
 
 var course: Dictionary
@@ -281,10 +286,52 @@ func load_hole() -> void:
 	_spawn_crowd()
 	_update_board()
 	_new_shot()
-	await get_tree().process_frame
+	_dipping = false
+	hud.dip.modulate.a = 0.0
+	hud.dip.visible = false
+	await _warm_up()
 	hud.hide_loading()
 	hud.show_play(true)
 	_start_flyover()
+
+
+## Round 11: the laptop renderer (OpenGL) prepares each shader the first time
+## it is drawn, which froze the first second of the flyover, the first aim
+## and the first ball flight. Behind the loading screen, draw the hole from
+## above and from the tee with the aim arc, landing ring, putt line, ball
+## tracer and putting grid all showing, so that work is done before play.
+func _warm_up() -> void:
+	golfer.visible = true
+	var d3 := Vector3(aim_dir.x, 0.0, aim_dir.y)
+	# From the tee, with every shot line on screen.
+	cam.mode = CameraRig.Mode.AIM
+	cam.set_aim(ball_pos, aim_dir, false)
+	cam.snap()
+	_update_preview()
+	var pl := PackedVector3Array()
+	var tr := PackedVector3Array()
+	for i in 12:
+		var p := ball_pos + d3 * (1.0 + i * 0.5)
+		pl.append(p + Vector3.UP * 0.02)
+		tr.append(ball_pos + d3 * (2.0 + i * 3.0) + Vector3.UP * (i * 0.8))
+	vis.set_putt_line(pl)
+	vis.clear_tracer()
+	for p in tr:
+		vis.add_tracer_point(p)
+	world.set_grid(true, Vector2(ball_pos.x, ball_pos.z), 12.0)
+	for i in 3:
+		await get_tree().process_frame
+	# From above the middle of the hole, looking at the green.
+	var mid := _v3(layout.route_point(layout.length_m * 0.5)) + Vector3.UP * 60.0
+	cam.start_flyover([mid] as Array[Vector3], [_v3(layout.pin)] as Array[Vector3], 1.0)
+	for i in 3:
+		await get_tree().process_frame
+	# Leave everything as a new shot expects it.
+	vis.hide_aim()
+	vis.clear_tracer()
+	vis.tracer_alpha = 0.0
+	world.set_grid(lie == HoleLayout.Surf.GREEN or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
+	preview_dirty = true
 
 
 func _start_flyover() -> void:
@@ -395,6 +442,7 @@ func _update_club_hud() -> void:
 func _set_state(s: S) -> void:
 	state = s
 	state_t = 0.0
+	_skip_at = -1.0
 
 
 func _process(dt: float) -> void:
@@ -403,8 +451,18 @@ func _process(dt: float) -> void:
 	state_t += dt
 	match state:
 		S.FLYOVER:
-			if cam.flyover_done() or (state_t > 0.3 and _take_press() >= 0) or autoplay:
+			if cam.flyover_done() or (autoplay and not human_pace):
 				_enter_aim()
+			elif _skip_at < 0.0 and state_t > 0.3 and _take_press() >= 0:
+				# Round 11: skipping dips to dark and cuts to the tee, instead
+				# of the camera racing across the whole hole.
+				_skip_at = state_t
+				hud.dip_to(1.0, DIP_OUT)
+			elif _skip_at >= 0.0 and state_t - _skip_at >= DIP_OUT:
+				_enter_aim()
+				cam.snap()
+				hud.intro_card.dismiss()
+				hud.dip_to(0.0, DIP_IN)
 		S.AIM:
 			_aim_update(dt)
 		S.BACKSWING:
@@ -418,6 +476,9 @@ func _process(dt: float) -> void:
 		S.RESULT:
 			result_wait -= dt
 			vis.fade_tracer(dt)
+			if not _dipping and result_wait <= DIP_OUT and _next_shot_needs_cut():
+				_dipping = true
+				hud.dip_to(1.0, DIP_OUT)
 			if result_wait <= 0.0:
 				_after_result()
 		S.HOLE_DONE:
@@ -453,6 +514,7 @@ func _enter_aim() -> void:
 	_crowd_quiet(true)
 	vis.tracer_alpha = 0.0
 	cam.mode = CameraRig.Mode.AIM
+	cam.water_y = -1e6
 	cam.set_aim(ball_pos, aim_dir, club == Clubs.PUTTER)
 	if not help_shown_once and not autoplay:
 		help_shown_once = true
@@ -500,7 +562,7 @@ func _aim_update(dt: float) -> void:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
 		_start_backswing()
-	if autoplay and not hold_aim and state_t > 0.6:
+	if autoplay and not hold_aim and state_t > (2.0 if human_pace else 0.6):
 		_auto_shot()
 
 
@@ -738,7 +800,7 @@ func _play_hit_sound() -> void:
 func _flight_update(dt: float) -> void:
 	fast_forward = Input.is_action_pressed("swing") and state_t > 0.4
 	var mult := 3.0 if fast_forward else 1.0
-	if autoplay:
+	if autoplay and not human_pace:
 		mult = 4.0
 	ball.step(dt * mult)
 	cam.ball = ball.pos
@@ -778,6 +840,8 @@ func _handle_events() -> void:
 				sfx.play("tree_hit" if e.get("wood", false) else "leaves", -6)
 			"water":
 				sfx.play("splash", -4)
+				var wp: Vector3 = e["pos"]
+				cam.water_y = wp.y
 			"holed":
 				sfx.play("cup", -2)
 	ball.events.clear()
@@ -828,13 +892,35 @@ func _on_ball_stopped() -> void:
 		return
 	_set_state(S.RESULT)
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
-	if autoplay:
+	if autoplay and not human_pace:
 		result_wait = 0.4
 
 
 func _after_result() -> void:
 	_new_shot()
 	_enter_aim()
+	if _dipping:
+		# The screen is dark: cut the camera to the new shot and fade back in.
+		_dipping = false
+		cam.snap()
+		hud.dip_to(0.0, DIP_IN)
+
+
+## Round 11: between shots the camera used to glide from the end of the ball's
+## roll to behind the golfer at the new spot. When that meant turning a long
+## way or travelling far, the view swung round at up to 1,900 degrees a second
+## and the golfer popped into place in plain sight. Those moves are now a
+## short dip to dark and a cut; small moves (most putts) still glide.
+func _next_shot_needs_cut() -> bool:
+	var to_pin := Vector2(layout.pin.x - ball_pos.x, layout.pin.y - ball_pos.z)
+	var f := -cam.global_transform.basis.z
+	var f2 := Vector2(f.x, f.z)
+	if f2.length() < 0.1 or to_pin.length() < 0.1:
+		return true
+	var ang := absf(rad_to_deg(f2.angle_to(to_pin)))
+	var far := cam.global_position.distance_to(ball_pos) > 9.0
+	var golfer_moves := Vector2(golfer.global_position.x - ball_pos.x, golfer.global_position.z - ball_pos.z).length() > 2.5
+	return far or ang > 40.0 or golfer_moves
 
 
 ## Where to drop after the ball went in the water: near where it last

@@ -24,6 +24,8 @@ var f_cond: Font        # condensed bold: big numbers and titles
 var f_cond_semi: Font   # condensed semibold: small caps-style labels
 
 var root: Control
+var dip: ColorRect
+var _dip_tw: Tween
 var hole_title: Label
 var hole_sub: Label
 var shot_label: Label
@@ -79,6 +81,15 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	# Round 11: a soft dip to dark between shots, under the panels, so the
+	# camera can cut to the next shot instead of whipping round to it.
+	dip = ColorRect.new()
+	dip.color = Color(0.02, 0.025, 0.03, 1.0)
+	dip.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dip.modulate.a = 0.0
+	dip.visible = false
+	root.add_child(dip)
 	play_ui = Control.new()
 	play_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	play_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -546,6 +557,17 @@ func show_loading(top: String, title: String, info: String) -> void:
 	loading_sub.text = top
 	loading_title.text = title
 	loading_info.text = info
+
+
+## Fades the dark dip to `a` (0 clear, 1 dark) over `t` seconds.
+func dip_to(a: float, t: float) -> void:
+	if _dip_tw and _dip_tw.is_valid():
+		_dip_tw.kill()
+	dip.visible = true
+	_dip_tw = create_tween()
+	_dip_tw.tween_property(dip, "modulate:a", a, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if a <= 0.0:
+		_dip_tw.tween_callback(func(): dip.visible = false)
 
 
 func hide_loading() -> void:
