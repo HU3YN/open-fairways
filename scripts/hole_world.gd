@@ -76,6 +76,15 @@ func _build(p_layout: HoleLayout) -> void:
 # Ground
 # ---------------------------------------------------------------------------
 
+## (cos, sin) of each angle, so the ground shader doesn't work them out
+## again for every pixel.
+static func _cos_sin(angles) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for a in angles:
+		out.append(Vector2(cos(float(a)), sin(float(a))))
+	return out
+
+
 func _build_ground() -> void:
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = load("res://shaders/terrain.gdshader")
@@ -85,12 +94,12 @@ func _build_ground() -> void:
 	terrain_mat.set_shader_parameter("fair", fair_arr)
 	terrain_mat.set_shader_parameter("fair_n", fair_arr.size())
 	terrain_mat.set_shader_parameter("green_e", layout.green_e)
-	terrain_mat.set_shader_parameter("green_a", layout.green_a)
+	terrain_mat.set_shader_parameter("green_cs", _cos_sin(layout.green_a))
 	terrain_mat.set_shader_parameter("bunker_e", layout.bunker_e)
-	terrain_mat.set_shader_parameter("bunker_a", layout.bunker_a)
+	terrain_mat.set_shader_parameter("bunker_cs", _cos_sin(layout.bunker_a))
 	terrain_mat.set_shader_parameter("bunker_n", mini(layout.bunker_e.size(), 24))
 	terrain_mat.set_shader_parameter("pond_e", layout.pond_e)
-	terrain_mat.set_shader_parameter("pond_a", layout.pond_a)
+	terrain_mat.set_shader_parameter("pond_cs", _cos_sin(layout.pond_a))
 	terrain_mat.set_shader_parameter("pond_n", mini(layout.pond_e.size(), 6))
 	terrain_mat.set_shader_parameter("tee_box", layout.tee_box)
 	terrain_mat.set_shader_parameter("tee_angle", layout.tee_angle)
@@ -409,26 +418,44 @@ func _build_grass() -> void:
 		return
 	var clump := _grass_clump()
 	var view_end: float = [90.0, 150.0, 210.0][q]
+	# Laptop mode: past the distance where blades start to shrink away, a
+	# chunk is drawn with every third clump only. Those blades are already
+	# small and fading there, so it barely shows, and it removes most of
+	# the grass triangles the graphics chip has to handle.
+	var lod_at: float = [45.0, 70.0, 110.0][q] + 15.0
 	for key in chunks:
 		var xforms: Array = chunks[key][0]
 		var tints: PackedFloat32Array = chunks[key][1]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = clump
-		mm.instance_count = xforms.size()
-		for i in xforms.size():
-			mm.set_instance_transform(i, xforms[i])
-			var t := tints[i]
-			mm.set_instance_color(i, Color(t, t, t * 0.95))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = grass_mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = view_end
-		mmi.visibility_range_end_margin = 25.0
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		add_child(mmi)
+		if Perf.laptop:
+			_grass_chunk(clump, xforms, tints, 1, 0.0, lod_at, 0.0)
+			_grass_chunk(clump, xforms, tints, 3, lod_at, view_end, 25.0)
+		else:
+			_grass_chunk(clump, xforms, tints, 1, 0.0, view_end, 25.0)
+
+
+## One chunk of grass, keeping every `every`-th clump, drawn between the
+## given distances from the camera.
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float) -> void:
+	var n := ceili(float(xforms.size()) / every)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = clump
+	mm.instance_count = n
+	for j in n:
+		var i := j * every
+		mm.set_instance_transform(j, xforms[i])
+		var t := tints[i]
+		mm.set_instance_color(j, Color(t, t, t * 0.95))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = grass_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_begin = from
+	mmi.visibility_range_end = to
+	mmi.visibility_range_end_margin = margin
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(mmi)
 
 
 # ---------------------------------------------------------------------------

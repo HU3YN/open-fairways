@@ -11,12 +11,12 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 uniform vec4 fair[32];
 uniform int fair_n = 0;
 uniform vec4 green_e[2];
-uniform float green_a[2];
+uniform vec2 green_cs[2];   // cos and sin of each green's angle (worked out once on the CPU, not per pixel)
 uniform vec4 bunker_e[24];
-uniform float bunker_a[24];
+uniform vec2 bunker_cs[24];
 uniform int bunker_n = 0;
 uniform vec4 pond_e[6];
-uniform float pond_a[6];
+uniform vec2 pond_cs[6];
 uniform int pond_n = 0;
 uniform vec4 tee_box;
 uniform float tee_angle;
@@ -53,11 +53,10 @@ varying vec3 wnorm;
 // metres, 50 = far away), w = mowing band that follows the route.
 varying vec4 feat;
 
-float ellipse_sdf(vec2 p, vec4 e, float ang) {
+// cs = (cos, sin) of the ellipse's angle.
+float ellipse_sdf(vec2 p, vec4 e, vec2 cs) {
 	vec2 d = p - e.xy;
-	float c = cos(ang);
-	float s = sin(ang);
-	vec2 q = vec2(c * d.x + s * d.y, -s * d.x + c * d.y) / e.zw;
+	vec2 q = vec2(cs.x * d.x + cs.y * d.y, -cs.y * d.x + cs.x * d.y) / e.zw;
 	float k0 = length(q);
 	float k1 = length(q / e.zw);
 	return k1 < 1e-6 ? -min(e.z, e.w) : k0 * (k0 - 1.0) / k1;
@@ -114,6 +113,10 @@ float inside(float sdf) {
 
 void fragment() {
 	vec2 p = wpos.xz;
+	// Screen-space derivatives, taken here so textures read inside the
+	// branches below still pick the right mip level.
+	vec2 dpx = dFdx(p);
+	vec2 dpy = dFdy(p);
 	float dist_cam = length(wpos - CAMERA_POSITION_WORLD);
 
 	// Shared noise.
@@ -126,17 +129,25 @@ void fragment() {
 	// Shape distances. The fairway edge gets a little noise so the mown
 	// line isn't a perfect vector curve, as real mowing never is.
 	float fw = fairway_sdf(p) + (n_fine - 0.5) * 0.35 + (n_mid - 0.5) * 0.5;
-	float gd = min(ellipse_sdf(p, green_e[0], green_a[0]), ellipse_sdf(p, green_e[1], green_a[1]));
+	float gd = min(ellipse_sdf(p, green_e[0], green_cs[0]), ellipse_sdf(p, green_e[1], green_cs[1]));
+	// Bunker and pond distances only matter within a few metres of their
+	// edge (every use below saturates by then), so a pixel far from one
+	// takes the cheap circle distance, a safe lower bound, and skips the
+	// ellipse maths. Same picture, much less work per pixel.
 	float bd = 1e9;
 	for (int i = 0; i < 24; i++) {
 		if (i >= bunker_n) break;
-		bd = min(bd, ellipse_sdf(p, bunker_e[i], bunker_a[i]));
+		vec4 e = bunker_e[i];
+		float lb = length(p - e.xy) - max(e.z, e.w);
+		bd = min(bd, lb > 8.0 ? lb : ellipse_sdf(p, e, bunker_cs[i]));
 	}
 	bd = min(bd, feat.x);
 	float pd = 1e9;
 	for (int i = 0; i < 6; i++) {
 		if (i >= pond_n) break;
-		pd = min(pd, ellipse_sdf(p, pond_e[i], pond_a[i]));
+		vec4 e = pond_e[i];
+		float lb = length(p - e.xy) - max(e.z, e.w);
+		pd = min(pd, lb > 8.0 ? lb : ellipse_sdf(p, e, pond_cs[i]));
 	}
 	float td = min(tee_sdf(p), feat.z);
 	float cd = feat.y;
@@ -256,7 +267,9 @@ void fragment() {
 	scol *= mix(0.62, 1.0, smoothstep(0.0, 2.2, -bd));
 	// Rake lines and footprint-like dimples.
 	scol *= 1.0 + 0.06 * sin(dot(p, sdir) * 14.0 + n_fine * 7.0) * (1.0 - smoothstep(20.0, 70.0, dist_cam));
-	scol *= 1.0 - 0.06 * smoothstep(0.62, 0.72, texture(noise_tex, p * 0.9).r);
+	if (bm > 0.0) {
+		scol *= 1.0 - 0.06 * smoothstep(0.62, 0.72, textureGrad(noise_tex, p * 0.9, dpx * 0.9, dpy * 0.9).r);
+	}
 	col = mix(col, scol, bm);
 
 	// Pond banks: darker damp ground near the water.
@@ -268,8 +281,13 @@ void fragment() {
 	// Steep slopes become rock (cliffs), unless it is a prepared surface.
 	float steep = 1.0 - smoothstep(0.58, 0.78, wnorm.y);
 	steep *= (1.0 - gm) * (1.0 - fm) * (1.0 - bm) * (1.0 - cm) * smoothstep(2.0, 4.5, bd) * (1.0 - first_cut);
-	vec3 rcol = rock_col * (0.75 + 0.35 * n_mid) * (0.85 + 0.3 * smoothstep(0.3, 0.7, texture(noise_tex, vec2(p.x * 0.05, wpos.y * 0.35)).r));
-	col = mix(col, rcol, steep);
+	vec2 ruv = vec2(p.x * 0.05, wpos.y * 0.35);
+	vec2 rdx = dFdx(ruv);
+	vec2 rdy = dFdy(ruv);
+	if (steep > 0.0) {
+		vec3 rcol = rock_col * (0.75 + 0.35 * n_mid) * (0.85 + 0.3 * smoothstep(0.3, 0.7, textureGrad(noise_tex, ruv, rdx, rdy).r));
+		col = mix(col, rcol, steep);
+	}
 	// Low coastal ground near sea level turns into beach sand and rock.
 	float beach = (1.0 - smoothstep(0.6, 2.2, wpos.y)) * (1.0 - steep);
 	col = mix(col, sand_col * 0.92 * (0.9 + 0.15 * n_fine), beach * 0.85);
@@ -315,7 +333,11 @@ void fragment() {
 	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.78, gm);
 	SPECULAR = mix(0.18, 0.24, gm);
 	// Fine surface detail from a noise normal map, stronger in the rough.
-	vec3 nm = texture(detail_nm, p * 0.55).rgb;
+	// (It has faded out completely by 150 m, so far ground skips the read.)
+	vec3 nm = vec3(0.5, 0.5, 1.0);
+	if (dist_cam < 150.0) {
+		nm = textureGrad(detail_nm, p * 0.55, dpx * 0.55, dpy * 0.55).rgb;
+	}
 	NORMAL_MAP = nm;
 	NORMAL_MAP_DEPTH = mix(0.25, 0.9, max(rough_amt, bm)) * (1.0 - smoothstep(40.0, 150.0, dist_cam));
 }

@@ -31,6 +31,7 @@ var scores: Array = []        # strokes per hole (null until played)
 var quality := 1
 var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
 var autoplay := false         # the game swings by itself (used for testing)
+var hold_aim := false         # with autoplay: stay at the first aim (frame-time tests)
 var round_title := ""
 
 var course: Dictionary
@@ -492,7 +493,7 @@ func _aim_update(dt: float) -> void:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
 		_start_backswing()
-	if autoplay and state_t > 0.6:
+	if autoplay and not hold_aim and state_t > 0.6:
 		_auto_shot()
 
 
