@@ -130,11 +130,20 @@ static func detect(opts: Dictionary) -> void:
 const RES_MIN := 0.7      # never below 70 % of the screen's resolution
 const RES_STEP := 0.05
 ## Frame times (ms) that lower or raise the resolution. Aims for 60 fps.
+## Round 11: with vsync on, a frame that keeps up takes 16.7 ms however much
+## time is spare, so the old "raise below 14 ms" never fired and the picture
+## stayed soft for good after one slow moment. Now the resolution goes back
+## up after a few seconds at full speed, and if that step up makes it slow
+## again, it waits twice as long before the next try (up to a minute), so it
+## settles instead of pumping sharper and softer.
 const SLOW_MS := 18.5
-const FAST_MS := 14.0
+const FAST_MS := 17.2
 
 static var _avg_ms := 16.0
 static var _hold := 0.0
+static var _fast_t := 0.0
+static var _raise_wait := 3.0
+static var _since_raise := 999.0
 
 
 ## Call once per frame with the frame's real time in seconds.
@@ -143,16 +152,26 @@ static func update_resolution(vp: Viewport, dt: float) -> void:
 		return
 	var ms := clampf(dt * 1000.0, 1.0, 40.0)   # one long frame (loading) mustn't count much
 	_avg_ms = lerpf(_avg_ms, ms, 0.08)
+	_since_raise += dt
 	_hold -= dt
 	if _hold > 0.0:
 		return
 	var s := vp.scaling_3d_scale
 	if _avg_ms > SLOW_MS and s > RES_MIN + 0.001:
 		vp.scaling_3d_scale = maxf(RES_MIN, s - RES_STEP)
-		_hold = 0.6
+		_hold = 1.0
+		_fast_t = 0.0
+		if _since_raise < 4.0:
+			_raise_wait = minf(_raise_wait * 2.0, 60.0)
 	elif _avg_ms < FAST_MS and s < 0.999:
-		vp.scaling_3d_scale = minf(1.0, s + RES_STEP)
-		_hold = 1.5
+		_fast_t += dt
+		if _fast_t > _raise_wait:
+			vp.scaling_3d_scale = minf(1.0, s + RES_STEP)
+			_fast_t = 0.0
+			_since_raise = 0.0
+			_hold = 1.0
+	else:
+		_fast_t = 0.0
 
 
 ## Colours that the shaders use as lighting input. The full renderers light

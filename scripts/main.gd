@@ -22,6 +22,8 @@ extends Node3D
 ##   --menu-mode M        start menu page: 0 = free play, 1 = championship
 ##   --seconds S          quit after S seconds
 ##   --frametimes         print frame times and draw counts (by game state) at quit
+##   --human              with --autoplay: play at a person's pace
+##   --spikes MS          with --frametimes, print every frame slower than MS
 ##   --laptop             laptop mode even on the full renderer
 ##   --desktop            no laptop mode, even on the lighter renderer
 ##   --no-auto-renderer   don't switch renderer by itself on laptop chips
@@ -38,6 +40,7 @@ var run_t := 0.0
 var _last_frame_us := 0
 var _res_us := 0
 var frame_ms := {}     # game state name -> PackedFloat32Array of frame ms
+var _camlog := PackedStringArray()   # --camlog FILE: camera and ball each frame
 var render_sum := {}   # game state name -> [frames, draw calls, primitives, objects]
 
 
@@ -157,6 +160,7 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	game.setup(c, m, q, l)
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
 	add_child(game)
 	game.exit_to_menu.connect(show_menu)
 
@@ -176,6 +180,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	game.setup_championship(Championship.new(ev, length, level), q, l)
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
 	add_child(game)
 	game.exit_to_menu.connect(show_menu)
 
@@ -188,6 +193,11 @@ func _process(dt: float) -> void:
 	_res_us = now
 	if opts.has("frametimes"):
 		_record_frame()
+	if opts.has("camlog") and game and is_instance_valid(game) and game.cam:
+		var c: Camera3D = game.cam
+		var bp: Vector3 = game.ball.pos if game.state == Game.S.FLIGHT else game.ball_pos
+		_camlog.append(("%.4f %.4f %s %.3f %.3f %.3f %.3f %.3f %.3f %.2f %.3f %.3f %.3f" % [Time.get_ticks_msec() / 1000.0, dt, Game.S.keys()[game.state],
+			c.global_position.x, c.global_position.y, c.global_position.z, game.cam.look.x, game.cam.look.y, game.cam.look.z, c.fov, bp.x, bp.y, bp.z]) + (" %.2f" % (game.hud.dip.modulate.a if game.hud.dip.visible else 0.0)))
 	if opts.has("hide") or opts.has("noshadow") or opts.has("msaa") or opts.has("scale"):
 		_test_toggles(dt)
 	if opts.has("breakdown") and game and is_instance_valid(game) and game.state == Game.S.AIM and game.state_t > 2.0:
@@ -200,6 +210,10 @@ func _process(dt: float) -> void:
 	if opts.has("seconds") and Time.get_ticks_msec() / 1000.0 > float(opts["seconds"]):
 		if opts.has("frametimes"):
 			_print_frame_stats()
+		if opts.has("camlog"):
+			var f := FileAccess.open(str(opts["camlog"]), FileAccess.WRITE)
+			f.store_string("\n".join(_camlog))
+			f.close()
 		get_tree().quit()
 	if shot_dir != "":
 		shot_t += dt
@@ -357,7 +371,10 @@ func _record_frame() -> void:
 		frame_ms[st] = PackedFloat32Array()
 	var now := Time.get_ticks_usec()
 	if _last_frame_us > 0:
-		frame_ms[st].append(float(now - _last_frame_us) / 1000.0)
+		var ms := float(now - _last_frame_us) / 1000.0
+		frame_ms[st].append(ms)
+		if opts.has("spikes") and ms > float(opts["spikes"]):
+			print("SPIKE %s t=%.2f %.1f ms" % [st, game.state_t if game and is_instance_valid(game) else 0.0, ms])
 	if not render_sum.has(st):
 		render_sum[st] = [0, 0.0, 0.0, 0.0]
 	var r: Array = render_sum[st]

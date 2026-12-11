@@ -15,6 +15,7 @@ var target_pos := Vector3.ZERO
 var target_look := Vector3.ZERO
 var look := Vector3.ZERO
 var follow_speed := 4.0
+var water_y := -1e6     # set while the ball is in water: keep the view above it
 # Round 9: the camera rides a critically damped spring instead of a plain
 # lag, so it eases in and out of every move (no sudden starts when the
 # ball is struck or the shot changes) and never overshoots.
@@ -83,6 +84,7 @@ func set_aim(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> void:
 func start_flight(p_ball: Vector3, dir: Vector2) -> void:
 	mode = Mode.FLIGHT
 	flight_t = 0.0
+	water_y = -1e6
 	shot_start = p_ball
 	chase_dir = Vector3(dir.x, 0.0, dir.y)
 
@@ -102,6 +104,16 @@ func flyover_done() -> bool:
 
 func _process(dt: float) -> void:
 	_update_targets(dt)
+	# Round 11: keep the target itself above the ground, so the spring eases
+	# the camera up over a rise instead of the hard clamp below shoving it
+	# up a little every frame (a visible shudder when chasing a low ball or
+	# one going into water).
+	if terrain != null and mode != Mode.ORBIT:
+		var gmin := terrain.height(target_pos.x, target_pos.z) + (0.6 if mode == Mode.AIM else 1.6)
+		target_pos.y = maxf(target_pos.y, gmin)
+		if water_y > -1e5:
+			target_pos.y = maxf(target_pos.y, water_y + 1.6)
+			target_look.y = maxf(target_look.y, water_y - 0.2)
 	# A long frame (a hitch) shouldn't throw the camera: cap the step.
 	var h := minf(dt, 0.05)
 	var r := _damp(global_position, target_pos, _pos_vel, 1.0 / follow_speed, h)
@@ -181,7 +193,10 @@ func _update_targets(dt: float) -> void:
 			target_pos = ball - chase_dir * back + Vector3.UP * up
 			target_look = ball + chase_dir * (2.0 if putting else 6.0)
 			# Start close behind the golfer, then let the camera catch up.
-			follow_speed = lerpf(2.0, 3.2, clampf(flight_t / 2.0, 0.0, 1.0)) if not putting else 4.0
+			# Round 11: it used to lurch off, ease for a few frames, then
+			# speed up again; now it holds a beat on the strike and eases
+			# into the chase in one smooth build-up.
+			follow_speed = lerpf(0.8, 3.2, smoothstep(0.1, 1.2, flight_t)) if not putting else 4.0
 		Mode.HOLED:
 			follow_speed = 1.5
 			target_pos = ball - chase_dir * 2.2 + Vector3.UP * 0.9
