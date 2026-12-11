@@ -31,6 +31,7 @@ var scores: Array = []        # strokes per hole (null until played)
 var quality := 1
 var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
 var autoplay := false         # the game swings by itself (used for testing)
+var hold_aim := false         # with autoplay: stay at the first aim (frame-time tests)
 var round_title := ""
 
 var course: Dictionary
@@ -173,6 +174,13 @@ func _ready() -> void:
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if quality >= 2 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Sharper sun shadows on Ultra (bigger shadow map).
 	RenderingServer.directional_shadow_atlas_set_size(8192 if quality >= 2 else 4096, true)
+	if Perf.laptop:
+		# Laptop mode: 2x edge smoothing (4x costs a built-in chip a lot of
+		# memory traffic at full HD) and a 4096 shadow map, which is plenty
+		# for the shorter shadow range set in WorldEnv.
+		get_viewport().msaa_3d = Viewport.MSAA_2X
+		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		RenderingServer.directional_shadow_atlas_set_size(4096, true)
 	sfx.set_ambience(theme["ambience"])
 	if champ:
 		bcast = BroadcastHud.new()
@@ -492,7 +500,7 @@ func _aim_update(dt: float) -> void:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
 		_start_backswing()
-	if autoplay and state_t > 0.6:
+	if autoplay and not hold_aim and state_t > 0.6:
 		_auto_shot()
 
 

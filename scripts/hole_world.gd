@@ -10,6 +10,14 @@ var theme: Dictionary
 
 var terrain_mat: ShaderMaterial
 var foliage_mat: ShaderMaterial
+## Every tree drawn: position, crown radius and height, its MultiMesh and
+## index there, and whether it is far-away scenery (see CourseLife).
+var tree_entries: Array = []
+## Laptop mode: distance (to a square's centre) where trees switch to their
+## lighter twins: detailed trees (100 m squares, so none nearer than about
+## 90 m) and scenery trees (150 m squares, none nearer than about 125 m).
+const TREE_TWIN_AT := {"hi": 160.0, "lo": 230.0}
+const TREE_CELL := {"hi": 100.0, "lo": 150.0}
 var grass_mat: ShaderMaterial
 var flag_mat: ShaderMaterial
 var water_mats: Array[ShaderMaterial] = []
@@ -76,6 +84,15 @@ func _build(p_layout: HoleLayout) -> void:
 # Ground
 # ---------------------------------------------------------------------------
 
+## (cos, sin) of each angle, so the ground shader doesn't work them out
+## again for every pixel.
+static func _cos_sin(angles) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for a in angles:
+		out.append(Vector2(cos(float(a)), sin(float(a))))
+	return out
+
+
 func _build_ground() -> void:
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = load("res://shaders/terrain.gdshader")
@@ -85,12 +102,12 @@ func _build_ground() -> void:
 	terrain_mat.set_shader_parameter("fair", fair_arr)
 	terrain_mat.set_shader_parameter("fair_n", fair_arr.size())
 	terrain_mat.set_shader_parameter("green_e", layout.green_e)
-	terrain_mat.set_shader_parameter("green_a", layout.green_a)
+	terrain_mat.set_shader_parameter("green_cs", _cos_sin(layout.green_a))
 	terrain_mat.set_shader_parameter("bunker_e", layout.bunker_e)
-	terrain_mat.set_shader_parameter("bunker_a", layout.bunker_a)
+	terrain_mat.set_shader_parameter("bunker_cs", _cos_sin(layout.bunker_a))
 	terrain_mat.set_shader_parameter("bunker_n", mini(layout.bunker_e.size(), 24))
 	terrain_mat.set_shader_parameter("pond_e", layout.pond_e)
-	terrain_mat.set_shader_parameter("pond_a", layout.pond_a)
+	terrain_mat.set_shader_parameter("pond_cs", _cos_sin(layout.pond_a))
 	terrain_mat.set_shader_parameter("pond_n", mini(layout.pond_e.size(), 6))
 	terrain_mat.set_shader_parameter("tee_box", layout.tee_box)
 	terrain_mat.set_shader_parameter("tee_angle", layout.tee_angle)
@@ -247,27 +264,90 @@ func _build_trees() -> void:
 					groups[key] = []
 				groups[key].append([Vector3(p.x, y - 0.05, p.y), rng.randf_range(0.85, 1.3), rng.randf() * TAU, rng.randf_range(0.85, 1.1)])
 			x += step
+	# Each kind of tree is split into squares (100 m, 150 m for far scenery
+	# trees), one MultiMesh per square.
+	# One MultiMesh for a whole hole has a bounding box as big as the hole,
+	# so every tree on it was drawn every time, even behind the camera, and
+	# again in each of the four sun-shadow passes. In squares, Godot skips
+	# the squares a pass can't see: same trees, far fewer triangles.
 	for key in groups:
 		var parts: PackedStringArray = key.split("|")
 		var mesh := TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi")
-		var list: Array = groups[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = mesh
-		mm.instance_count = list.size()
-		for i in list.size():
-			var it: Array = list[i]
-			var basis := Basis(Vector3.UP, it[2]).scaled(Vector3.ONE * float(it[1]))
-			mm.set_instance_transform(i, Transform3D(basis, it[0]))
-			var tint: float = it[3]
-			mm.set_instance_color(i, Color(tint, tint * randf_range(0.97, 1.03), tint, 1.0))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = foliage_mat
-		if parts[2] == "lo":
-			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi)
+		# Laptop mode: detailed trees whose square is far from the camera
+		# switch to a lighter twin of the same tree (same crown shapes).
+		var twin: Mesh = null
+		if Perf.laptop:
+			twin = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi", true)
+		var cell: float = TREE_CELL[parts[2]]
+		var twin_at: float = TREE_TWIN_AT[parts[2]]
+		var cells := {}
+		for it in groups[key]:
+			var pos: Vector3 = it[0]
+			var ck := Vector2i(floori(pos.x / cell), floori(pos.z / cell))
+			if not cells.has(ck):
+				cells[ck] = []
+			cells[ck].append(it)
+		for ck in cells:
+			var list: Array = cells[ck]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = mesh
+			mm.instance_count = list.size()
+			var ab := mesh.get_aabb()
+			var first_entry := tree_entries.size()
+			var xfs: Array[Transform3D] = []
+			var cols: Array[Color] = []
+			for i in list.size():
+				var it: Array = list[i]
+				var basis := Basis(Vector3.UP, it[2]).scaled(Vector3.ONE * float(it[1]))
+				xfs.append(Transform3D(basis, it[0]))
+				mm.set_instance_transform(i, xfs[i])
+				var o: Vector3 = it[0]
+				var sc := float(it[1])
+				tree_entries.append({"x": o.x, "z": o.z, "y": o.y, "r": maxf(ab.size.x, ab.size.z) * 0.5 * sc,
+					"h": ab.end.y * sc, "mm": mm, "i": i, "s": sc, "outer": parts[2] == "lo"})
+				var tint: float = it[3]
+				cols.append(Color(tint, tint * randf_range(0.97, 1.03), tint, 1.0))
+				mm.set_instance_color(i, cols[i])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.material_override = foliage_mat
+			if parts[2] == "lo":
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
+			if twin:
+				# Same instances; the detailed set ends where the twin starts.
+				# (Distances are to the square's centre, so no tree in a
+				# twin square is nearer than about 90 m.)
+				mmi.visibility_range_end = twin_at
+				var tmm := MultiMesh.new()
+				tmm.transform_format = MultiMesh.TRANSFORM_3D
+				tmm.use_colors = true
+				tmm.mesh = twin
+				tmm.instance_count = mm.instance_count
+				for i in mm.instance_count:
+					tmm.set_instance_transform(i, xfs[i])
+					tmm.set_instance_color(i, cols[i])
+				var tmi := MultiMeshInstance3D.new()
+				tmi.multimesh = tmm
+				tmi.material_override = foliage_mat
+				tmi.visibility_range_begin = twin_at
+				tmi.cast_shadow = mmi.cast_shadow
+				add_child(tmi)
+				# Near the camera the twin also stands in for the detailed tree
+				# in the sun-shadow passes only (same crowns, a third of the
+				# triangles), and the detailed tree is drawn without casting.
+				if mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					var smi := MultiMeshInstance3D.new()
+					smi.multimesh = tmm
+					smi.material_override = foliage_mat
+					smi.visibility_range_end = twin_at
+					smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+					add_child(smi)
+					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				for k in range(first_entry, tree_entries.size()):
+					tree_entries[k]["twin_mm"] = tmm
 
 
 func _register_tree_collision(type: String, base: Vector3, s: float, rot: float) -> void:
@@ -409,26 +489,44 @@ func _build_grass() -> void:
 		return
 	var clump := _grass_clump()
 	var view_end: float = [90.0, 150.0, 210.0][q]
+	# Laptop mode: past the distance where blades start to shrink away, a
+	# chunk is drawn with every third clump only. Those blades are already
+	# small and fading there, so it barely shows, and it removes most of
+	# the grass triangles the graphics chip has to handle.
+	var lod_at: float = [45.0, 70.0, 110.0][q] + 15.0
 	for key in chunks:
 		var xforms: Array = chunks[key][0]
 		var tints: PackedFloat32Array = chunks[key][1]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = clump
-		mm.instance_count = xforms.size()
-		for i in xforms.size():
-			mm.set_instance_transform(i, xforms[i])
-			var t := tints[i]
-			mm.set_instance_color(i, Color(t, t, t * 0.95))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = grass_mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = view_end
-		mmi.visibility_range_end_margin = 25.0
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		add_child(mmi)
+		if Perf.laptop:
+			_grass_chunk(clump, xforms, tints, 1, 0.0, lod_at, 0.0)
+			_grass_chunk(clump, xforms, tints, 3, lod_at, view_end, 25.0)
+		else:
+			_grass_chunk(clump, xforms, tints, 1, 0.0, view_end, 25.0)
+
+
+## One chunk of grass, keeping every `every`-th clump, drawn between the
+## given distances from the camera.
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float) -> void:
+	var n := ceili(float(xforms.size()) / every)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = clump
+	mm.instance_count = n
+	for j in n:
+		var i := j * every
+		mm.set_instance_transform(j, xforms[i])
+		var t := tints[i]
+		mm.set_instance_color(j, Color(t, t, t * 0.95))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = grass_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_begin = from
+	mmi.visibility_range_end = to
+	mmi.visibility_range_end_margin = margin
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(mmi)
 
 
 # ---------------------------------------------------------------------------

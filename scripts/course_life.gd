@@ -327,6 +327,16 @@ func _ground_normal(p: Vector2) -> Vector3:
 ## the same way HoleWorld._build_trees() made it (same seed, same order),
 ## and matched to its MultiMeshes by their instance counts.
 func _index_trees() -> void:
+	# HoleWorld now lists its trees as it places them (it splits them into
+	# squares, so they can't be matched by MultiMesh order any more).
+	if "tree_entries" in world and not (world.get("tree_entries") as Array).is_empty():
+		for e in world.get("tree_entries"):
+			var ck := Vector2i(floori(float(e["x"]) / TCELL), floori(float(e["z"]) / TCELL))
+			if not _tree_cells.has(ck):
+				_tree_cells[ck] = []
+			_tree_cells[ck].append(e)
+		_index_shrubs()
+		return
 	var groups := {}
 	var order: Array = []
 	var trng := RandomNumberGenerator.new()
@@ -369,7 +379,16 @@ func _index_trees() -> void:
 				trng.randf()
 				trng.randf()
 			x += step
-	# The shrubs Landscape puts along the edges of the woods.
+	_index_shrubs()
+	var mmis: Array = []
+	for c in world.get_children():
+		if c is MultiMeshInstance3D and (c as MultiMeshInstance3D).material_override == world.foliage_mat:
+			mmis.append(c)
+	_index_matched(groups, order, mmis)
+
+
+## The shrubs Landscape puts along the edges of the woods.
+func _index_shrubs() -> void:
 	var ls := world.landscape
 	if ls and "shrub_mm" in ls and ls.get("shrub_mm") != null:
 		var smm: MultiMesh = ls.get("shrub_mm")
@@ -384,10 +403,10 @@ func _index_trees() -> void:
 				_tree_cells[ck] = []
 			_tree_cells[ck].append({"x": o.x, "z": o.z, "y": o.y, "r": maxf(sab.size.x, sab.size.z) * 0.5 * sc,
 				"h": sab.end.y * sc, "mm": smm, "i": i, "s": sc, "outer": true})
-	var mmis: Array = []
-	for c in world.get_children():
-		if c is MultiMeshInstance3D and (c as MultiMeshInstance3D).material_override == world.foliage_mat:
-			mmis.append(c)
+
+
+## Old way (kept as a fallback): match the rebuilt list to the MultiMeshes.
+func _index_matched(groups: Dictionary, order: Array, mmis: Array) -> void:
 	if mmis.size() < order.size():
 		push_warning("CourseLife: tree MultiMeshes do not match (%d of %d)" % [mmis.size(), order.size()])
 		return
@@ -447,9 +466,15 @@ func _clear_trees(p: Vector2, r: float) -> void:
 		if not e["outer"] or e.get("hidden", false):
 			continue
 		if Vector2(e["x"], e["z"]).distance_to(p) < r + float(e["r"]) * 0.7:
-			var mm: MultiMesh = e["mm"]
-			mm.set_instance_transform(e["i"], Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(e["x"], e["y"] - 60.0, e["z"])))
-			e["hidden"] = true
+			_hide_tree(e)
+
+
+func _hide_tree(e: Dictionary) -> void:
+	var gone := Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(e["x"], e["y"] - 60.0, e["z"]))
+	(e["mm"] as MultiMesh).set_instance_transform(e["i"], gone)
+	if e.has("twin_mm"):   # laptop mode's lighter twin of the same tree
+		(e["twin_mm"] as MultiMesh).set_instance_transform(e["i"], gone)
+	e["hidden"] = true
 
 
 ## Clears the scenery trees from a half circle in front of a building, so
@@ -460,9 +485,7 @@ func _clear_lawn(p: Vector2, face: Vector2, r: float) -> void:
 			continue
 		var d := Vector2(e["x"], e["z"]) - p
 		if d.length() < r and d.normalized().dot(face) > -0.25:
-			var mm: MultiMesh = e["mm"]
-			mm.set_instance_transform(e["i"], Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(e["x"], e["y"] - 60.0, e["z"])))
-			e["hidden"] = true
+			_hide_tree(e)
 
 
 ## Where the player's camera usually is: behind the ball on the tee, on the
@@ -627,7 +650,7 @@ func _make_people_materials() -> void:
 	for k in pals:
 		var arr := PackedVector3Array()
 		for c in pals[k]:
-			var l: Color = (c as Color).srgb_to_linear()
+			var l: Color = Perf.palette_color(c)
 			arr.append(Vector3(l.r, l.g, l.b))
 		_mat_stand.set_shader_parameter(k, arr)
 		_mat_seat.set_shader_parameter(k, arr)

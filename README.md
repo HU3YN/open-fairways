@@ -30,6 +30,17 @@ exe isn't signed. Click "More info", then "Run anyway".
 
 Graphics has three levels. Ultra (best on a strong graphics card) adds bounced light, longer and sharper shadows, smoother edges and the densest grass. High is the middle ground. If it runs slowly, choose Balanced.
 
+**Laptops.** On a laptop with built-in graphics (Intel Iris or UHD, AMD
+Radeon Graphics) the game sets itself up the first time you start it: it
+switches to the lighter OpenGL renderer and restarts once, so the screen
+may flash. It remembers this with a small `override.cfg` file next to the
+exe (delete it to undo). It then runs in laptop mode: two sun-shadow passes
+instead of four and sun shadows that end 150 m out, 2x edge smoothing,
+lighter tree models and thinner grass far from the camera, and the 3D
+picture drawn at a slightly lower resolution (never below 70 %) only while
+the laptop can't keep up, then back to full resolution. Menus and text stay
+sharp. You no longer need the `--rendering-method gl_compatibility` line.
+
 Light sets the time of day: Midday, Morning or Golden hour (low warm sun, long shadows and sun shafts through the trees on Ultra).
 
 Around every hole the course is alive: clouds drift, gusts roll across the grass and trees, other groups play the next hole over, carts drive the paths, greenkeepers mow and sprinklers spray, there's a clubhouse, houses and a far-off town, butterflies and falling leaves, and boats and gulls out at sea on Halcyon Bluffs. Lower graphics levels show less of it.
@@ -162,6 +173,7 @@ it. Every script has comments. The main pieces:
 | File | What it does |
 | --- | --- |
 | `scripts/main.gd` | Starts the game, shows the start menu, saves settings. |
+| `scripts/perf.gd` | Laptop mode: spots built-in graphics, picks the lighter renderer, adjusts the 3D resolution to the frame rate. |
 | `scripts/start_menu.gd` | The start screen with the course preview behind it. |
 | `scripts/game.gd` | The round: holes, turns, the swing, scoring. A state machine. |
 | `scripts/course_catalog.gd` | The four courses: hole lengths, pars, colours, trees. |
@@ -195,7 +207,9 @@ the game play itself, save screenshots) are listed at the top of
 `scripts/main.gd`, for example
 `godot --path . -- --championship 1 --length 1 --autoplay`. Add
 `--seconds 100 --frametimes` to print how long frames take in each part of
-a shot.
+a shot, with the draw calls and triangles. `--autoplay --hold --breakdown`
+switches parts of the picture off one at a time and prints what each
+costs; `--laptop` and `--desktop` force laptop mode on or off.
 
 A good first file to read is `ball_physics.gd`: it's the heart of the game
 and is about real physics you can check against a launch monitor.

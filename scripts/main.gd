@@ -21,7 +21,10 @@ extends Node3D
 ##   --menu-shot DIR      save a picture of the start menu and quit
 ##   --menu-mode M        start menu page: 0 = free play, 1 = championship
 ##   --seconds S          quit after S seconds
-##   --frametimes         print script time per frame (by game state) at quit
+##   --frametimes         print frame times and draw counts (by game state) at quit
+##   --laptop             laptop mode even on the full renderer
+##   --desktop            no laptop mode, even on the lighter renderer
+##   --no-auto-renderer   don't switch renderer by itself on laptop chips
 
 const SETTINGS := Championship.SETTINGS   # user://settings.cfg
 
@@ -33,13 +36,20 @@ var shot_t := 0.0
 var shot_n := 0
 var run_t := 0.0
 var _last_frame_us := 0
-var frame_ms := {}     # game state name -> PackedFloat32Array of script ms per frame
+var _res_us := 0
+var frame_ms := {}     # game state name -> PackedFloat32Array of frame ms
+var render_sum := {}   # game state name -> [frames, draw calls, primitives, objects]
 
 
 func _ready() -> void:
 	InputSetup.setup()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_parse_args()
+	# On a laptop chip, switch to the lighter renderer (restarts once).
+	if Perf.pick_renderer(opts):
+		get_tree().quit()
+		return
+	Perf.detect(opts)
 	if opts.has("shots"):
 		DirAccess.make_dir_recursive_absolute(opts["shots"])
 	var cfg := _load_settings()
@@ -146,6 +156,7 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	game = Game.new()
 	game.setup(c, m, q, l)
 	game.autoplay = opts.has("autoplay")
+	game.hold_aim = opts.has("hold")
 	add_child(game)
 	game.exit_to_menu.connect(show_menu)
 
@@ -164,15 +175,29 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	game = Game.new()
 	game.setup_championship(Championship.new(ev, length, level), q, l)
 	game.autoplay = opts.has("autoplay")
+	game.hold_aim = opts.has("hold")
 	add_child(game)
 	game.exit_to_menu.connect(show_menu)
 
 
 func _process(dt: float) -> void:
 	run_t += dt
+	var now := Time.get_ticks_usec()
+	if _res_us > 0:
+		Perf.update_resolution(get_viewport(), float(now - _res_us) / 1e6)
+	_res_us = now
 	if opts.has("frametimes"):
 		_record_frame()
-	if opts.has("seconds") and run_t > float(opts["seconds"]):
+	if opts.has("hide") or opts.has("noshadow") or opts.has("msaa") or opts.has("scale"):
+		_test_toggles(dt)
+	if opts.has("breakdown") and game and is_instance_valid(game) and game.state == Game.S.AIM and game.state_t > 2.0:
+		_breakdown_step()
+	if opts.has("census") and game and is_instance_valid(game) and game.state == Game.S.AIM and game.state_t > 2.0 and not _census_done:
+		_census_done = true
+		_census()
+	# Wall-clock seconds (frame deltas are capped, so on a very slow
+	# machine run_t would lag far behind real time).
+	if opts.has("seconds") and Time.get_ticks_msec() / 1000.0 > float(opts["seconds"]):
 		if opts.has("frametimes"):
 			_print_frame_stats()
 		get_tree().quit()
@@ -190,6 +215,140 @@ func _save_shot(dir: String, n: String) -> void:
 	img.save_png("%s/%s.png" % [dir, n])
 
 
+## Testing only: switch parts of the picture off to see what they cost.
+##   --hide grass,crowd,foliage,...  hide everything drawn with those shaders
+##   --noshadow  sun shadows off     --msaa 0|2|4     --scale 0.5..1
+var _toggle_t := 0.0
+func _test_toggles(dt: float) -> void:
+	_toggle_t -= dt
+	if _toggle_t > 0.0 or game == null or not is_instance_valid(game):
+		return
+	_toggle_t = 2.0
+	if opts.has("msaa"):
+		get_viewport().msaa_3d = {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X}.get(int(opts["msaa"]), Viewport.MSAA_2X)
+	if opts.has("scale"):
+		get_viewport().scaling_3d_scale = float(opts["scale"])
+	if opts.has("noshadow") and game.env:
+		game.env.sun.shadow_enabled = false
+	if opts.has("hide"):
+		var keys := String(opts["hide"]).split(",")
+		for n in game.find_children("*", "GeometryInstance3D", true, false):
+			var g := n as GeometryInstance3D
+			var m := g.material_override
+			if m == null and g is MeshInstance3D and (g as MeshInstance3D).mesh and (g as MeshInstance3D).mesh.get_surface_count() > 0:
+				m = (g as MeshInstance3D).mesh.surface_get_material(0)
+			var path := ""
+			if m is ShaderMaterial and (m as ShaderMaterial).shader:
+				path = (m as ShaderMaterial).shader.resource_path
+			elif m is StandardMaterial3D:
+				path = "standard"
+			elif m == null:
+				path = "none"
+			for k in keys:
+				if path.contains(k):
+					g.visible = false
+
+
+## Testing only: triangles in the scene by shader (all instances, before
+## any culling), and how many of them cast shadows.
+var _census_done := false
+func _census() -> void:
+	var by := {}
+	for n in game.find_children("*", "GeometryInstance3D", true, false):
+		var g := n as GeometryInstance3D
+		if not g.is_visible_in_tree():
+			continue
+		var mesh: Mesh = null
+		var inst := 1
+		if g is MeshInstance3D:
+			mesh = (g as MeshInstance3D).mesh
+		elif g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh:
+			var mm := (g as MultiMeshInstance3D).multimesh
+			mesh = mm.mesh
+			inst = mm.instance_count if mm.visible_instance_count < 0 else mm.visible_instance_count
+		if mesh == null:
+			continue
+		var tris := 0
+		for si in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(si)
+			var idx = arr[Mesh.ARRAY_INDEX]
+			tris += (idx.size() if idx != null else (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()) / 3
+		var m := g.material_override
+		if m == null and mesh.get_surface_count() > 0:
+			m = mesh.surface_get_material(0)
+		var path := "none"
+		if m is ShaderMaterial and (m as ShaderMaterial).shader:
+			path = (m as ShaderMaterial).shader.resource_path.get_file()
+		elif m is StandardMaterial3D:
+			path = "standard"
+		var key := "%s%s" % [path, " (shadow)" if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF else ""]
+		if not by.has(key):
+			by[key] = [0, 0, 0]
+		by[key][0] += 1
+		by[key][1] += inst
+		by[key][2] += tris * inst
+	var keys := by.keys()
+	keys.sort_custom(func(a, b): return by[a][2] > by[b][2])
+	for k in keys:
+		print("CENSUS %-32s nodes=%5d instances=%7d tris=%8.0fk" % [k, by[k][0], by[k][1], by[k][2] / 1000.0])
+
+
+## Testing only: switches one part of the picture off at a time while
+## aiming, and prints what each part costs (draw calls, triangles, ms).
+const BREAKDOWN := ["all", "noshadow", "foliage", "crowd", "grass", "flowers", "terrain", "standard", "water", "life_", "all"]
+var _bd_stage := -1
+var _bd_frame := 0
+var _bd_sum := [0.0, 0.0, 0.0, 0]
+var _bd_us := 0
+func _breakdown_step() -> void:
+	var now := Time.get_ticks_usec()
+	if _bd_stage < 0:
+		_bd_stage = 0
+		_bd_apply()
+	else:
+		_bd_frame += 1
+		if _bd_frame >= 3:   # the first two frames after a switch are skipped
+			_bd_sum[0] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+			_bd_sum[1] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+			_bd_sum[2] += float(now - _bd_us) / 1000.0
+			_bd_sum[3] += 1
+		if _bd_frame >= 3 + int(opts.get("bd-frames", 4)):
+			var k: float = maxf(_bd_sum[3], 1)
+			print("BREAKDOWN %-10s draws=%5.0f prims=%7.0fk ms=%8.1f" % [BREAKDOWN[_bd_stage], _bd_sum[0] / k, _bd_sum[1] / k / 1000.0, _bd_sum[2] / k])
+			_bd_sum = [0.0, 0.0, 0.0, 0]
+			_bd_frame = 0
+			_bd_stage += 1
+			if _bd_stage >= BREAKDOWN.size():
+				get_tree().quit()
+				return
+			_bd_apply()
+	_bd_us = now
+
+
+func _bd_apply() -> void:
+	var what: String = BREAKDOWN[_bd_stage]
+	game.env.sun.shadow_enabled = what != "noshadow"
+	for n in game.find_children("*", "GeometryInstance3D", true, false):
+		var g := n as GeometryInstance3D
+		if not g.has_meta("bd_vis"):
+			g.set_meta("bd_vis", g.visible)
+		var path := _shader_name(g)
+		g.visible = bool(g.get_meta("bd_vis")) and not (what not in ["all", "noshadow"] and path.contains(what))
+
+
+static func _shader_name(g: GeometryInstance3D) -> String:
+	var m := g.material_override
+	if m == null and g is MeshInstance3D and (g as MeshInstance3D).mesh and (g as MeshInstance3D).mesh.get_surface_count() > 0:
+		m = (g as MeshInstance3D).mesh.surface_get_material(0)
+	if m == null and g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh and (g as MultiMeshInstance3D).multimesh.mesh and (g as MultiMeshInstance3D).multimesh.mesh.get_surface_count() > 0:
+		m = (g as MultiMeshInstance3D).multimesh.mesh.surface_get_material(0)
+	if m is ShaderMaterial and (m as ShaderMaterial).shader:
+		return (m as ShaderMaterial).shader.resource_path.get_file()
+	if m is StandardMaterial3D:
+		return "standard"
+	return "none"
+
+
 func _record_frame() -> void:
 	var st := "MENU"
 	if game and is_instance_valid(game):
@@ -199,6 +358,13 @@ func _record_frame() -> void:
 	var now := Time.get_ticks_usec()
 	if _last_frame_us > 0:
 		frame_ms[st].append(float(now - _last_frame_us) / 1000.0)
+	if not render_sum.has(st):
+		render_sum[st] = [0, 0.0, 0.0, 0.0]
+	var r: Array = render_sum[st]
+	r[0] += 1
+	r[1] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+	r[2] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	r[3] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME)
 	_last_frame_us = now
 
 
@@ -215,3 +381,7 @@ func _print_frame_stats() -> void:
 			if x > 16.7:
 				over += 1
 		print("FRAMES %-10s n=%5d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f over16ms=%d" % [st, n, tot / n, v[n / 2], v[mini(n - 1, int(n * 0.95))], v[mini(n - 1, int(n * 0.99))], v[n - 1], over])
+		if render_sum.has(st):
+			var r: Array = render_sum[st]
+			var n2: float = maxf(r[0], 1)
+			print("RENDER %-10s draws=%.0f prims=%.0fk objects=%.0f" % [st, r[1] / n2, r[2] / n2 / 1000.0, r[3] / n2])

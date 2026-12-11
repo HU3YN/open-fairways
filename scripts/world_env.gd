@@ -187,6 +187,14 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	sun.directional_shadow_split_2 = 0.18
 	sun.directional_shadow_split_3 = 0.45
 	sun.directional_shadow_blend_splits = true
+	if Perf.laptop:
+		# Laptop mode: two shadow passes instead of four, and sun shadows
+		# end at 150 m (trees and people further away are still drawn, just
+		# without a shadow on the ground). Shadows close to the golfer keep
+		# their sharpness: the first pass still covers the nearest 15 m.
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = 150.0
+		sun.directional_shadow_split_1 = 0.1
 	sun.shadow_blur = 1.2
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2

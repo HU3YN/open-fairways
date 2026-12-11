@@ -40,7 +40,7 @@ vec3 srgb_to_linear(vec3 c) {
 }
 
 void fragment() {
-	vec3 c = srgb_to_linear(COLOR.rgb);
+	vec3 c = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
 	c *= cloud_light(fl_wpos);
 	ALBEDO = c;
 	ROUGHNESS = mix(0.85, 0.6, petal);

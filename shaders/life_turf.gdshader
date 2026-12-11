@@ -13,7 +13,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 c = pow(COLOR.rgb, vec3(2.2));
+	vec3 c = OUTPUT_IS_SRGB ? COLOR.rgb : pow(COLOR.rgb, vec3(2.2));
 	float n = texture(noise_tex, wpos.xz * 0.013).r;
 	float n2 = texture(noise_tex, wpos.xz * 0.11).r;
 	c *= 0.86 + 0.22 * n + 0.08 * (n2 - 0.5);
