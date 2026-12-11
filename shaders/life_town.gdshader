@@ -22,7 +22,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 col = pow(v_col.rgb, vec3(2.2));
+	vec3 col = OUTPUT_IS_SRGB ? v_col.rgb : pow(v_col.rgb, vec3(2.2));
 	vec3 emit = vec3(0.0);
 	if (v_col.a > 0.5 && v_wall.y > 1.0) {
 		vec2 cell = floor(vec2(v_wall.x / 3.4, v_wall.y / 3.2));

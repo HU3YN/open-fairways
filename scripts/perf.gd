@@ -153,3 +153,13 @@ static func update_resolution(vp: Viewport, dt: float) -> void:
 	elif _avg_ms < FAST_MS and s < 0.999:
 		vp.scaling_3d_scale = minf(1.0, s + RES_STEP)
 		_hold = 1.5
+
+
+## Colours that the shaders use as lighting input. The full renderers light
+## in linear space, so sRGB palette colours are converted; the laptop renderer
+## (Compatibility) lights in sRGB, where the same conversion turns clothes and
+## skin too dark.
+static func palette_color(c: Color) -> Color:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return c
+	return c.srgb_to_linear()

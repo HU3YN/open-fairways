@@ -650,7 +650,7 @@ func _make_people_materials() -> void:
 	for k in pals:
 		var arr := PackedVector3Array()
 		for c in pals[k]:
-			var l: Color = (c as Color).srgb_to_linear()
+			var l: Color = Perf.palette_color(c)
 			arr.append(Vector3(l.r, l.g, l.b))
 		_mat_stand.set_shader_parameter(k, arr)
 		_mat_seat.set_shader_parameter(k, arr)

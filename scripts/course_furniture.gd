@@ -1308,7 +1308,7 @@ void fragment() {
 	if (a < 0.5) {
 		discard;
 	}
-	ALBEDO = pow(col, vec3(2.2));   // the colours above are sRGB
+	ALBEDO = OUTPUT_IS_SRGB ? col : pow(col, vec3(2.2));   // the colours above are sRGB
 	ROUGHNESS = 0.95;
 }
 """

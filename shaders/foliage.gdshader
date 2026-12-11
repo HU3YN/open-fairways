@@ -52,7 +52,9 @@ void fragment() {
 	if (any(isnan(NORMAL))) {
 		NORMAL = VIEW;
 	}
-	vec3 base = srgb_to_linear(COLOR.rgb);
+	// The laptop renderer works in sRGB already (OUTPUT_IS_SRGB), so the
+	// conversion there would darken the leaves to brown.
+	vec3 base = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
 	// Leaf cards have UVs in 0..1; everything else has UV = -1 (solid).
 	float a = 1.0;
 	if (UV.x >= 0.0) {
