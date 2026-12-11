@@ -101,7 +101,11 @@ static func collision(type: String) -> Dictionary:
 
 ## One mesh per variant. `hi` (trees in and near play) gets rounder trunks
 ## and leaf clumps than the far-away scenery trees.
-static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool) -> ArrayMesh:
+## far_twin: a lighter mesh of exactly the same tree (detailed or scenery), for
+## laptop mode at a distance: the same crown shapes in the same places (the
+## random numbers run exactly as for the detailed tree), with a simpler
+## core and every third leaf card, a little larger.
+static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool, far_twin := false) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(type) + variant * 977
 	var st := SurfaceTool.new()
@@ -133,7 +137,7 @@ static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi:
 	for ch in chains:
 		var col := leaf if cactus else bark
 		var pts := _fillet(ch[0], 0.32)
-		_add_tube(st, pts, ch[1], ch[2], sides, Color(col.r, col.g, col.b, 0.0), cactus, cactus, ch[4] and not cactus, hi)
+		_add_tube(st, pts, ch[1], ch[2], (10 if not cactus else 20) if far_twin else sides, Color(col.r, col.g, col.b, 0.0), cactus, cactus, ch[4] and not cactus, hi and not far_twin)
 	for part in parts:
 		if part[0] != "blob":
 			continue
@@ -148,8 +152,8 @@ static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi:
 		# A darker solid core so you can't see through the crown, then
 		# many small leaf cards around it for a leafy outline.
 		var core := tone * 0.78
-		_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 2 if hi else 1, rng, 0.2 if hi else 0.12)
-		_add_leaf_cards(st, c, r, Color(tone.r, tone.g, tone.b, 1.0), 70 if hi else 26, rng)
+		_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 1 if (far_twin or not hi) else 2, rng, 0.2 if hi else 0.12)
+		_add_leaf_cards(st, c, r, Color(tone.r, tone.g, tone.b, 1.0), 70 if hi else 26, rng, 3 if far_twin else 1)
 	return st.commit()
 
 
@@ -321,16 +325,21 @@ static func _add_blob(st: SurfaceTool, c: Vector3, r: Vector3, col: Color, subdi
 
 ## Leaf cards: small square quads scattered over a clump's surface, each
 ## showing a patch of leaves from a texture with see-through gaps.
-static func _add_leaf_cards(st: SurfaceTool, c: Vector3, r: Vector3, col: Color, count: int, rng: RandomNumberGenerator) -> void:
+## keep_every > 1 makes only every n-th card (a little larger), while the
+## random numbers still run as for all of them.
+static func _add_leaf_cards(st: SurfaceTool, c: Vector3, r: Vector3, col: Color, count: int, rng: RandomNumberGenerator, keep_every := 1) -> void:
 	var avg := (r.x + r.y + r.z) / 3.0
+	var grow := 1.0 if keep_every <= 1 else 1.25
 	for k in count:
 		var d := Vector3(rng.randfn(), rng.randfn() * 0.8 + 0.25, rng.randfn()).normalized()
 		var centre := c + Vector3(d.x * r.x, d.y * r.y, d.z * r.z) * rng.randf_range(0.82, 1.06)
 		var s := clampf(avg * 0.5, 0.45, 1.7) * rng.randf_range(0.8, 1.2)
 		var nc := (d + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.55).normalized()
 		var ref := Vector3(rng.randfn(), rng.randfn(), rng.randfn())
-		var u := nc.cross(ref).normalized() * s * 0.5
-		var v := nc.cross(u).normalized() * s * 0.5
+		if k % keep_every != 0:
+			continue
+		var u := nc.cross(ref).normalized() * s * 0.5 * grow
+		var v := nc.cross(u).normalized() * s * 0.5 * grow
 		var n := (d + Vector3(0, 0.25, 0)).normalized()
 		var cc := col * lerpf(0.6, 1.12, d.y * 0.5 + 0.5)
 		cc.a = 1.0

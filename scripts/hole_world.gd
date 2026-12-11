@@ -10,6 +10,14 @@ var theme: Dictionary
 
 var terrain_mat: ShaderMaterial
 var foliage_mat: ShaderMaterial
+## Every tree drawn: position, crown radius and height, its MultiMesh and
+## index there, and whether it is far-away scenery (see CourseLife).
+var tree_entries: Array = []
+## Laptop mode: distance (to a square's centre) where trees switch to their
+## lighter twins: detailed trees (100 m squares, so none nearer than about
+## 90 m) and scenery trees (150 m squares, none nearer than about 125 m).
+const TREE_TWIN_AT := {"hi": 160.0, "lo": 230.0}
+const TREE_CELL := {"hi": 100.0, "lo": 150.0}
 var grass_mat: ShaderMaterial
 var flag_mat: ShaderMaterial
 var water_mats: Array[ShaderMaterial] = []
@@ -256,27 +264,90 @@ func _build_trees() -> void:
 					groups[key] = []
 				groups[key].append([Vector3(p.x, y - 0.05, p.y), rng.randf_range(0.85, 1.3), rng.randf() * TAU, rng.randf_range(0.85, 1.1)])
 			x += step
+	# Each kind of tree is split into squares (100 m, 150 m for far scenery
+	# trees), one MultiMesh per square.
+	# One MultiMesh for a whole hole has a bounding box as big as the hole,
+	# so every tree on it was drawn every time, even behind the camera, and
+	# again in each of the four sun-shadow passes. In squares, Godot skips
+	# the squares a pass can't see: same trees, far fewer triangles.
 	for key in groups:
 		var parts: PackedStringArray = key.split("|")
 		var mesh := TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi")
-		var list: Array = groups[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = mesh
-		mm.instance_count = list.size()
-		for i in list.size():
-			var it: Array = list[i]
-			var basis := Basis(Vector3.UP, it[2]).scaled(Vector3.ONE * float(it[1]))
-			mm.set_instance_transform(i, Transform3D(basis, it[0]))
-			var tint: float = it[3]
-			mm.set_instance_color(i, Color(tint, tint * randf_range(0.97, 1.03), tint, 1.0))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = foliage_mat
-		if parts[2] == "lo":
-			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi)
+		# Laptop mode: detailed trees whose square is far from the camera
+		# switch to a lighter twin of the same tree (same crown shapes).
+		var twin: Mesh = null
+		if Perf.laptop:
+			twin = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi", true)
+		var cell: float = TREE_CELL[parts[2]]
+		var twin_at: float = TREE_TWIN_AT[parts[2]]
+		var cells := {}
+		for it in groups[key]:
+			var pos: Vector3 = it[0]
+			var ck := Vector2i(floori(pos.x / cell), floori(pos.z / cell))
+			if not cells.has(ck):
+				cells[ck] = []
+			cells[ck].append(it)
+		for ck in cells:
+			var list: Array = cells[ck]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = mesh
+			mm.instance_count = list.size()
+			var ab := mesh.get_aabb()
+			var first_entry := tree_entries.size()
+			var xfs: Array[Transform3D] = []
+			var cols: Array[Color] = []
+			for i in list.size():
+				var it: Array = list[i]
+				var basis := Basis(Vector3.UP, it[2]).scaled(Vector3.ONE * float(it[1]))
+				xfs.append(Transform3D(basis, it[0]))
+				mm.set_instance_transform(i, xfs[i])
+				var o: Vector3 = it[0]
+				var sc := float(it[1])
+				tree_entries.append({"x": o.x, "z": o.z, "y": o.y, "r": maxf(ab.size.x, ab.size.z) * 0.5 * sc,
+					"h": ab.end.y * sc, "mm": mm, "i": i, "s": sc, "outer": parts[2] == "lo"})
+				var tint: float = it[3]
+				cols.append(Color(tint, tint * randf_range(0.97, 1.03), tint, 1.0))
+				mm.set_instance_color(i, cols[i])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.material_override = foliage_mat
+			if parts[2] == "lo":
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
+			if twin:
+				# Same instances; the detailed set ends where the twin starts.
+				# (Distances are to the square's centre, so no tree in a
+				# twin square is nearer than about 90 m.)
+				mmi.visibility_range_end = twin_at
+				var tmm := MultiMesh.new()
+				tmm.transform_format = MultiMesh.TRANSFORM_3D
+				tmm.use_colors = true
+				tmm.mesh = twin
+				tmm.instance_count = mm.instance_count
+				for i in mm.instance_count:
+					tmm.set_instance_transform(i, xfs[i])
+					tmm.set_instance_color(i, cols[i])
+				var tmi := MultiMeshInstance3D.new()
+				tmi.multimesh = tmm
+				tmi.material_override = foliage_mat
+				tmi.visibility_range_begin = twin_at
+				tmi.cast_shadow = mmi.cast_shadow
+				add_child(tmi)
+				# Near the camera the twin also stands in for the detailed tree
+				# in the sun-shadow passes only (same crowns, a third of the
+				# triangles), and the detailed tree is drawn without casting.
+				if mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					var smi := MultiMeshInstance3D.new()
+					smi.multimesh = tmm
+					smi.material_override = foliage_mat
+					smi.visibility_range_end = twin_at
+					smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+					add_child(smi)
+					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				for k in range(first_entry, tree_entries.size()):
+					tree_entries[k]["twin_mm"] = tmm
 
 
 func _register_tree_collision(type: String, base: Vector3, s: float, rot: float) -> void:
