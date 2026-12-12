@@ -310,7 +310,7 @@ func _draw() -> void:
 	var ty := mp.y + msz.y + 16.0
 	var tsz := int(19 * s)
 	if _tip_lines.is_empty():
-		_tip_lines = _wrap(tip, W - 32.0, hud.f_med, tsz)
+		_tip_lines = _wrap(tip, W - 48.0, hud.f_med, tsz)  # Round 12: wrap to the width it is drawn in (the end of the line was cut off)
 	draw_rect(Rect2(16, ty - 2, 3, 22.0 * s * _tip_lines.size() + 4), Hud.ACCENT)
 	var ly := ty + 15.0 * s
 	for line in _tip_lines:

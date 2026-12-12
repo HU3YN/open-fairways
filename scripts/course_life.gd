@@ -1593,8 +1593,10 @@ func _build_people_meshes() -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		mm.use_colors = true  # Round 12: see Perf.white_instances
 		mm.mesh = Gallery.mesh(STANDING[v] + lod)
 		mm.instance_count = counts[v]
+		Perf.white_instances(mm)
 		_mm_stand.append(mm)
 		if counts[v] > 0:
 			var mmi := MultiMeshInstance3D.new()
@@ -1605,8 +1607,10 @@ func _build_people_meshes() -> void:
 	_mm_seat = MultiMesh.new()
 	_mm_seat.transform_format = MultiMesh.TRANSFORM_3D
 	_mm_seat.use_custom_data = true
+	_mm_seat.use_colors = true  # Round 12: see Perf.white_instances
 	_mm_seat.mesh = Gallery.mesh(SEATED + lod)
 	_mm_seat.instance_count = seated
+	Perf.white_instances(_mm_seat)
 	if seated > 0:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = _mm_seat

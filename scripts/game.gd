@@ -263,6 +263,7 @@ func load_hole() -> void:
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	cam.terrain = world.terrain
+	cam.world = world
 	ball = BallPhysics.new(world)
 	hole_rng.randomize()
 	var wdir := Vector2.from_angle(hole_rng.randf() * TAU)
@@ -1035,7 +1036,14 @@ func _update_score_label() -> void:
 	for s in scores:
 		if s != null:
 			played += 1
-	hud.set_shot(strokes + 1 if state != S.HOLE_DONE else strokes, _to_par(), played)
+	var tot := _to_par()
+	# Round 12: in a championship the leaderboard shows your score for the
+	# whole event (a quick 9 starts with the front nine already played), so
+	# the HUD's TOTAL says the same instead of only this session's holes.
+	if champ:
+		tot = int(champ.player()["total"])
+		played = maxi(played, 1) if tot != 0 else played
+	hud.set_shot(strokes + 1 if state != S.HOLE_DONE else strokes, tot, played)
 
 
 # ---------------------------------------------------------------------------

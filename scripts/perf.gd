@@ -182,3 +182,13 @@ static func palette_color(c: Color) -> Color:
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		return c
 	return c.srgb_to_linear()
+
+
+## Round 12: the laptop (Compatibility) renderer multiplies a mesh's vertex
+## colours by the MultiMesh's instance colour even when the MultiMesh has no
+## colours, so every spectator (whose shading lives in the vertex colours)
+## drew pitch black there. People MultiMeshes now carry colours, all white,
+## which changes nothing on the other renderers.
+static func white_instances(mm: MultiMesh) -> void:
+	for i in mm.instance_count:
+		mm.set_instance_color(i, Color.WHITE)

@@ -11,11 +11,13 @@ enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED }
 
 var mode := Mode.AIM
 var terrain: Terrain
+var world: HoleWorld    # for keeping the camera out of trees (may be null)
 var target_pos := Vector3.ZERO
 var target_look := Vector3.ZERO
 var look := Vector3.ZERO
 var follow_speed := 4.0
 var water_y := -1e6     # set while the ball is in water: keep the view above it
+var _anchor := Vector3.INF   # what the camera must keep a clear line to (AIM, FLIGHT)
 # Round 9: the camera rides a critically damped spring instead of a plain
 # lag, so it eases in and out of every move (no sudden starts when the
 # ball is struck or the shot changes) and never overshoots.
@@ -123,6 +125,13 @@ func _process(dt: float) -> void:
 	look = r[0]
 	_look_vel = r[1]
 	_keep_above_ground()
+	# Round 12: on the way to a clear spot the camera could still pass
+	# through a tree's leaves; keep it on the near side of them.
+	if (mode == Mode.AIM or mode == Mode.FLIGHT) and _anchor != Vector3.INF:
+		var cp := _clear_of_trees(_anchor, global_position, 1.6)
+		if cp != global_position:
+			global_position = cp
+			_pos_vel *= 0.5
 	if _kick > 0.0005:
 		_kick *= exp(-h * 5.0)
 		fov = BASE_FOV + 2.2 * _kick
@@ -163,6 +172,7 @@ func _keep_above_ground() -> void:
 
 func _update_targets(dt: float) -> void:
 	var d3 := Vector3(aim_dir.x, 0.0, aim_dir.y)
+	_anchor = Vector3.INF
 	match mode:
 		Mode.AIM:
 			follow_speed = 5.0
@@ -175,6 +185,11 @@ func _update_targets(dt: float) -> void:
 			else:
 				target_pos = ball - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95
 				target_look = ball + d3 * 30.0 + Vector3.UP * 2.5
+			# Round 12: with the ball beside a tree the spot behind the
+			# golfer could be inside its leaves or trunk, so the view was
+			# a wall of foliage. Come in along the line until it's clear.
+			_anchor = ball + Vector3.UP * 1.2
+			target_pos = _clear_of_trees(_anchor, target_pos, 1.6)
 		Mode.LANDING:
 			follow_speed = 3.0
 			target_pos = landing - d3 * 22.0 + Vector3.UP * 14.0
@@ -192,6 +207,8 @@ func _update_targets(dt: float) -> void:
 				up = 1.0
 			target_pos = ball - chase_dir * back + Vector3.UP * up
 			target_look = ball + chase_dir * (2.0 if putting else 6.0)
+			_anchor = ball + Vector3.UP * 0.5
+			target_pos = _clear_of_trees(_anchor, target_pos, 2.0)
 			# Start close behind the golfer, then let the camera catch up.
 			# Round 11: it used to lurch off, ease for a few frames, then
 			# speed up again; now it holds a beat on the strike and eases
@@ -201,6 +218,14 @@ func _update_targets(dt: float) -> void:
 			follow_speed = 1.5
 			target_pos = ball - chase_dir * 2.2 + Vector3.UP * 0.9
 			target_look = ball
+			# Round 12: after a short putt the golfer is still standing by
+			# the hole, and the camera behind the ball ended up in their
+			# back (a screen full of shirt). Look back from beyond the cup
+			# instead, with the golfer in the picture.
+			var near := Vector2(shot_start.x - ball.x, shot_start.z - ball.z).length()
+			if near < 6.0:
+				target_pos = ball + chase_dir * 2.8 + Vector3.UP * 1.2
+				target_look = ball + Vector3.UP * 0.35
 		Mode.FLYOVER:
 			fly_t += dt
 			var u := clampf(fly_t / fly_len, 0.0, 1.0)
@@ -216,7 +241,31 @@ func _update_targets(dt: float) -> void:
 				# Right of the camera, looking at the centre, is (-dz, 0, dx).
 				var right := Vector3(sin(orbit_a), 0.0, -cos(orbit_a))
 				target_look -= right * orbit_look_side
+			# Round 12: the slow circle round the green at the end of a
+			# hole or round could pass through a tree's leaves.
+			target_pos = _clear_of_trees(orbit_center + Vector3(0, orbit_look_h, 0), target_pos, 3.0)
 			follow_speed = 2.0
+
+
+## The first spot on the way from `from` to `to` that is inside a tree
+## (trunk or crown), backed off a little; `to` itself if the way is clear.
+## Never closer than `min_d` to `from`.
+func _clear_of_trees(from: Vector3, to: Vector3, min_d: float) -> Vector3:
+	if world == null or not is_instance_valid(world):
+		return to
+	var seg := to - from
+	var L := seg.length()
+	if L < min_d or not world.tree_hit(from).is_empty():
+		return to
+	var steps := int(ceil(L / 0.5))
+	for i in range(1, steps + 1):
+		var u := float(i) / steps
+		var p := from + seg * u
+		# A little margin around the camera, so the near plane stays clear.
+		if not world.tree_hit(p).is_empty() or not world.tree_hit(p + seg.normalized() * 0.4).is_empty():
+			var d := maxf(L * u - 0.6, min_d)
+			return from + seg / L * d
+	return to
 
 
 ## Smooth curve through the points (Catmull-Rom), u from 0 to 1.
