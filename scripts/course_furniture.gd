@@ -1569,6 +1569,7 @@ func _build_flower_bank() -> void:
 		for k in meshes.size():
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true  # Round 12: see Perf.white_instances
 			mm.mesh = meshes[k]
 			var xs: Array[Transform3D] = []
 			for i in range(k, pts.size(), meshes.size()):
@@ -1576,6 +1577,7 @@ func _build_flower_bank() -> void:
 				var q := pts[i] + dir * rng.randf_range(-1.3, 1.3)
 				xs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * 1.3), _g3(q)))
 			mm.instance_count = xs.size()
+			Perf.white_instances(mm)
 			for i in xs.size():
 				mm.set_instance_transform(i, xs[i])
 			var fmi := MultiMeshInstance3D.new()

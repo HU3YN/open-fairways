@@ -131,6 +131,7 @@ var lines: Array = []
 ## Keep-out rectangles for stands, tower and board: [centre Vector2, half size Vector2, angle].
 var _blocks: Array = []
 var _trunk_cells := {}
+var _stand_taken := {}   # Round 12: 1 m cells -> standing spectators' spots
 
 ## Static crowd, by square: key -> {"mms": [MultiMesh per level], "xf": Array[Transform3D]}
 ## per (square, variant) group.
@@ -233,7 +234,7 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 			if u < 2.0 or u > umax - 2.0:
 				continue
 			var p := _line_pos(li, u, d)
-			if p.distance_to(b2) < 5.0 or p.distance_to(g2) < 5.0 or not _spot_ok(p, 0.6):
+			if p.distance_to(b2) < 5.0 or p.distance_to(g2) < 5.0 or not _spot_ok(p, 0.6) or _crowded(_stand_taken, p, 0.58):
 				continue
 			var close := false
 			for s in slots:
@@ -696,14 +697,24 @@ func _footprint(c: Vector2, h: Vector2, a: float, green_m: float) -> float:
 		x += 2.0
 	if top - low > 2.6:
 		return NAN
-	if _near_trunk(c, maxf(h.x, h.y) + 1.5):
-		# A trunk somewhere near: check it properly against the rectangle.
-		for k in _trunk_cells:
-			for t in _trunk_cells[k]:
-				var tt: Vector3 = t
-				var q := (Vector2(tt.x, tt.y) - c).rotated(-a)
-				if absf(q.x) < h.x + tt.z + 1.5 and absf(q.y) < h.y + tt.z + 1.5:
-					return NAN
+	# Round 12: every trunk is checked against the rectangle. The quick
+	# "any trunk near the centre" test only looked about 8 m out, so a wide
+	# grandstand could be built around a tree further along it, with the
+	# trunk coming up through the seats.
+	for k in _trunk_cells:
+		for t in _trunk_cells[k]:
+			var tt: Vector3 = t
+			var q := (Vector2(tt.x, tt.y) - c).rotated(-a)
+			if absf(q.x) < h.x + tt.z + 1.5 and absf(q.y) < h.y + tt.z + 1.5:
+				return NAN
+	# Round 12: and every tree crown. A stand clear of trunks could still be
+	# built right under a big tree, with its back rows and the people on
+	# them up in the leaves.
+	var stand_top := top + ROWS * RISE + 3.0
+	for cr: Vector4 in world.crowns:
+		var q := (Vector2(cr.x, cr.z) - c).rotated(-a)
+		if absf(q.x) < h.x + cr.w and absf(q.y) < h.y + cr.w and cr.y - cr.w < stand_top:
+			return NAN
 	if _blocked(c, maxf(h.x, h.y) * 0.5):
 		return NAN
 	return top
@@ -993,6 +1004,12 @@ func _place_standing(want: int) -> Array:
 		return []
 	var k := float(want) / wsum
 	var out: Array = []
+	# Round 12: where the two rope lines meet behind the green, beside the
+	# tee and on the inside of a bend, rows from different stretches land
+	# on the same ground and two people could stand inside each other.
+	# Keep everyone at least a shoulder's width apart.
+	var taken := {}
+	_stand_taken = taken
 	for c in cand:
 		if out.size() >= want:
 			break
@@ -1001,6 +1018,12 @@ func _place_standing(want: int) -> Array:
 		var p: Vector2 = c[0]
 		if not _spot_ok(p, 0.7):
 			continue
+		if _crowded(taken, p, 0.58):
+			continue
+		var cell := Vector2i(floori(p.x), floori(p.y))
+		if not taken.has(cell):
+			taken[cell] = []
+		taken[cell].append(p)
 		out.append([p, c[2], c[3]])
 	# Face the hole: inward from the rope (90 degrees from the rope direction).
 	var res: Array = []
@@ -1015,6 +1038,18 @@ func _place_standing(want: int) -> Array:
 		var xf := Transform3D(_face(face).scaled(Vector3.ONE * sc), _ground3(p) + Vector3(0, -0.015, 0))
 		res.append([xf, v, _outfit(FEMALE[v], HOLD_SHARE_STATIC)])
 	return res
+
+
+## Is anyone already standing within r of p? (cells of 1 m)
+static func _crowded(taken: Dictionary, p: Vector2, r: float) -> bool:
+	var kx := floori(p.x)
+	var kz := floori(p.y)
+	for i in range(kx - 1, kx + 2):
+		for j in range(kz - 1, kz + 2):
+			for q in taken.get(Vector2i(i, j), []):
+				if (q as Vector2).distance_to(p) < r:
+					return true
+	return false
 
 
 func _pick_standing() -> int:
@@ -1051,8 +1086,10 @@ func _build_static(standing: Array, seated: Array) -> void:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_custom_data = true
+			mm.use_colors = true  # Round 12: see Perf.white_instances
 			mm.mesh = _meshes.get(base_name + LODS[lvl])
 			mm.instance_count = xf.size()
+			Perf.white_instances(mm)
 			for i in xf.size():
 				mm.set_instance_transform(i, xf[i])
 				mm.set_instance_custom_data(i, cu[i])
@@ -1088,8 +1125,10 @@ func _make_items(xf: Array, cu: Array, range_end: float) -> Array:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		mm.use_colors = true  # Round 12: see Perf.white_instances
 		mm.mesh = _item_meshes[kind - 1]
 		mm.instance_count = idx.size()
+		Perf.white_instances(mm)
 		var map := {}
 		for j in idx.size():
 			var i: int = idx[j]
@@ -1171,7 +1210,19 @@ func _build_followers(count: int) -> void:
 		var v := _pick_standing()
 		var umax: float = lines[li]["u"][lines[li]["u"].size() - 1]
 		var u := clampf(rng.randf_range(4.0, 34.0), 0.0, umax)
-		var f := {"line": li, "u": u, "target": u, "d": rng.randf_range(FRONT_MIN, FRONT_MAX),
+		var d := rng.randf_range(FRONT_MIN, FRONT_MAX)
+		# Round 12: don't start two followers on the same spot by the tee.
+		for _try in 12:
+			var clash := false
+			for o in _followers:
+				if o["line"] == li and absf(float(o["u"]) - u) < 0.7 and absf(float(o["d"]) - d) < 0.55:
+					clash = true
+					break
+			if not clash:
+				break
+			u = clampf(rng.randf_range(4.0, 34.0 + _try * 3.0), 0.0, umax)
+			d = rng.randf_range(FRONT_MIN, FRONT_MAX)
+		var f := {"line": li, "u": u, "target": u, "d": d,
 			"speed": 1.5, "walking": false, "blend": 0.0, "variant": v,
 			"scale": rng.randf_range(0.88, 0.98) if FEMALE[v] else rng.randf_range(0.95, 1.08),
 			"custom": _outfit(FEMALE[v], HOLD_SHARE_FOLLOW), "yaw": 0.0, "face_to": _ground3(layout.tee_pos),
@@ -1185,8 +1236,10 @@ func _build_followers(count: int) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		mm.use_colors = true  # Round 12: see Perf.white_instances
 		mm.mesh = _meshes.get(STANDING[v] + LODS[lvl])
 		mm.instance_count = list.size()
+		Perf.white_instances(mm)
 		# They move around the whole hole, so give the MultiMesh a box that
 		# covers it (it is then never culled by mistake).
 		var bb := layout.bbox
@@ -1333,8 +1386,10 @@ func _attach_items(people: Array) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		mm.use_colors = true  # Round 12: see Perf.white_instances
 		mm.mesh = _item_meshes[k]
 		mm.instance_count = by_kind[k].size()
+		Perf.white_instances(mm)
 		mm.custom_aabb = AABB(Vector3(bb.position.x - 200.0, -200.0, bb.position.y - 200.0), Vector3(bb.size.x + 400.0, 600.0, bb.size.y + 400.0))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
@@ -1437,8 +1492,10 @@ func _build_passers(count: int) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		mm.use_colors = true  # Round 12: see Perf.white_instances
 		mm.mesh = _meshes.get(STANDING[v] + LODS[lvl])
 		mm.instance_count = per_var[v].size()
+		Perf.white_instances(mm)
 		mm.custom_aabb = AABB(Vector3(bb.position.x - 200.0, -200.0, bb.position.y - 200.0), Vector3(bb.size.x + 400.0, 600.0, bb.size.y + 400.0))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Passers_%d" % v
@@ -1506,8 +1563,10 @@ func _build_marshals(count: int) -> void:
 	_marshal_mm = MultiMesh.new()
 	_marshal_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_marshal_mm.use_custom_data = true
+	_marshal_mm.use_colors = true  # Round 12: see Perf.white_instances
 	_marshal_mm.mesh = _meshes.get(STANDING[1] + LODS[0])
 	_marshal_mm.instance_count = count
+	Perf.white_instances(_marshal_mm)
 	var bb := layout.bbox
 	_marshal_mm.custom_aabb = AABB(Vector3(bb.position.x - 200.0, -200.0, bb.position.y - 200.0), Vector3(bb.size.x + 400.0, 600.0, bb.size.y + 400.0))
 	var mmi := MultiMeshInstance3D.new()

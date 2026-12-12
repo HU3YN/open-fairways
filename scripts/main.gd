@@ -22,6 +22,7 @@ extends Node3D
 ##   --menu-mode M        start menu page: 0 = free play, 1 = championship
 ##   --seconds S          quit after S seconds
 ##   --frametimes         print frame times and draw counts (by game state) at quit
+##   --audit              print AUDIT lines for things that look wrong (tests)
 ##   --human              with --autoplay: play at a person's pace
 ##   --spikes MS          with --frametimes, print every frame slower than MS
 ##   --laptop             laptop mode even on the full renderer
@@ -162,6 +163,7 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	add_child(game)
+	_add_audit()
 	game.exit_to_menu.connect(show_menu)
 
 
@@ -182,6 +184,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	add_child(game)
+	_add_audit()
 	game.exit_to_menu.connect(show_menu)
 
 
@@ -402,3 +405,11 @@ func _print_frame_stats() -> void:
 			var r: Array = render_sum[st]
 			var n2: float = maxf(r[0], 1)
 			print("RENDER %-10s draws=%.0f prims=%.0fk objects=%.0f" % [st, r[1] / n2, r[2] / n2 / 1000.0, r[3] / n2])
+
+
+func _add_audit() -> void:
+	if not opts.has("audit"):
+		return
+	var a: Node = load("res://tools/audit.gd").new()
+	a.set("game", game)
+	add_child(a)
