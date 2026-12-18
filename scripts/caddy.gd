@@ -126,11 +126,41 @@ func stand_by(golfer_pos: Vector3, aim_dir: Vector3) -> void:
 		_yaw = _yaw_toward(golfer_pos, _target)
 		_walking = false
 		_walk_w = 0.0
+		if _placed and is_inside_tree():
+			# Round 13: a long way to go: walk in the last few metres from
+			# out of shot, off to the side away from the line of play.
+			var away := spot - g2
+			away = away.normalized() if away.length() > 0.1 else -right
+			for k in [7.0, 10.0, 14.0]:
+				var p2: Vector2 = spot + away * k
+				if _spot_ok(p2) and not _in_view(p2):
+					position = Vector3(p2.x, world.terrain.height(p2.x, p2.y), p2.y)
+					_yaw = atan2(-away.x, -away.y)
+					_walking = true
+					break
 		_placed = true
 	else:
 		_walking = dist > 0.25
 	visible = true
 	_apply()
+
+
+## Round 13: stand still while the player lines up and hits.
+var _still := false
+var _move_k := 1.0
+
+
+func set_still(on: bool) -> void:
+	_still = on
+
+
+func _in_view(p: Vector2) -> bool:
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp else null
+	if cam == null:
+		return false
+	var g := Vector3(p.x, world.terrain.height(p.x, p.y), p.y)
+	return cam.is_position_in_frustum(g + Vector3(0, 0.1, 0)) or cam.is_position_in_frustum(g + Vector3(0, 1.8, 0))
 
 
 ## Where he looks (defaults to the golfer). Pass the ball in flight to make
@@ -166,17 +196,22 @@ func _process(dt: float) -> void:
 		_gesture_t += dt
 		if _gesture_t > 3.2:
 			_gesture = ""
-	if _walking:
+	_move_k = move_toward(_move_k, 0.0 if _still else 1.0, dt * 3.0)
+	if _walking and _move_k <= 0.0:
+		# Holding still mid-walk: set the bag down and face the golfer.
+		_walk_w = maxf(_walk_w - dt * 3.0, 0.0)
+		_yaw = lerp_angle(_yaw, _yaw_toward(_face_point, position), 1.0 - exp(-dt * 4.0))
+	elif _walking:
 		var to := _target - position
 		to.y = 0.0
 		var d := to.length()
-		var stepm := minf(d, WALK_SPEED * dt)
+		var stepm := minf(d, WALK_SPEED * dt * _move_k)
 		if d > 0.001:
 			position += to / d * stepm
 			_yaw = lerp_angle(_yaw, atan2(to.x, to.z), 1.0 - exp(-dt * 8.0))
 		position.y = world.terrain.height(position.x, position.z)
-		_walk_t += dt
-		_walk_w = minf(_walk_w + dt * 3.0, 1.0)
+		_walk_t += dt * _move_k
+		_walk_w = minf(_walk_w + dt * 3.0, _move_k)
 		if d < 0.03:
 			_walking = false
 	else:
@@ -369,7 +404,24 @@ func _place_bag(w: float) -> void:
 	# Standing: upright at his right side, leaning a touch. Walking: on the
 	# right shoulder, slanting down behind him.
 	var stand := Transform3D(Basis(Vector3(0, 0, 1), 0.08) * Basis(Vector3.UP, 0.4), BAG_SIDE)
-	var carry := Transform3D(Basis(Vector3(1, 0, 0), -0.95) * Basis(Vector3(0, 0, 1), 0.25) * Basis(Vector3.UP, 1.4), Vector3(-0.24, 0.62, -0.42))
+	# Round 13: the carried bag used to sit at a fixed spot in the air behind
+	# him. Now its strap rides on his right shoulder, so it bobs and sways
+	# with his walk, slung diagonally across his back (heads up behind the
+	# right shoulder, base by the left hip) and swinging a little each step.
+	var strap := Vector3(-0.2, 1.37, -0.27)
+	if w > 0.0 and sk and is_inside_tree() and bi.has("shoulder01.R"):
+		var i: int = bi["shoulder01.R"]
+		var now := to_local(sk.to_global(sk.get_bone_global_pose(i).origin))
+		var rest := to_local(sk.to_global(rest_global[i].origin))
+		strap += now - rest
+	var ph := _walk_t * 5.6
+	var axis := Vector3(-0.42, 0.91, -0.06).normalized()
+	axis = Basis(Vector3(0, 0, 1), 0.07 * sin(ph)) * Basis(Vector3(1, 0, 0), 0.05 * cos(ph * 2.0)) * axis
+	var bx := axis.cross(Vector3(0, 0, -1)).normalized()
+	var bz := bx.cross(axis).normalized()
+	var cb := Basis(bx, axis, bz) * Basis(Vector3.UP, 1.4)
+	# The strap clips on about 72% of the way up the bag.
+	var carry := Transform3D(cb, strap - axis * 0.95)
 	var b := stand.basis.get_rotation_quaternion().slerp(carry.basis.get_rotation_quaternion(), w)
 	var tr := Transform3D(Basis(b), stand.origin.lerp(carry.origin, w))
 	if w <= 0.0 and world:

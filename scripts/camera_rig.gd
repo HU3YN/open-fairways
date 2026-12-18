@@ -69,12 +69,84 @@ func _ready() -> void:
 
 
 func snap() -> void:
+	_glide_t = -1.0
 	_update_targets(0.0)
 	global_position = target_pos
 	look = target_look
 	_pos_vel = Vector3.ZERO
 	_look_vel = Vector3.ZERO
 	_look()
+
+
+## Round 13: between shots the camera eases round to its spot behind the
+## golfer along an arc about the new ball, instead of a dip to dark and a cut.
+## It always ends behind the ball on the golfer's right, turns the short way,
+## and rises a little when it has far to turn so it reads as a crane move.
+var _glide_t := -1.0
+var _glide_len := 1.0
+var _g_pos := Vector3.ZERO
+var _g_look := Vector3.ZERO
+
+
+## Starts the glide from wherever the camera is now; returns its length.
+func glide_to_aim() -> float:
+	_update_targets(0.0)
+	var a := Vector2(global_position.x - ball.x, global_position.z - ball.z)
+	var b := Vector2(target_pos.x - ball.x, target_pos.z - ball.z)
+	var turn := 0.0
+	if a.length() > 0.3 and b.length() > 0.3:
+		turn = absf(a.angle_to(b))
+	var dist := global_position.distance_to(target_pos)
+	_glide_len = clampf(0.95 + 1.5 * turn / PI + dist / 70.0, 0.95, 2.8)
+	_glide_t = 0.0
+	_g_pos = global_position
+	_g_look = look
+	_pos_vel = Vector3.ZERO
+	_look_vel = Vector3.ZERO
+	return _glide_len
+
+
+func gliding() -> bool:
+	return _glide_t >= 0.0
+
+
+## 0..1 through the current glide (1 when not gliding).
+func glide_progress() -> float:
+	return 1.0 if _glide_t < 0.0 else clampf(_glide_t / _glide_len, 0.0, 1.0)
+
+
+func _glide_step(h: float) -> void:
+	_glide_t += h
+	var u := clampf(_glide_t / _glide_len, 0.0, 1.0)
+	var e := u * u * u * (u * (u * 6.0 - 15.0) + 10.0)   # smootherstep
+	var a := _g_pos - ball
+	var b := target_pos - ball
+	var ra := Vector2(a.x, a.z).length()
+	var rb := Vector2(b.x, b.z).length()
+	var ya := atan2(a.x, a.z) if ra > 0.3 else atan2(b.x, b.z)
+	var yb := atan2(b.x, b.z)
+	var dy := wrapf(yb - ya, -PI, PI)
+	# A big turn always swings round on the open side (the golfer's back is
+	# on the other), so the move looks the same every time.
+	if absf(dy) > deg_to_rad(150.0):
+		var r3 := Vector3(-aim_dir.y, 0.0, aim_dir.x)
+		var mid := ya + dy * 0.5
+		if Vector3(sin(mid), 0.0, cos(mid)).dot(r3) < 0.0:
+			dy -= signf(dy) * TAU
+	var yaw := ya + dy * e
+	# Pull out a touch and lift while turning, so a big turn is an orbit
+	# around the golfer, never a whip past his head.
+	var arc := sin(PI * e)
+	var r := lerpf(ra, rb, e) + arc * 1.5 * absf(dy) / PI
+	var y := lerpf(a.y, b.y, e) + arc * (0.6 + 2.6 * absf(dy) / PI)
+	global_position = ball + Vector3(sin(yaw) * r, y, cos(yaw) * r)
+	# Look at the ball while swinging round it, then out down the line.
+	var line_pt := ball.lerp(target_look, e * e) + Vector3.UP * 0.4 * (1.0 - e * e)
+	look = _g_look.lerp(line_pt, smoothstep(0.0, 0.3, u))
+	if u >= 1.0:
+		_glide_t = -1.0
+		global_position = target_pos
+		look = target_look
 
 
 func set_aim(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> void:
@@ -118,12 +190,17 @@ func _process(dt: float) -> void:
 			target_look.y = maxf(target_look.y, water_y - 0.2)
 	# A long frame (a hitch) shouldn't throw the camera: cap the step.
 	var h := minf(dt, 0.05)
-	var r := _damp(global_position, target_pos, _pos_vel, 1.0 / follow_speed, h)
-	global_position = r[0]
-	_pos_vel = r[1]
-	r = _damp(look, target_look, _look_vel, 1.0 / (follow_speed * 1.6), h)
-	look = r[0]
-	_look_vel = r[1]
+	if _glide_t >= 0.0 and mode != Mode.AIM:
+		_glide_t = -1.0
+	if _glide_t >= 0.0:
+		_glide_step(h)
+	else:
+		var r := _damp(global_position, target_pos, _pos_vel, 1.0 / follow_speed, h)
+		global_position = r[0]
+		_pos_vel = r[1]
+		r = _damp(look, target_look, _look_vel, 1.0 / (follow_speed * 1.6), h)
+		look = r[0]
+		_look_vel = r[1]
 	_keep_above_ground()
 	# Round 12: on the way to a clear spot the camera could still pass
 	# through a tree's leaves; keep it on the near side of them.

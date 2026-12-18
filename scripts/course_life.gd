@@ -1952,10 +1952,21 @@ func _update_leaves(cp: Vector3) -> void:
 # Every frame
 # ---------------------------------------------------------------------------
 
+## Round 13: the people on the course hold still while the player lines up
+## and hits (carts and the mower keep going). Group play waits too.
+var _still := false
+var _move_k := 1.0
+
+
+func set_still(on: bool) -> void:
+	_still = on
+
+
 func _process(dt: float) -> void:
 	if world == null:
 		return
 	dt = minf(dt, 0.1)
+	_move_k = move_toward(_move_k, 0.0 if _still else 1.0, dt * 3.0)
 	_now += dt
 	_mat_stand.set_shader_parameter("now", _now)
 	_mat_seat.set_shader_parameter("now", _now)
@@ -1964,8 +1975,9 @@ func _process(dt: float) -> void:
 	if cam:
 		_cam_pos = cam.global_position
 		cfwd = -cam.global_transform.basis.z
-	for g in _groups:
-		_update_group(g, dt)
+	if _move_k >= 1.0:
+		for g in _groups:
+			_update_group(g, dt)
 	for v in _vehicles:
 		_update_vehicle(v, dt)
 	_update_people(dt)
@@ -2286,11 +2298,11 @@ func _update_people(dt: float) -> void:
 			if pr.swing_t < 0.0 and pr.p.distance_to(pr.target) > 0.05:
 				var step := pr.target - pr.p
 				var dist := step.length()
-				var mv := minf(dist, pr.speed * dt)
+				var mv := minf(dist, pr.speed * dt * _move_k)
 				pr.p += step / dist * mv
 				var want := atan2(step.x, step.y)
 				pr.yaw = lerp_angle(pr.yaw, want, clampf(dt * 6.0, 0.0, 1.0))
-				state = 1.0 if dist > 0.3 else dist / 0.3
+				state = (1.0 if dist > 0.3 else dist / 0.3) * _move_k
 			else:
 				var want2 := atan2(pr.face.x, pr.face.y)
 				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * 3.0, 0.0, 1.0))

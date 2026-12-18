@@ -223,7 +223,10 @@ func _process(dt: float) -> void:
 		if shot_t > float(opts.get("every", 3.0)):
 			shot_t = 0.0
 			shot_n += 1
-			_save_shot(shot_dir, "shot_%03d" % shot_n)
+			var st: String = Game.S.keys()[game.state] if game and is_instance_valid(game) else "MENU"
+			if game and is_instance_valid(game) and game.cam and game.cam.gliding():
+				st += "_glide"
+			_save_shot(shot_dir, "shot_%03d_%s" % [shot_n, st])
 
 
 func _save_shot(dir: String, n: String) -> void:
