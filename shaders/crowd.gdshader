@@ -41,6 +41,8 @@ uniform float body_turn_max = 0.9;     // how far the whole body may turn (rad)
 uniform float item_mode = 0.0;         // 1 = this mesh is a held item (vertex colours)
 uniform float sign_up = 0.0;           // 0 = marshals hold signs low, 1 = raised
 uniform float shuffle = 0.0;           // 1 = people take a small step now and then
+uniform float shuffle_now = 0.0;       // round 13: the shuffle clock, paused while the player hits
+uniform float move_k = 1.0;            // round 13: 0 while the player lines up and hits (everyone still)
 
 // Reaction: kind mix (x = cheer share, y = clap share, z = groan share,
 // w = hands-to-face share), where and when it started.
@@ -108,14 +110,14 @@ void vertex() {
 	vec2 sh_off = vec2(0.0);
 	if (shuffle > 0.0 && !marshal && hash1(seed * 8.3) < 0.55) {
 		float period = 9.0 + 9.0 * hash1(seed * 4.1);
-		float tclk = now + seed * 53.0;
+		float tclk = shuffle_now + seed * 53.0;
 		float k = floor(tclk / period);
 		float tin = tclk - k * period;
 		vec2 a0 = vec2(hash1(k * 1.7 + seed * 9.0), hash1(k * 2.9 + seed * 5.0)) - 0.5;
 		vec2 a1 = vec2(hash1((k + 1.0) * 1.7 + seed * 9.0), hash1((k + 1.0) * 2.9 + seed * 5.0)) - 0.5;
 		float m = smoothstep(0.0, 1.3, tin);
 		sh_off = mix(a0, a1, m) * 0.55 * shuffle;
-		walk = max(walk, sin(3.1416 * clamp(tin / 1.3, 0.0, 1.0)) * 0.7 * shuffle);
+		walk = max(walk, sin(3.1416 * clamp(tin / 1.3, 0.0, 1.0)) * 0.7 * shuffle * move_k);
 	}
 
 	// ---- colours ----------------------------------------------------------
@@ -193,7 +195,7 @@ void vertex() {
 		// lifted a little when the crowd cheers. Folded arms become a loose rest.
 		float sip_period = 11.0 + 10.0 * hash1(seed * 6.6);
 		float ts = mod(now + seed * 29.0, sip_period);
-		float sip = smoothstep(0.0, 0.7, ts) * (1.0 - smoothstep(2.0, 2.8, ts)) * (1.0 - walk);
+		float sip = smoothstep(0.0, 0.7, ts) * (1.0 - smoothstep(2.0, 2.8, ts)) * (1.0 - walk) * move_k;
 		vec4 hp = mix(P_HOLD, P_SIP, sip);
 		hp.x += 2.0 * sin(tt * 0.6) + 22.0 * w_cheer + 6.0 * swing;
 		pose_r = hp;
@@ -252,7 +254,7 @@ void vertex() {
 		ang *= focus_on;
 		pitch *= focus_on;
 	}
-	ang += 0.18 * sin(tt * 0.23) * (1.0 - walk);   // glancing around
+	ang += 0.18 * sin(tt * 0.23) * (1.0 - walk) * (0.25 + 0.75 * move_k);   // glancing around (less while the player hits)
 	if (marshal) { ang = 0.0; pitch = 0.0; }        // marshals face the crowd, still
 	float body_yaw = clamp(ang * 0.65, -body_turn_max, body_turn_max) * (1.0 - walk);
 	float head_yaw = clamp(ang - body_yaw, -1.1, 1.1) * (1.0 - walk * 0.7);

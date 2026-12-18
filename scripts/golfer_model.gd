@@ -45,7 +45,17 @@ uniform float clearcoat_amount = 0.0;  // a wet/varnished top layer (eyes, shoe 
 uniform float anisotropy_amount = 0.0; // stretched highlights along hair strands
 uniform float ao_floor = 1.0;          // darkens creases: vertex colour brightness below this
 
+uniform float fade = 1.0;
+
 void fragment() {
+	// Round 13: fade the golfer in when he steps up to a new ball, with a
+	// screen-space dither so it works in the opaque pass on every renderer.
+	if (fade < 0.999) {
+		float d = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (d >= fade) {
+			discard;
+		}
+	}
 	vec3 c = COLOR.rgb;
 	if (use_albedo_tex) {
 		c *= texture(albedo_tex, UV).rgb;

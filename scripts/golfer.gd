@@ -155,6 +155,9 @@ var _idle_event_t := 0.0 # seconds since the current event began
 var _idle_next := 0.8    # idle_t at which the next event starts
 var _idle_last := "glance"
 var _glance := 0.0       # 0..1 head turn toward the target line
+var _look_s := Vector3(0, -0.6, 1).normalized()  # smoothed head look (round 13)
+var _look_dt := 0.0      # frame time for the head smoothing; 0 snaps it
+const HEAD_MAX := 22.0   # degrees the chin may tuck below the chest's facing
 var _wag_a := 0.0        # waggle: extra arm swing (rad)
 var _wag_b := 0.0        # waggle: extra wrist hinge (rad)
 
@@ -216,6 +219,34 @@ func _rest_pos(name: String) -> Vector3:
 # ---------------------------------------------------------------------------
 # Club
 # ---------------------------------------------------------------------------
+
+## Round 13: dither the golfer (and his club) in or out; 1 = solid.
+var fade := 1.0
+var _fade_rate := 0.0
+var _fade_delay := 0.0
+
+
+## Fades the golfer in from nothing over `sec`, after `delay`.
+func fade_in(sec: float, delay: float = 0.0) -> void:
+	set_fade(0.0)
+	_fade_delay = delay
+	_fade_rate = 1.0 / maxf(sec, 0.05)
+
+
+func set_fade(f: float) -> void:
+	f = clampf(f, 0.0, 1.0)
+	if is_equal_approx(f, fade):
+		return
+	fade = f
+	var mi := GolferModel.find_mesh(model) if model else null
+	if mi:
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_surface_override_material(s) as ShaderMaterial
+			if m:
+				m.set_shader_parameter("fade", f)
+	if club_root:
+		club_root.visible = f > 0.55
+
 
 func _make_club() -> void:
 	mat_shaft = _mat(Color(0.78, 0.79, 0.81), 0.25, 0.9)
@@ -491,6 +522,13 @@ static func _damp_f(cur: float, target: float, vel: float, smooth: float, dt: fl
 
 
 func _process(dt: float) -> void:
+	if _fade_rate > 0.0:
+		if _fade_delay > 0.0:
+			_fade_delay -= dt
+		else:
+			set_fade(fade + dt * _fade_rate)
+			if fade >= 1.0:
+				_fade_rate = 0.0
 	if frozen:
 		return
 	_tick(dt)
@@ -504,6 +542,7 @@ func _tick(dt: float) -> void:
 	else:
 		idle_w = lerpf(idle_w, 0.0, 1.0 - exp(-dt * 18.0))
 	_update_idle(dt)
+	_look_dt = dt
 	match phase:
 		Phase.ADDRESS:
 			# Only the waggle moves the club at address.
@@ -613,7 +652,7 @@ func _update_idle(dt: float) -> void:
 		# Turn the head (not lift it) to look down the target line, hold,
 		# then look back at the ball.
 		length = 2.0
-		_glance = smoothstep(0.0, 0.45, s) * (1.0 - smoothstep(1.35, 1.9, s)) * idle_w
+		_glance = smoothstep(0.0, 0.6, s) * (1.0 - smoothstep(1.3, 1.95, s)) * idle_w
 	if s >= length:
 		_idle_last = _idle_event
 		_idle_event = ""
@@ -996,14 +1035,35 @@ func _apply_pose() -> void:
 	# The glance turns the eyes about the (bent-over) spine, so the head
 	# rotates toward the target instead of lifting up.
 	var spine_up := _r_chest * Vector3.UP
-	var glance_dir := Basis(spine_up.normalized(), deg_to_rad(72.0)) * to_ball
+	var glance_dir := Basis(spine_up.normalized(), deg_to_rad(50.0)) * to_ball
 	# After a full swing the eyes follow the ball up into the sky; after a
 	# putt they follow it along the ground toward the hole.
 	var flight := Vector3(0.95, 0.12, 0.3).normalized()
 	if is_putter:
 		flight = glance_dir.normalized()
-	_look = to_ball.slerp(glance_dir.normalized(), _glance)
-	_look = _look.lerp(flight, b_look_target).normalized()
+	var want := to_ball.slerp(glance_dir.normalized(), _glance)
+	want = want.lerp(flight, b_look_target).normalized()
+	# Round 13: a real neck only turns so far from the chest. Keep the chin
+	# up (the eyes do the rest) and never let the head whip round.
+	# Work in the chest's frame: the chin tucks at most HEAD_MAX below the
+	# chest's facing, and the head turns at most 65 degrees either way.
+	var cinv := _r_chest.orthonormalized().inverse()
+	var v := cinv * want
+	var yaw := atan2(v.x, v.z)
+	var pitch := atan2(-v.y, Vector2(v.x, v.z).length())
+	var yaw_max := deg_to_rad(65.0 + 25.0 * b_look_target)
+	yaw = clampf(yaw, -yaw_max, yaw_max)
+	pitch = clampf(pitch, deg_to_rad(-45.0), deg_to_rad(HEAD_MAX + 25.0 * b_look_target))
+	v = Vector3(sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+	want = (_r_chest.orthonormalized() * v).normalized()
+	# Ease the head toward where it wants to look instead of snapping.
+	if _look_dt > 0.0:
+		var rate := 14.0 if phase == Phase.ADDRESS else 22.0
+		_look_s = _look_s.slerp(want, 1.0 - exp(-_look_dt * rate)).normalized()
+	else:
+		_look_s = want
+	_look_dt = 0.0
+	_look = _look_s
 
 	_solve()
 	_place_club()
@@ -1037,7 +1097,7 @@ func _solve() -> void:
 				"neck01":
 					var face := _face_basis(_look)
 					var rel := (face * _r_chest.inverse()).get_rotation_quaternion()
-					var q := Quaternion.IDENTITY.slerp(rel, 0.45)
+					var q := Quaternion.IDENTITY.slerp(rel, 0.55)
 					out = Transform3D(Basis(q) * carried.basis, carried.origin)
 				"head":
 					out = Transform3D(_face_basis(_look) * rest_global[i].basis, carried.origin)

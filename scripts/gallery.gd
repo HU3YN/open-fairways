@@ -255,13 +255,43 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 			f["d"] = slots[i][1]
 			# Far away: arrive walking from a little way back along the rope
 			# (the jump happens while the camera is following the ball).
+			# Round 13: pick a starting point the camera can't see, so
+			# nobody appears out of thin air.
 			if absf(ut - f["u"]) > 30.0:
 				var back := -1.0 if ut > f["u"] else 1.0
-				f["u"] = clampf(ut + back * rng.randf_range(6.0, 13.0), 0.0, umax)
+				var start := clampf(ut + back * 30.0, 0.0, umax)
+				for k in [rng.randf_range(5.0, 8.0), rng.randf_range(9.0, 13.0), 16.0, 22.0]:
+					var uk := clampf(ut + back * float(k), 0.0, umax)
+					if not _in_view(_line_pos(li, uk, f["d"])):
+						start = uk
+						break
+				f["u"] = start
 			f["speed"] = rng.randf_range(1.35, 1.75)
 			f["walking"] = absf(ut - f["u"]) > 0.3
 			f["face_to"] = golfer_pos
 			_update_follower(f, 0.0)
+
+
+## Round 13: hold still while the player lines up and hits. Walkers slow to
+## a stop over a few tenths of a second and carry on after the strike.
+var _still := false
+var _move_k := 1.0
+var _shuffle_now := 0.0
+
+
+func set_still(on: bool) -> void:
+	_still = on
+
+
+## True when the point can be seen by the camera now (for arrivals that
+## should happen out of sight).
+func _in_view(p: Vector2) -> bool:
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp else null
+	if cam == null:
+		return false
+	var g := _ground3(p)
+	return cam.is_position_in_frustum(g + Vector3(0, 0.1, 0)) or cam.is_position_in_frustum(g + Vector3(0, 1.7, 0))
 
 
 ## Where the crowd should look (the golfer, or the ball in flight).
@@ -326,11 +356,15 @@ func _process(dt: float) -> void:
 	_focus = _focus.lerp(_focus_target, 1.0 - exp(-dt * 5.0))
 	_set_all("now", _now)
 	_set_all("focus", _focus)
+	_move_k = move_toward(_move_k, 0.0 if _still else 1.0, dt * 3.0)
+	_shuffle_now += dt * _move_k
+	_set_all("shuffle_now", _shuffle_now)
+	_set_all("move_k", _move_k)
 	for f in _followers:
 		if f.get("passer", false):
 			_update_passer(f, dt)
 			continue
-		if not f["walking"]:
+		if not f["walking"] and not _still:
 			f["idle_t"] = float(f["idle_t"]) - dt
 			if f["idle_t"] <= 0.0:
 				_wander(f)
@@ -1273,12 +1307,12 @@ func _update_follower(f: Dictionary, dt: float) -> void:
 	var li: int = f["line"]
 	if f["walking"]:
 		var du: float = f["target"] - f["u"]
-		var stepu := minf(absf(du), float(f["speed"]) * dt)
+		var stepu := minf(absf(du), float(f["speed"]) * dt * _move_k)
 		f["u"] = float(f["u"]) + signf(du) * stepu
 		var dir := _line_dir(li, f["u"]) * signf(du)
 		if dir.length() > 0.1:
 			f["yaw"] = lerp_angle(float(f["yaw"]), atan2(dir.x, dir.y), 1.0 - exp(-dt * 8.0))
-		f["blend"] = minf(float(f["blend"]) + dt * 3.0, 1.0)
+		f["blend"] = minf(float(f["blend"]) + dt * 3.0, _move_k)
 		if absf(du) < 0.05:
 			f["walking"] = false
 	else:
@@ -1517,7 +1551,7 @@ func _update_passer(f: Dictionary, dt: float) -> void:
 	var umax: float = lines[li]["u"][lines[li]["u"].size() - 1]
 	var zero := Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -500, 0))
 	if float(f["wait"]) > 0.0:
-		f["wait"] = float(f["wait"]) - dt
+		f["wait"] = float(f["wait"]) - dt * _move_k
 		if f["wait"] <= 0.0:
 			# Back from another hole, from one end or the other.
 			var from_start := rng.randf() < 0.5
@@ -1529,7 +1563,7 @@ func _update_passer(f: Dictionary, dt: float) -> void:
 				(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], zero)
 			return
 	var du: float = float(f["target"]) - float(f["u"])
-	f["u"] = float(f["u"]) + signf(du) * minf(absf(du), float(f["speed"]) * dt)
+	f["u"] = float(f["u"]) + signf(du) * minf(absf(du), float(f["speed"]) * dt * _move_k)
 	if absf(du) < 0.1:
 		# Gone to another hole; back in a while.
 		f["wait"] = rng.randf_range(12.0, 50.0)
@@ -1548,7 +1582,7 @@ func _update_passer(f: Dictionary, dt: float) -> void:
 		xf = Transform3D(Basis(Vector3.UP, f["yaw"]).scaled(Vector3.ONE * float(f["scale"])), _ground3(p) + Vector3(0, -0.015, 0))
 	mm.set_instance_transform(f["index"], xf)
 	var c: Color = f["custom"]
-	c.a = 1.0
+	c.a = _move_k
 	mm.set_instance_custom_data(f["index"], c)
 	if f.has("item_mm"):
 		(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], xf)

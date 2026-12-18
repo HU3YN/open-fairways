@@ -276,6 +276,8 @@ func load_hole() -> void:
 	var life := CourseLife.new()
 	world.add_child(life)
 	life.setup(world, quality, sfx)
+	_life = life
+	_crowd_prepped = false
 	strokes = 0
 	var t := layout.tee_pos
 	ball_pos = Vector3(t.x, world.terrain.height(t.x, t.y) + BallPhysics.RADIUS, t.y)
@@ -396,7 +398,11 @@ func _new_shot() -> void:
 	var on_green := lie == HoleLayout.Surf.GREEN
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
 	if champ:
-		_crowd_new_shot()
+		# Round 13: the crowd and caddie usually set off for this spot as
+		# soon as the last shot stopped; only send them now if they didn't.
+		if not _crowd_prepped:
+			_crowd_new_shot()
+		_crowd_prepped = false
 		_caddy_later()
 
 
@@ -488,6 +494,7 @@ func _process(dt: float) -> void:
 		S.ROUND_DONE:
 			if autoplay and waiting_next_round and state_t > 2.0:
 				_on_menu("next_round")
+	_update_people_still()
 	if champ and state != S.ROUND_DONE:
 		# The crowd and the caddy watch the ball in flight, the golfer otherwise.
 		var focus := ball.pos if state == S.FLIGHT else golfer.global_position
@@ -563,7 +570,7 @@ func _aim_update(dt: float) -> void:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
 		_start_backswing()
-	if autoplay and not hold_aim and state_t > (2.0 if human_pace else 0.6):
+	if autoplay and not hold_aim and not cam.gliding() and state_t > (2.0 if human_pace else 0.6):
 		_auto_shot()
 
 
@@ -892,6 +899,8 @@ func _on_ball_stopped() -> void:
 		_hole_finished(true)
 		return
 	_set_state(S.RESULT)
+	if champ:
+		_crowd_prep()
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
 	if autoplay and not human_pace:
 		result_wait = 0.4
@@ -901,27 +910,24 @@ func _after_result() -> void:
 	_new_shot()
 	_enter_aim()
 	if _dipping:
-		# The screen is dark: cut the camera to the new shot and fade back in.
+		# A drop or re-tee far away: the screen is dark, so cut and fade in.
 		_dipping = false
 		cam.snap()
 		hud.dip_to(0.0, DIP_IN)
+	else:
+		# Round 13: ease round to the spot behind the golfer on one steady
+		# side, while he fades in at the ball, instead of a dip and a cut.
+		var dur := cam.glide_to_aim()
+		golfer.fade_in(dur * 0.45, dur * 0.1)
+		_block_input(maxf(0.2, dur - 0.25))
 
 
-## Round 11: between shots the camera used to glide from the end of the ball's
-## roll to behind the golfer at the new spot. When that meant turning a long
-## way or travelling far, the view swung round at up to 1,900 degrees a second
-## and the golfer popped into place in plain sight. Those moves are now a
-## short dip to dark and a cut; small moves (most putts) still glide.
+## Round 11 dipped to dark and cut for any big move between shots; round 13
+## glides instead (CameraRig.glide_to_aim) and keeps the cut for far drops.
 func _next_shot_needs_cut() -> bool:
-	var to_pin := Vector2(layout.pin.x - ball_pos.x, layout.pin.y - ball_pos.z)
-	var f := -cam.global_transform.basis.z
-	var f2 := Vector2(f.x, f.z)
-	if f2.length() < 0.1 or to_pin.length() < 0.1:
-		return true
-	var ang := absf(rad_to_deg(f2.angle_to(to_pin)))
-	var far := cam.global_position.distance_to(ball_pos) > 9.0
-	var golfer_moves := Vector2(golfer.global_position.x - ball_pos.x, golfer.global_position.z - ball_pos.z).length() > 2.5
-	return far or ang > 40.0 or golfer_moves
+	# Round 13: only a drop or re-tee far from where the camera is gets a
+	# dip and a cut; every other move into the stance is an eased glide.
+	return cam.global_position.distance_to(ball_pos) > 60.0
 
 
 ## Where to drop after the ball went in the water: near where it last
@@ -1285,6 +1291,51 @@ func _free_crowd() -> void:
 			n.queue_free()
 	gallery = null
 	caddy3d = null
+
+
+## Round 13: people only walk while the ball is in the air or settling, never
+## while you line up and hit. So as soon as the ball stops, send the crowd
+## and the caddie to where the next shot will be played from, using the
+## club and line the next shot will start with.
+var _crowd_prepped := false
+var _life: Node = null
+var _people_still := false
+
+
+func _crowd_prep() -> void:
+	var keep_club := club
+	var keep_lie := lie
+	var keep_aim := aim_dir
+	lie = ball.surface_at(ball_pos)
+	if lie == HoleLayout.Surf.OOB or lie == HoleLayout.Surf.WATER:
+		lie = HoleLayout.Surf.ROUGH
+	var near_green := layout.green_sdf(Vector2(ball_pos.x, ball_pos.z)) < 6.0
+	club = ShotMaker.auto_club(_dist_to_pin(), lie, near_green)
+	_default_aim()
+	var r := HoleLayout.right_of(aim_dir)
+	var spot := ball_pos - Vector3(r.x, 0.0, r.y) * (0.55 if club == Clubs.PUTTER else 0.8)
+	spot.y = world.terrain.height(spot.x, spot.z)
+	var pin3 := _v3(layout.pin)
+	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
+		gallery.call("on_new_shot", ball_pos, spot, pin3)
+	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
+		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
+	club = keep_club
+	lie = keep_lie
+	aim_dir = keep_aim
+	_crowd_prepped = true
+
+
+## Everyone holds still from when the camera has settled behind you until
+## the ball is struck.
+func _update_people_still() -> void:
+	var still := (state == S.AIM or state == S.BACKSWING or state == S.RETURN or state == S.SWING) and not cam.gliding()
+	if still == _people_still:
+		return
+	_people_still = still
+	for n in [gallery, caddy3d, _life]:
+		if n != null and is_instance_valid(n) and n.has_method("set_still"):
+			n.call("set_still", still)
 
 
 func _crowd_new_shot() -> void:

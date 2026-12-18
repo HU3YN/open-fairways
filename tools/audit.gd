@@ -33,6 +33,43 @@ func _process(_dt: float) -> void:
 		_scan_t = 0.0
 		_moving_scan()
 	_frame_checks()
+	_still_check(_dt)
+
+
+## Round 13: nobody may walk while the player lines up and hits.
+var _still_t := 0.0
+var _prev_pos := {}
+
+
+func _still_check(dt: float) -> void:
+	if not game._people_still:
+		_still_t = 0.0
+		_prev_pos.clear()
+		return
+	_still_t += dt
+	var now := {}
+	if game.gallery and is_instance_valid(game.gallery):
+		for f in game.gallery._followers:
+			now["f%d_%s" % [f["index"], str(f.get("passer", false))] + str(f.get("mm"))] = Vector2(float(f["u"]), float(f["blend"]) if not f.get("passer", false) else 0.0)
+	if game.caddy3d and is_instance_valid(game.caddy3d):
+		now["caddy"] = Vector2(game.caddy3d.position.x, game.caddy3d.position.z)
+	if game._life and is_instance_valid(game._life):
+		var k := 0
+		for pr in game._life._people:
+			if pr.vehicle == null:
+				now["life%d" % k] = pr.p
+			k += 1
+	if _still_t > 0.5:
+		var moved := 0
+		var first := ""
+		for key in now:
+			if _prev_pos.has(key) and (now[key] as Vector2).distance_to(_prev_pos[key]) > 0.002:
+				moved += 1
+				if first == "":
+					first = key
+		if moved > 0:
+			report("people_walk_while_aiming", "%d moving, e.g. %s" % [moved, first])
+	_prev_pos = now
 
 
 func _hole() -> int:
