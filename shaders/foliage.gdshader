@@ -12,6 +12,7 @@ uniform sampler2D leaf_tex : source_color, filter_linear_mipmap;
 uniform float near_fade = 6.0;
 
 varying float cam_dist;
+varying vec3 plant_pos;
 varying vec3 fwpos;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
@@ -19,7 +20,11 @@ varying vec3 fwpos;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	plant_pos = VERTEX;
 	float leaf = COLOR.a;
+	// A little yellow in sun-grown shoots, cooler inner growth.
+	float shoot = smoothstep(-0.3, 0.8, NORMAL.y);
+	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.95, 1.02), vec3(1.09, 1.04, 0.92), shoot), leaf);
 	// A few leaf vertices have no usable normal; lighting them gave NaN
 	// pixels that the glow blew up into small black squares.
 	if (dot(NORMAL, NORMAL) < 1e-8) {
@@ -60,7 +65,13 @@ void fragment() {
 	if (UV.x >= 0.0) {
 		vec4 t = texture(leaf_tex, UV);
 		base *= t.rgb;
+		base *= mix(0.90, 1.05, UV.y);
 		a = t.a;
+	} else if (COLOR.a < 0.5 && cam_dist < 18.0) {
+		// Trunk-local fluting for unwrapped solid bark.
+		float phase = dot(plant_pos.xz, vec2(78.0, 51.0)) + 1.7 * sin(plant_pos.y * 3.0 + plant_pos.z * 9.0);
+		float furrow = abs(sin(phase) + 0.35 * cos(phase * 2.7));
+		base *= 1.0 - 0.26 * (1.0 - smoothstep(0.02, 0.35, furrow)) * (1.0 - smoothstep(5.0, 18.0, cam_dist));
 	}
 	// Screen-door fade: a fixed dither pattern drops more pixels the closer
 	// the leaves are, which keeps the cheap alpha-scissor (no sorting).

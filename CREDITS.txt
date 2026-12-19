@@ -80,3 +80,8 @@ assets/terrain — eight original procedural surfaces. Grass blades, thatch,
 sand ripples, grains, soil, fissures and wood fibres were synthesized from
 seeded geometry and periodic noise. Normal and roughness maps were derived
 from the same fields. No third-party scans or images.
+
+assets/botany.glb — original procedural Ridge Oak and myrtle branches,
+crowns, leaf cards, bent fescue and field daisies. The cards use the
+game's own generated leaf texture when assigned the foliage material.
+Vegetation shader detail is original to this project.

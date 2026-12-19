@@ -19,6 +19,9 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	fl_wpos = wp;
 	petal = COLOR.a;
+	float growth = smoothstep(0.01, 0.32, VERTEX.y);
+	COLOR.rgb *= mix(vec3(0.71, 0.78, 0.67), vec3(1.0), max(growth, petal));
+	COLOR.rgb *= mix(vec3(1.0), vec3(1.0, 0.95, 0.84), petal * (1.0 - growth));
 	float h = clamp(VERTEX.y / 0.35, 0.0, 1.0);
 	float d = length(wp - CAMERA_POSITION_WORLD);
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
