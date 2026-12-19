@@ -75,3 +75,8 @@ and the caddie and flag materials: original Open Fairways modeling, vertex
 painting and shader work based on the project assets and Blender generators
 above. The shared golfer and caddie retain the credited CC0 MakeHuman rig,
 body and eyes. No external outfits, structures, logos or textures were used.
+
+assets/terrain — eight original procedural surfaces. Grass blades, thatch,
+sand ripples, grains, soil, fissures and wood fibres were synthesized from
+seeded geometry and periodic noise. Normal and roughness maps were derived
+from the same fields. No third-party scans or images.
