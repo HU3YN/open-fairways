@@ -69,3 +69,9 @@ Tee signs, tee markers, ball washers, benches, yardage posts and plates,
 hazard stakes, rakes, footbridges, the island green's bulkhead and the stone
 sea wall: modelled for this game in Blender by tools/blender_props.py or built
 in code (scripts/course_furniture.gd).
+
+Art pass on golfer.glb, crowd.glb, gallery_props.glb, life.glb, props.glb
+and the caddie and flag materials: original Open Fairways modeling, vertex
+painting and shader work based on the project assets and Blender generators
+above. The shared golfer and caddie retain the credited CC0 MakeHuman rig,
+body and eyes. No external outfits, structures, logos or textures were used.
