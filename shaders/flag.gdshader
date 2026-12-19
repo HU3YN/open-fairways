@@ -16,7 +16,14 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = flag_col * (0.92 + 0.08 * sin(UV.x * 20.0));
+	// Bound hoist, double fold on the fly, and a stitched perimeter.
+	float edge = min(1.0 - UV.x, min(UV.y, 1.0 - UV.y));
+	float aa = max(fwidth(edge), 0.001);
+	float fold = 1.0 - smoothstep(0.017, 0.017 + aa, edge);
+	float stitch = 1.0 - smoothstep(0.001, 0.001 + aa, abs(edge - 0.026));
+	float hoist = 1.0 - smoothstep(0.042, 0.042 + fwidth(UV.x) + 0.001, UV.x);
+	vec3 cloth = mix(flag_col, vec3(0.87, 0.83, 0.70), hoist);
+	ALBEDO = cloth * (1.0 - 0.19 * fold - 0.13 * stitch) * (0.93 + 0.07 * sin(UV.x * 20.0));
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.2;
 	BACKLIGHT = flag_col * 0.5;

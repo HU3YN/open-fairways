@@ -52,7 +52,10 @@ void fragment() {
 		float ax = abs(v_model.x);
 		float in_bib = (1.0 - smoothstep(bib_half_width - 0.004, bib_half_width + 0.004, ax)) * smoothstep(bib_bottom - 0.004, bib_bottom + 0.004, v_model.y);
 		float trim = in_bib * (smoothstep(bib_half_width - 0.022, bib_half_width - 0.016, ax) + 1.0 - smoothstep(bib_bottom + 0.016, bib_bottom + 0.022, v_model.y));
-		c = mix(c, bib_col, in_bib);
+		// Contrasting binding with an inset narrow tape on the bib.
+		float inset = 1.0 - smoothstep(0.001, 0.0035, abs(ax - (bib_half_width - 0.029)));
+		vec3 cotton = bib_col * mix(0.88, 1.0, smoothstep(0.0, 0.19, lum));
+		c = mix(c, mix(cotton, trim_col, inset * 0.72), in_bib);
 		c = mix(c, trim_col, clamp(trim, 0.0, 1.0));
 		rough_add = -0.1 * in_bib;
 	}
