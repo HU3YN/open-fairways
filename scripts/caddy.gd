@@ -47,6 +47,8 @@ var _hip_y := 0.99
 var _target := Vector3.ZERO
 var _face_point := Vector3.ZERO
 var _walking := false
+## Points to keep clear of while walking: (x, radius, z).
+var _avoid: Array = []
 var _walk_t := 0.0
 var _walk_w := 0.0
 var _yaw := 0.0
@@ -118,6 +120,8 @@ func stand_by(golfer_pos: Vector3, aim_dir: Vector3) -> void:
 	var y := world.terrain.height(spot.x, spot.y)
 	_target = Vector3(spot.x, y, spot.y)
 	_face_point = golfer_pos
+	# Walk round the golfer's spot and the ball, not through them.
+	_avoid = [Vector3(golfer_pos.x, 1.3, golfer_pos.z), Vector3(golfer_pos.x + right.x * 0.8, 0.9, golfer_pos.z + right.y * 0.8)]
 	if not _look_set:
 		look_at_point = golfer_pos + Vector3(0, 1.0, 0)
 	var dist := Vector2(position.x, position.z).distance_to(spot)
@@ -207,8 +211,23 @@ func _process(dt: float) -> void:
 		var d := to.length()
 		var stepm := minf(d, WALK_SPEED * dt * _move_k)
 		if d > 0.001:
-			position += to / d * stepm
-			_yaw = lerp_angle(_yaw, atan2(to.x, to.z), 1.0 - exp(-dt * 8.0))
+			var dir := to / d
+			# Steer out round the golfer and the ball.
+			for av in _avoid:
+				var a3: Vector3 = av
+				var v := Vector3(position.x - a3.x, 0.0, position.z - a3.z)
+				var dv := v.length()
+				if dv < a3.y and d > 0.3:
+					var out := v / dv if dv > 0.01 else Vector3(dir.z, 0.0, -dir.x)
+					# Push out, and slide round towards the target so he
+					# can't stall head-on behind the golfer.
+					var tan := Vector3(-out.z, 0.0, out.x)
+					if tan.dot(to) < 0.0:
+						tan = -tan
+					dir += (out * 2.5 + tan * 1.5) * (a3.y - dv) / a3.y
+			dir = dir.normalized()
+			position += dir * stepm
+			_yaw = lerp_angle(_yaw, atan2(dir.x, dir.z), 1.0 - exp(-dt * 8.0))
 		position.y = world.terrain.height(position.x, position.z)
 		_walk_t += dt * _move_k
 		_walk_w = minf(_walk_w + dt * 3.0, _move_k)

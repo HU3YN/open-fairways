@@ -69,3 +69,19 @@ Tee signs, tee markers, ball washers, benches, yardage posts and plates,
 hazard stakes, rakes, footbridges, the island green's bulkhead and the stone
 sea wall: modelled for this game in Blender by tools/blender_props.py or built
 in code (scripts/course_furniture.gd).
+
+Art pass on golfer.glb, crowd.glb, gallery_props.glb, life.glb, props.glb
+and the caddie and flag materials: original Open Fairways modeling, vertex
+painting and shader work based on the project assets and Blender generators
+above. The shared golfer and caddie retain the credited CC0 MakeHuman rig,
+body and eyes. No external outfits, structures, logos or textures were used.
+
+assets/terrain — eight original procedural surfaces. Grass blades, thatch,
+sand ripples, grains, soil, fissures and wood fibres were synthesized from
+seeded geometry and periodic noise. Normal and roughness maps were derived
+from the same fields. No third-party scans or images.
+
+assets/botany.glb — original procedural Ridge Oak and myrtle branches,
+crowns, leaf cards, bent fescue and field daisies. The cards use the
+game's own generated leaf texture when assigned the foliage material.
+Vegetation shader detail is original to this project.

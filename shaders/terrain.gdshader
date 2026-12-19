@@ -43,6 +43,19 @@ uniform float grid_radius = 18.0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 
+// Art ground textures (SurfaceArt): fine detail laid over the course
+// colours. Layers: 0 green, 1 fairway, 2 fringe, 3 rough, 4 bunker,
+// 5 dirt, 6 rock.
+uniform bool art_on = false;
+uniform sampler2DArray art_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray art_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray art_rough : hint_roughness_r, filter_linear_mipmap, repeat_enable;
+uniform float art_scale[7];
+uniform float art_strength[7];
+uniform float art_far = 70.0;
+// Laptop: colour detail only (one texture read per ground type, not three).
+uniform bool art_lite = false;
+
 // Off when the 3D cup model is placed at the pin.
 uniform bool draw_cup = true;
 
@@ -111,8 +124,18 @@ float inside(float sdf) {
 	return 1.0 - smoothstep(-w, w, sdf);
 }
 
+// Moves amt of every layer's weight onto one layer (same blend as the
+// colours, so each pixel's texture follows its ground type).
+void art_mix(inout float w[7], int layer, float amt) {
+	for (int i = 0; i < 7; i++) {
+		w[i] *= 1.0 - amt;
+	}
+	w[layer] += amt;
+}
+
 void fragment() {
 	vec2 p = wpos.xz;
+	float aw[7] = float[7](0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
 	// Screen-space derivatives, taken here so textures read inside the
 	// branches below still pick the right mip level.
 	vec2 dpx = dFdx(p);
@@ -176,6 +199,7 @@ void fragment() {
 		// Scattered dry tufts on the sand.
 		wc = mix(wc, rough2_col * 0.8, smoothstep(0.62, 0.7, n_fine) * 0.6);
 		col = mix(col, wc, wm);
+		art_mix(aw, 5, wm);
 	}
 
 	// Mowing stripes: bands across the hole. Real stripes look light or dark
@@ -199,6 +223,7 @@ void fragment() {
 	float gring = sin(gd * 3.14159 / 1.6);
 	fc_col *= 1.0 + 0.05 * (smoothstep(-0.3, 0.3, gring) * 2.0 - 1.0) * inside(gd - fringe_w - 1.6) * stripe_fade;
 	col = mix(col, fc_col, first_cut * 0.9);
+	art_mix(aw, 2, first_cut * 0.6);
 	// Where the longer first cut meets the fairway it stands up in a crisp,
 	// darker line.
 	float cut_edge = inside(fw - 0.4) * (1.0 - inside(fw)) * (1.0 - smoothstep(60.0, 220.0, dist_cam) * 0.6);
@@ -216,6 +241,7 @@ void fragment() {
 	fcol = mix(fcol, fcol * vec3(1.08, 1.03, 0.8), dry * 0.3);
 	fcol = mix(fcol, fcol * vec3(0.9, 0.97, 0.88), lush * 0.3);
 	col = mix(col, fcol, fm);
+	art_mix(aw, 1, fm);
 	rough_amt = mix(rough_amt, 0.0, max(fm, first_cut * 0.5));
 
 	// Chipping areas: shaved like a fairway, mown in a looser diagonal
@@ -227,12 +253,14 @@ void fragment() {
 	ccol *= 1.0 + 0.06 * (smoothstep(-0.2, 0.2, cband) * 2.0 - 1.0) * stripe_fade;
 	ccol = mix(ccol, ccol * vec3(1.06, 1.03, 0.85), dry * 0.3);
 	col = mix(col, ccol, cm);
+	art_mix(aw, 1, cm);
 	rough_amt = mix(rough_amt, 0.0, cm);
 
 	// Tee box.
 	float tm = inside(td);
 	vec3 tcol = fairway_col * (0.97 + 0.06 * n_mid) * (1.0 + 0.05 * sin(dot(p, sperp) * 1.6));
 	col = mix(col, tcol, tm);
+	art_mix(aw, 1, tm);
 	rough_amt = mix(rough_amt, 0.0, tm);
 
 	// Fringe and green, with finer stripes the other way.
@@ -243,6 +271,7 @@ void fragment() {
 	vec3 collar_col = mix(fairway_col, green_col, 0.4) * 1.04 * (0.96 + 0.08 * n_mid);
 	collar_col *= 1.0 + 0.045 * collar_lap * (0.5 + 0.5 * vlook) * stripe_fade;
 	col = mix(col, collar_col, frm);
+	art_mix(aw, 2, frm);
 	float gm = inside(gd);
 	float gband = sin(dot(p, sperp) * 3.14159 / 2.6);
 	float gstripe = smoothstep(-0.2, 0.2, gband) * 2.0 - 1.0;
@@ -255,6 +284,7 @@ void fragment() {
 	float cleanup = 1.0 - smoothstep(-1.3, -0.9, gd);
 	gcol = mix(gcol, green_col * 0.95 * (0.97 + 0.06 * n_mid) * (1.0 - 0.04 * (0.5 + 0.5 * glook)), (1.0 - cleanup) * 0.8);
 	col = mix(col, gcol, gm);
+	art_mix(aw, 0, gm);
 	rough_amt = mix(rough_amt, 0.0, frm);
 
 	// Bunkers: sand with a darker, firmer edge.
@@ -271,6 +301,7 @@ void fragment() {
 		scol *= 1.0 - 0.06 * smoothstep(0.62, 0.72, textureGrad(noise_tex, p * 0.9, dpx * 0.9, dpy * 0.9).r);
 	}
 	col = mix(col, scol, bm);
+	art_mix(aw, 4, bm);
 
 	// Pond banks: darker damp ground near the water.
 	float wet = (1.0 - smoothstep(-1.0, 2.5, pd)) * (1.0 - bm);
@@ -287,12 +318,63 @@ void fragment() {
 	if (steep > 0.0) {
 		vec3 rcol = rock_col * (0.75 + 0.35 * n_mid) * (0.85 + 0.3 * smoothstep(0.3, 0.7, textureGrad(noise_tex, ruv, rdx, rdy).r));
 		col = mix(col, rcol, steep);
+		art_mix(aw, 6, steep);
 	}
 	// Low coastal ground near sea level turns into beach sand and rock.
 	float beach = (1.0 - smoothstep(0.6, 2.2, wpos.y)) * (1.0 - steep);
 	col = mix(col, sand_col * 0.92 * (0.9 + 0.15 * n_fine), beach * 0.85);
+	art_mix(aw, 4, beach * 0.85);
 	float wet_beach = 1.0 - smoothstep(-0.2, 0.5, wpos.y);
 	col = mix(col, col * 0.55, wet_beach);
+
+	// Art textures: each ground type's own grass blades, sand grains or
+	// stone, as a brightness pattern around its average colour, so the
+	// course's colours, stripes and patches stay as they are.
+	vec3 art_n = vec3(0.5, 0.5, 1.0);
+	float art_r = -1.0;
+	float art_k = 0.0;
+	if (art_on && dist_cam < art_far) {
+		art_k = 1.0 - smoothstep(art_far * 0.55, art_far, dist_cam);
+		vec3 det = vec3(0.0);
+		vec3 nsum = vec3(0.0);
+		float rsum = 0.0;
+		float wsum = 0.0;
+		for (int i = 0; i < 7; i++) {
+			if (aw[i] < 0.02) continue;
+			vec2 uv = p * art_scale[i];
+			vec2 ux = dpx * art_scale[i];
+			vec2 uy = dpy * art_scale[i];
+			if (i == 6) {
+				// Cliffs: wrap round the face (horizontal by x+z, vertical by height).
+				uv = vec2(p.x + p.y, -wpos.y) * art_scale[i];
+				ux = dFdx(uv);
+				uy = dFdy(uv);
+			}
+			vec3 t = textureGrad(art_albedo, vec3(uv, float(i)), ux, uy).rgb;
+			// The texture's average is its smallest mip level, read here so
+			// it is in the same colour space as t on every renderer (the
+			// laptop renderer may hand back sRGB values for this array).
+			vec3 tavg = textureLod(art_albedo, vec3(0.5, 0.5, float(i)), 12.0).rgb;
+			// Mostly brightness (keeps the course's colour saturated), a
+			// little of the texture's own colour variation.
+			vec3 ratio = t / max(tavg, vec3(0.01));
+			float lr = dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(tavg, vec3(0.3, 0.59, 0.11)), 0.01);
+			det += aw[i] * mix(vec3(1.0), clamp(mix(vec3(lr), ratio, 0.3), vec3(0.35), vec3(2.0)), art_strength[i]);
+			if (!art_lite) {
+				nsum += aw[i] * textureGrad(art_normal, vec3(uv, float(i)), ux, uy).rgb;
+				rsum += aw[i] * textureGrad(art_rough, vec3(uv, float(i)), ux, uy).r;
+			}
+			wsum += aw[i];
+		}
+		if (wsum > 0.0) {
+			det /= wsum;
+			col *= mix(vec3(1.0), det, art_k);
+			if (!art_lite) {
+				art_n = nsum / wsum;
+				art_r = rsum / wsum;
+			}
+		}
+	}
 
 	// The cup: dark hole with a white liner ring (only when there's no
 	// 3D cup model sitting on top).
@@ -338,6 +420,13 @@ void fragment() {
 	if (dist_cam < 150.0) {
 		nm = textureGrad(detail_nm, p * 0.55, dpx * 0.55, dpy * 0.55).rgb;
 	}
+	if (art_r >= 0.0) {
+		// Near the camera the art's normal map takes over from the noise one.
+		nm = mix(nm, art_n, art_k);
+		// Only a little of the art's roughness: the course's own values keep
+		// the turf matte (more sheen read as a grey haze in the sun).
+		ROUGHNESS = mix(ROUGHNESS, max(art_r, ROUGHNESS - 0.04), art_k * 0.35);
+	}
 	NORMAL_MAP = nm;
-	NORMAL_MAP_DEPTH = mix(0.25, 0.9, max(rough_amt, bm)) * (1.0 - smoothstep(40.0, 150.0, dist_cam));
+	NORMAL_MAP_DEPTH = mix(mix(0.25, 0.9, max(rough_amt, bm)), 0.7, art_k * 0.5) * (1.0 - smoothstep(40.0, 150.0, dist_cam) * (1.0 - art_k));
 }

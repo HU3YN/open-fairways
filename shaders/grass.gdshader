@@ -20,6 +20,9 @@ varying float gust;
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	gwpos = wp;
+	// Vary the colour of neighbouring clumps without another texture.
+	float straw = smoothstep(0.3, 0.95, sin(wp.x * 1.9 + sin(wp.z * 2.6)) * cos(wp.z * 1.1));
+	COLOR.rgb *= mix(vec3(0.97, 1.0, 0.99), vec3(1.25, 1.08, 0.84), straw * UV.y);
 	float h = UV.y;
 	float d = length(wp - CAMERA_POSITION_WORLD);
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
@@ -48,6 +51,8 @@ void fragment() {
 	// Bent-over tips catch the light: this is what makes a gust visible as
 	// a lighter band rolling through the rough.
 	c *= 1.0 + gust * 0.22 * smoothstep(0.3, 1.0, UV.y);
+	// Folded blades have width UVs. Legacy clumps use a constant 0.5.
+	c *= 1.0 - 0.16 * abs(2.0 * UV.x - 1.0);
 	c *= cloud_light(gwpos);
 	ALBEDO = c;
 	ROUGHNESS = 0.82;
