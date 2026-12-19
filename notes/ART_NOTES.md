@@ -39,3 +39,13 @@ The updates in foliage.gdshader, grass.gdshader and flowers.gdshader also apply 
 ## Visual QA
 
 The caddie standing beside the bag has a raised hand in the gallery view on course 1, hole 0. If that pose should grip the bag, adjust the hand target in the caddie controller. The bag origin and rig have been preserved. Test Forward+ skin appearance and laptop frame time on hardware before release.
+
+## Round 15 changes (Claude, integration)
+
+Astra's files were not edited this round. New and changed files:
+
+- `assets/conifers.glb` (new, built by `tools/blender_conifers.py`): `Pine_near` / `Pine_far` and `Cypress_near` / `Cypress_far`, original procedural models with a real trunk, branch whorls or limbs and needle sprays. They use the botany conventions (vertex alpha 1 foliage / 0 wood, UV x < 0 solid wood). Needle cards use glTF UV v from -0.02 to -0.98 (Blender v 1.02 to 1.98). `shaders/foliage.gdshader` reads those from `needle_tex` (`Textures.needle_tex`, procedural); UV v 0..1 still reads `leaf_tex`. Rebuild with `blender -b --python tools/blender_conifers.py -- assets/conifers.glb`. If you replace these, keep the node names and the UV convention, or change `scripts/botany.gd`.
+- `scripts/botany.gd`: pine and cypress now stand in like the oak and shrub (`STAND_IN`), recoloured to each course's leaf and bark colours. New `Botany.plant(name)` returns an art plant as imported.
+- `scripts/hole_world.gd`: `BentFescue` tufts are placed along the rough's edge band (High and Ultra, within 45 / 65 m). `FieldDaisy` is still not placed.
+- `shaders/foliage.gdshader`: NaN-proof normal and colour checks (they fixed coloured squares in far tree lines on Ultra).
+- `scripts/world_env.gd`: colour grade (`grade_lut()`, a generated 3D LUT: yellow-greens deeper and a little bluer, gentle warm highlights and cool shade), less ambient fill (0.42), sun 12% stronger, contrast 1.14. Judge new art under this grade.

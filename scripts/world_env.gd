@@ -43,7 +43,11 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 	t["cloud_shade"] = Color(0.62, 0.68, 0.76)
 	t["glow_col"] = Color(1.0, 0.45, 0.15)
 	t["glow"] = 0.0
-	t["ambient"] = 0.9
+	# Round 15: less flat fill light, so the sun reads: firmer shadows
+	# under the golfer, trees and bunker lips (shadow fill still comes from
+	# the blue sky, so shade stays cool).
+	t["ambient"] = 0.42
+	t["sun_energy"] = float(theme["sun_energy"]) * 1.12
 	t["haze"] = 0.0
 	t["gradient_pow"] = 0.5
 	t["mid"] = Color(0.8, 0.8, 0.7)
@@ -65,7 +69,7 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 			t["cloud_shade"] = Color(0.66, 0.66, 0.72)
 			t["glow_col"] = Color(1.0, 0.62, 0.35)
 			t["glow"] = 0.18
-			t["ambient"] = 0.85
+			t["ambient"] = 0.42
 			t["haze"] = 1.0
 		2:
 			# Golden hour: the sun low and warm, long shadows, a warm sky
@@ -86,7 +90,7 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 			t["gradient_pow"] = 0.42
 			t["mid"] = Color(0.96, 0.84, 0.62)
 			t["mid_amount"] = 0.75
-			t["ambient"] = 0.8
+			t["ambient"] = 0.42
 			t["haze"] = 1.0
 	return t
 
@@ -168,6 +172,10 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.98
 	env.adjustment_contrast = 1.08
+	# Round 15 grade: a broadcast-camera look rather than a bright cartoon
+	# green (see _grade_lut).
+	env.adjustment_color_correction = grade_lut()
+	env.adjustment_contrast = 1.14
 	if light == 2:
 		env.adjustment_saturation = 1.12
 		env.glow_intensity = 0.45
@@ -241,6 +249,51 @@ func _build_haze(t: Dictionary) -> void:
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	# The volumetric haze takes over part of the plain fog's job.
 	env.fog_density *= 0.8
+
+
+static var _lut: ImageTexture3D
+
+
+## Colour grade as a 3D look-up table, made once. Real turf on camera is a
+## deeper, slightly blue-leaning green: yellow-greens lose a little
+## saturation and move toward green, bright greens come down a touch,
+## highlights warm slightly and shadows cool slightly. Skin, sky, sand and
+## shirts are nearly untouched (the change is weighted by how green a
+## colour is).
+static func grade_lut() -> ImageTexture3D:
+	if _lut != null:
+		return _lut
+	const N := 33
+	var imgs: Array[Image] = []
+	for bz in N:
+		var img := Image.create(N, N, false, Image.FORMAT_RGB8)
+		for gy in N:
+			for rx in N:
+				var c := Color(rx / float(N - 1), gy / float(N - 1), bz / float(N - 1))
+				img.set_pixel(rx, gy, _grade(c))
+		imgs.append(img)
+	_lut = ImageTexture3D.new()
+	_lut.create(Image.FORMAT_RGB8, N, N, N, false, imgs)
+	return _lut
+
+
+static func _grade(c: Color) -> Color:
+	var h := c.h * 360.0
+	var s := c.s
+	var v := c.v
+	# How "foliage green" the colour is: hue 55-150 degrees, with saturation.
+	var g := smoothstep(45.0, 70.0, h) * (1.0 - smoothstep(140.0, 165.0, h)) * smoothstep(0.12, 0.35, s)
+	h += 11.0 * g * (1.0 - smoothstep(100.0, 135.0, h))   # yellow-green toward green
+	s *= 1.0 - 0.1 * g
+	v *= 1.0 - 0.2 * g * smoothstep(0.25, 0.75, v)
+	var o := Color.from_hsv(fposmod(h, 360.0) / 360.0, clampf(s, 0.0, 1.0), clampf(v, 0.0, 1.0))
+	# Split tone: warm light, cool shade, very gently.
+	var lum := 0.3 * o.r + 0.59 * o.g + 0.11 * o.b
+	var warm := smoothstep(0.55, 1.0, lum) * 0.025
+	var cool := (1.0 - smoothstep(0.0, 0.35, lum)) * 0.02
+	o.r = clampf(o.r + warm - cool * 0.6, 0.0, 1.0)
+	o.b = clampf(o.b - warm * 0.8 + cool, 0.0, 1.0)
+	return o
 
 
 static func _vec(c: Color) -> Vector3:

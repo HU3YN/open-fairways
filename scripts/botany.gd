@@ -9,11 +9,14 @@ extends RefCounted
 ## also scaled to the size of the tree it stands in for, so the ball's
 ## collision shapes (TreeFactory.collision) still match.
 
-const PATH := "res://assets/botany.glb"
-## Game tree type -> [near model, far model, scale].
+const PATHS := ["res://assets/botany.glb", "res://assets/conifers.glb"]
+## Game tree type -> [near model, far model, scale]. The pine and cypress
+## come from tools/blender_conifers.py (round 15).
 const STAND_IN := {
 	"oak": ["RidgeOak_near", "RidgeOak_far", 0.88],
 	"shrub": ["Myrtle_near", "Myrtle_far", 1.2],
+	"pine": ["Pine_near", "Pine_far", 1.0],
+	"cypress": ["Cypress_near", "Cypress_far", 1.0],
 }
 
 static var _src := {}      # model name -> ArrayMesh as imported
@@ -22,14 +25,16 @@ static var _tried := false
 
 
 static func has(type: String) -> bool:
-	return STAND_IN.has(type) and _load()
+	return STAND_IN.has(type) and _load() and _src.has(String(STAND_IN[type][0]))
 
 
 static func _load() -> bool:
 	if not _tried:
 		_tried = true
-		if ResourceLoader.exists(PATH):
-			var scene := load(PATH) as PackedScene
+		for path in PATHS:
+			if not ResourceLoader.exists(path):
+				continue
+			var scene := load(path) as PackedScene
 			if scene:
 				var root := scene.instantiate()
 				for c in root.get_children():
@@ -37,6 +42,13 @@ static func _load() -> bool:
 						_src[String(c.name)] = (c as MeshInstance3D).mesh
 				root.free()
 	return not _src.is_empty()
+
+
+## A plant from the art (BentFescue, FieldDaisy) as imported, or null.
+static func plant(name: String) -> Mesh:
+	if not _load():
+		return null
+	return _src.get(name)
 
 
 ## far: the lighter model (scenery and distant cells).

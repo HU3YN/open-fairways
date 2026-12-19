@@ -220,6 +220,7 @@ func _build_trees() -> void:
 	foliage_mat.shader = load("res://shaders/foliage.gdshader")
 	Textures.ensure()
 	foliage_mat.set_shader_parameter("leaf_tex", Textures.leaf_tex)
+	foliage_mat.set_shader_parameter("needle_tex", Textures.needle_tex)
 	_cloud_params(foliage_mat)
 	var leaf: Color = theme["leaf"]
 	var bark: Color = theme["bark"]
@@ -490,6 +491,9 @@ func _build_grass() -> void:
 	# far more blades than one big batch would.
 	const CHUNK := 40.0
 	var chunks := {}
+	var edge_chunks := {}
+	var fescue: Mesh = Botany.plant("BentFescue") if q >= 1 and not Perf.laptop else null
+	var fescue_on := fescue != null
 	var count := 0
 	var b := layout.bbox
 	var max_count: int = [50000, 140000, 220000][q]
@@ -505,6 +509,17 @@ func _build_grass() -> void:
 				continue
 			# Stay out of the narrow edges around prepared surfaces.
 			if terrain.surface_cell(px + 2.0, pz) != s or terrain.surface_cell(px - 2.0, pz) != s or terrain.surface_cell(px, pz + 2.0) != s or terrain.surface_cell(px, pz - 2.0) != s:
+				# Round 15: that edge gets low tufts of the art team's bent
+				# fescue instead (High and Ultra), so the rough doesn't end
+				# in a bare strip against the first cut.
+				if fescue_on and rng.randf() < 0.85:
+					var ey := terrain.height(px, pz)
+					var eb := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.8, 1.35))
+					var ek := Vector2i(floori(px / CHUNK), floori(pz / CHUNK))
+					if not edge_chunks.has(ek):
+						edge_chunks[ek] = [[], PackedFloat32Array()]
+					edge_chunks[ek][0].append(Transform3D(eb, Vector3(px, ey - 0.01, pz)))
+					edge_chunks[ek][1].append(rng.randf_range(0.82, 1.05))
 				continue
 			var f := layout.noise2.get_noise_2d(px * 2.0, pz * 2.0) * 0.5 + 0.5
 			if rng.randf() > density * (0.55 + f * 0.6):
@@ -523,6 +538,8 @@ func _build_grass() -> void:
 			chunks[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
 			count += 1
 		z += spacing
+	for key in edge_chunks:
+		_grass_chunk(fescue, edge_chunks[key][0], edge_chunks[key][1], 1, 0.0, [0.0, 45.0, 65.0][q], 10.0)
 	if chunks.is_empty():
 		return
 	var clump := _grass_clump()

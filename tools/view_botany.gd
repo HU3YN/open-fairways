@@ -27,14 +27,16 @@ func _init() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/foliage.gdshader")
 	mat.set_shader_parameter("leaf_tex", Textures.leaf_tex)
+	mat.set_shader_parameter("needle_tex", Textures.needle_tex)
 	var leaf: Color = theme["leaf"]
 	var bark: Color = theme["bark"]
+	var tt := OS.get_environment("TREE") if OS.has_environment("TREE") else "oak"
 	var row := [
-		[TreeFactory.build_mesh("oak", 0, leaf, bark, true), Vector3(-7, 0, 0)],
-		[Botany.mesh("oak", false, leaf, bark), Vector3(7, 0, 0)],
+		[TreeFactory.build_mesh(tt, 0, leaf, bark, true), Vector3(-7, 0, 0)],
+		[Botany.mesh(tt, false, leaf, bark), Vector3(7, 0, 0)],
 		[TreeFactory.build_mesh("shrub", 0, leaf, bark, true), Vector3(-3, 0, 12)],
 		[Botany.mesh("shrub", false, leaf, bark), Vector3(3, 0, 12)],
-		[Botany.mesh("oak", true, leaf, bark), Vector3(21, 0, 0)],
+		[Botany.mesh(tt, true, leaf, bark), Vector3(21, 0, 0)],
 	]
 	for r in row:
 		var mi := MeshInstance3D.new()
@@ -52,7 +54,12 @@ func _init() -> void:
 		["trees_b", Vector3(4, 5, -30), Vector3(4, 4.5, 0)],
 		["near_b", Vector3(6, 2.5, -10), Vector3(7, 4.5, 0)],
 		["shrubs_b", Vector3(0, 1.8, 5), Vector3(0, 0.8, 12)],
+		["far", Vector3(4, 4, 160), Vector3(4, 4, 0)],
+		["far2", Vector3(30, 6, 240), Vector3(4, 4, 0)],
 	]
+	if OS.has_environment("VIEWS"):
+		var keep := OS.get_environment("VIEWS").split(",")
+		views = views.filter(func(v): return keep.has(v[0]))
 
 
 func _set_view() -> void:

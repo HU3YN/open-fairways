@@ -9,6 +9,7 @@ static var detail_nm: ImageTexture
 static var cloud_tex: ImageTexture
 static var ripple_nm: ImageTexture
 static var leaf_tex: ImageTexture
+static var needle_tex: ImageTexture
 
 
 static func ensure() -> void:
@@ -46,6 +47,7 @@ static func ensure() -> void:
 	r.fractal_octaves = 3
 	ripple_nm = _normal_tex(r.get_seamless_image(256, 256), 3.0)
 	leaf_tex = _leaf_texture()
+	needle_tex = _needle_texture()
 
 
 ## A square patch of overlapping leaves on a clear background. Grey levels
@@ -86,6 +88,54 @@ static func _leaf_texture() -> ImageTexture:
 					var edge := absf(ly) / maxf(half, 0.01)
 					var g := shade * (1.0 - 0.25 * edge) * (1.08 if absf(ly) < 0.8 else 1.0)
 					img.set_pixel(x, y, Color(g, g, g, 1.0))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## A conifer spray for the round 15 pines and cypresses: a twig up the
+## middle (V runs from the twig's base to its tip) with needles slanting
+## forward on both sides, on a clear background. The inner part is filled
+## in darker so the spray keeps its mass when the mip levels thin the
+## needles out at a distance.
+static func _needle_texture() -> ImageTexture:
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 123
+	var c := size * 0.5
+	# Dark inner mass.
+	for y in size:
+		var v := y / float(size)
+		var env := 44.0 * (1.0 - 0.75 * v) * smoothstep(0.0, 0.08, v) * (1.0 - smoothstep(0.9, 1.0, v))
+		for x in size:
+			if absf(x - c) < env * 0.5:
+				var g := rng.randf_range(0.5, 0.62)
+				img.set_pixel(x, y, Color(g, g, g, 1.0))
+	# Needles.
+	var y0 := 5.0
+	while y0 < size - 6:
+		var v := y0 / float(size)
+		var ln := 44.0 * (1.0 - 0.75 * v) * rng.randf_range(0.85, 1.1)
+		for sgn: float in [-1.0, 1.0]:
+			var shade := rng.randf_range(0.78, 1.15)
+			var ang := deg_to_rad(rng.randf_range(38.0, 55.0))
+			var steps := int(ln * 1.5)
+			for k in steps:
+				var t := k / float(steps)
+				var px := c + sgn * sin(ang) * ln * t
+				var py := y0 + cos(ang) * ln * t
+				var g := shade * (0.88 + 0.12 * t)
+				for o: Vector2 in [Vector2(0, 0), Vector2(0.5 * sgn, 0.6)]:
+					var ix := int(px + o.x)
+					var iy := int(py + o.y)
+					if ix >= 0 and iy >= 0 and ix < size and iy < size:
+						img.set_pixel(ix, iy, Color(g, g, g, 1.0))
+		y0 += rng.randf_range(1.8, 2.6)
+	# Twig.
+	for y in size:
+		for x: int in [int(c) - 1, int(c)]:
+			img.set_pixel(x, y, Color(0.42, 0.36, 0.3, 1.0))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

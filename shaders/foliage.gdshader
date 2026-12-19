@@ -7,6 +7,8 @@ render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
 uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind_strength = 0.4;
 uniform sampler2D leaf_tex : source_color, filter_linear_mipmap;
+// Conifer sprays (UV v below 0; see tools/blender_conifers.py).
+uniform sampler2D needle_tex : source_color, filter_linear_mipmap;
 // Leaves closer than this to the camera dissolve so the view never ends up
 // inside a dark canopy.
 uniform float near_fade = 6.0;
@@ -27,7 +29,7 @@ void vertex() {
 	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.95, 1.02), vec3(1.09, 1.04, 0.92), shoot), leaf);
 	// A few leaf vertices have no usable normal; lighting them gave NaN
 	// pixels that the glow blew up into small black squares.
-	if (dot(NORMAL, NORMAL) < 1e-8) {
+	if (!(dot(NORMAL, NORMAL) > 1e-8)) {
 		NORMAL = vec3(0.0, 1.0, 0.0);
 	}
 	float hfac = max(VERTEX.y, 0.0);
@@ -54,7 +56,11 @@ vec3 srgb_to_linear(vec3 c) {
 void fragment() {
 	// Normals that cancel out across a leaf card (cull is off) can come out
 	// as NaN here; face the camera instead.
-	if (any(isnan(NORMAL))) {
+	// (Written as "not long enough" rather than isnan: a NaN fails every
+	// comparison, and some shader compilers drop isnan as never true. A
+	// NaN that got through broke the screen-space light into coloured
+	// squares in far tree lines on Ultra.)
+	if (!(dot(NORMAL, NORMAL) > 0.25)) {
 		NORMAL = VIEW;
 	}
 	// The laptop renderer works in sRGB already (OUTPUT_IS_SRGB), so the
@@ -62,7 +68,11 @@ void fragment() {
 	vec3 base = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
 	// Leaf cards have UVs in 0..1; everything else has UV = -1 (solid).
 	float a = 1.0;
-	if (UV.x >= 0.0) {
+	if (UV.x >= 0.0 && UV.y < 0.0) {
+		vec4 t = texture(needle_tex, vec2(UV.x, -UV.y));
+		base *= t.rgb;
+		a = t.a;
+	} else if (UV.x >= 0.0) {
 		vec4 t = texture(leaf_tex, UV);
 		base *= t.rgb;
 		base *= mix(0.90, 1.05, UV.y);
@@ -80,6 +90,10 @@ void fragment() {
 	a *= step(dith, fade) * step(0.5, COLOR.a) + (1.0 - step(0.5, COLOR.a));
 	ALPHA = a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	// Never hand the lighting a NaN colour (see the normal check above).
+	if (!(dot(base, base) >= 0.0)) {
+		base = vec3(0.05, 0.08, 0.04);
+	}
 	ALBEDO = base * cloud_light(fwpos);
 	ROUGHNESS = mix(0.9, 0.78, COLOR.a);
 	SPECULAR = mix(0.15, 0.25, COLOR.a);
