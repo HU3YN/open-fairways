@@ -123,6 +123,7 @@ func _build_ground() -> void:
 	terrain_mat.set_shader_parameter("noise_tex", Textures.noise_tex)
 	terrain_mat.set_shader_parameter("detail_nm", Textures.detail_nm)
 	_cloud_params(terrain_mat)
+	SurfaceArt.apply(terrain_mat, quality)
 
 	for mesh in terrain.build_chunks():
 		var mi := MeshInstance3D.new()
@@ -272,14 +273,36 @@ func _build_trees() -> void:
 	# the squares a pass can't see: same trees, far fewer triangles.
 	for key in groups:
 		var parts: PackedStringArray = key.split("|")
-		var mesh := TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi")
-		# Laptop mode: detailed trees whose square is far from the camera
-		# switch to a lighter twin of the same tree (same crown shapes).
-		var twin: Mesh = null
-		if Perf.laptop:
-			twin = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi", true)
 		var cell: float = TREE_CELL[parts[2]]
 		var twin_at: float = TREE_TWIN_AT[parts[2]]
+		var mesh: Mesh = null
+		var twin: Mesh = null
+		var shadow_proxy: Mesh = null
+		# The art team's models stand in for some kinds (Botany): the
+		# detailed model near play, its lighter model further out. Far
+		# scenery uses the lighter model on High and Ultra only.
+		if Botany.has(parts[0]) and (parts[2] == "hi" or (quality >= 1 and not Perf.laptop)):
+			if parts[2] == "hi" and not Perf.laptop:
+				mesh = Botany.mesh(parts[0], false, leaf, bark)
+				twin = Botany.mesh(parts[0], true, leaf, bark)
+				twin_at = 130.0
+			else:
+				# Laptop: the lighter model everywhere (fewer triangles than
+				# the procedural tree it replaces).
+				twin = null
+				mesh = Botany.mesh(parts[0], true, leaf, bark)
+				if Perf.laptop and parts[2] == "hi":
+					# Its sun shadow comes from the light procedural tree of
+					# the same size (a third of the triangles in the two
+					# shadow passes); at laptop shadow detail it looks the same.
+					shadow_proxy = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, true, true)
+		if mesh == null:
+			mesh = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi")
+			twin = null
+			# Laptop mode: detailed trees whose square is far from the camera
+			# switch to a lighter twin of the same tree (same crown shapes).
+			if Perf.laptop:
+				twin = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi", true)
 		var cells := {}
 		for it in groups[key]:
 			var pos: Vector3 = it[0]
@@ -316,6 +339,21 @@ func _build_trees() -> void:
 			if parts[2] == "lo":
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mmi)
+			if shadow_proxy and mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				var smm := MultiMesh.new()
+				smm.transform_format = MultiMesh.TRANSFORM_3D
+				smm.mesh = shadow_proxy
+				smm.instance_count = mm.instance_count
+				for i in mm.instance_count:
+					smm.set_instance_transform(i, xfs[i])
+				var spi := MultiMeshInstance3D.new()
+				spi.multimesh = smm
+				spi.material_override = foliage_mat
+				spi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				add_child(spi)
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				for k in range(first_entry, tree_entries.size()):
+					tree_entries[k]["twin_mm"] = smm
 			if twin:
 				# Same instances; the detailed set ends where the twin starts.
 				# (Distances are to the square's centre, so no tree in a
