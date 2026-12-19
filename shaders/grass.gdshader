@@ -38,7 +38,7 @@ void vertex() {
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
 	// Far away, shrink the clump and sink it under the ground so it vanishes.
 	VERTEX.xz *= mix(0.3, 1.0, keep);
-	VERTEX.y = VERTEX.y * keep - (1.0 - keep) * 0.25;
+	VERTEX.y = VERTEX.y * mix(0.60, 1.0, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8));
 }
 
@@ -46,7 +46,7 @@ void fragment() {
 	// Base to tip colour, with the roots darkened (they sit in the shade of
 	// the rest of the clump) and a slightly bleached tip.
 	vec3 c = mix(base_col, tip_col, smoothstep(0.0, 1.0, UV.y)) * COLOR.rgb;
-	c *= mix(0.45, 1.0, smoothstep(0.0, 0.55, UV.y));
+	c *= mix(0.81, 1.0, smoothstep(0.0, 0.55, UV.y));
 	c = mix(c, c * vec3(1.06, 1.04, 0.9), smoothstep(0.8, 1.0, UV.y) * 0.35);
 	// Bent-over tips catch the light: this is what makes a gust visible as
 	// a lighter band rolling through the rough.
@@ -54,7 +54,7 @@ void fragment() {
 	// Folded blades have width UVs. Legacy clumps use a constant 0.5.
 	c *= 1.0 - 0.16 * abs(2.0 * UV.x - 1.0);
 	c *= cloud_light(gwpos);
-	ALBEDO = c;
+	ALBEDO = c * vec3(0.88, 0.86, 1.06);
 	ROUGHNESS = 0.82;
 	SPECULAR = 0.25;
 	// Thin blades glow when the sun is behind them.
