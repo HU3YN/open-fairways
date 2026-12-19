@@ -41,3 +41,22 @@ The updates in foliage.gdshader, grass.gdshader and flowers.gdshader also apply 
 On the first parkland tee, grass grows through the cart path on the left. Claude can suppress procedural grass within the cart path ribbon when placing clumps. The grass shader has no path mask. Also check the caddie’s raised hand beside the bag in the standing pose.
 
 The tee, gallery and approach were compared against 5bface4 on Godot 4.7.2 Compatibility at quality 0. The tournament bag, golfer, tee markers, cloud shapes and course shading load through existing paths. Check Forward+ and laptop GPU frame times before release.
+
+## Matte finishes | runtime handoff for Claude
+
+Godot replaces the golfer's imported finishes in `scripts/golfer_model.gd`. The baked colour and seam shading survive. The bright stripe on the shoe and the white trouser edges come from the replacement materials. These values were tested on a separate Godot instance under the same light. They are pending integration in `material_for`. Leave absent zero parameters at their defaults.
+
+Surface | roughness_base | specular_amount | rim_amount | clearcoat_amount | shine_amount
+---|---:|---:|---:|---:|---:
+Skin | 0.73 | 0.17 | 0.012 | 0 | 0.05
+Hair | 0.77 | 0.17 | 0.018 | 0 | 0
+Eyes | 0.27 | 0.38 | 0 | 0.12 | 0
+Shirt | 0.94 | 0.105 | 0.015 | 0 | 0
+Trousers | 0.93 | 0.095 | 0.012 | 0 | 0
+Cap | 0.92 | 0.12 | 0.014 | 0 | 0
+Shoes | 0.8 | 0.15 | 0 | 0 | 0
+Belt | 0.76 | 0.16 | 0 | 0 | 0
+Glove | 0.84 | 0.14 | 0.01 | 0 | 0
+Metal | 0.52 | 0.36 | 0 | 0 | 0
+
+For TeeMarker paint in `scripts/props.gd`, disable clearcoat and use roughness 0.76 and metallic_specular 0.16. Include roughness and specular in the paint cache key so other props with the same colour retain their finish. Check the white marker under the noon sun. Its paint still clips in the test and may need a darker base colour.

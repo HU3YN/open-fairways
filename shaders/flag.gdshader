@@ -28,7 +28,7 @@ void fragment() {
 	float piping = 1.0 - smoothstep(0.048, 0.048 + aa, edge);
 	cloth = mix(cloth, vec3(0.016, 0.063, 0.105), pale * piping);
 	ALBEDO = cloth * (1.0 - 0.19 * fold - 0.13 * stitch) * (0.93 + 0.07 * sin(UV.x * 20.0));
-	ROUGHNESS = 0.85;
-	SPECULAR = 0.2;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.10;
 	BACKLIGHT = cloth * 0.5;
 }

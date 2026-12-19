@@ -457,8 +457,8 @@ void fragment() {
 	EMISSION = emission;
 	// Greens are cut very short and catch a soft sheen; sand and rough
 	// stay matte.
-	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.78, gm);
-	SPECULAR = mix(0.18, 0.24, gm);
+	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.88, gm);
+	SPECULAR = mix(0.085, 0.12, gm);
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)
 	vec3 nm = vec3(0.5, 0.5, 1.0);

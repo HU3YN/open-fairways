@@ -99,14 +99,14 @@ void vertex() {
 	int i_skin = int(mod(floor(cy / 32.0), 8.0));
 	int i_hair = int(mod(floor(cy / 256.0), 8.0));
 	vec3 col = skin_pal[min(i_skin, 5)];
-	float rough = 0.55;
-	float rim = 0.05;
-	if (region == 1) { col = shirt_pal[min(i_shirt, 15)]; rough = 0.85; rim = 0.25; }
-	else if (region == 2) { col = pants_pal[min(i_pants, 7)]; rough = 0.85; rim = 0.2; }
-	else if (region == 3) { col = hat_pal[min(i_hat, 15)]; rough = 0.8; rim = 0.2; }
-	else if (region == 4) { col = hair_pal[min(i_hair, 5)]; rough = 0.6; rim = 0.15; }
-	else if (region == 5) { col = mix(vec3(0.92, 0.91, 0.88), vec3(0.12, 0.1, 0.09), step(0.6, hash1(seed * 13.0))); rough = 0.5; }
-	else if (region == 6) { col = vec3(0.035, 0.032, 0.03); rough = 0.35; }
+	float rough = 0.73;
+	float rim = 0.012;
+	if (region == 1) { col = shirt_pal[min(i_shirt, 15)]; rough = 0.93; rim = 0.028; }
+	else if (region == 2) { col = pants_pal[min(i_pants, 7)]; rough = 0.92; rim = 0.018; }
+	else if (region == 3) { col = hat_pal[min(i_hat, 15)]; rough = 0.91; rim = 0.024; }
+	else if (region == 4) { col = hair_pal[min(i_hair, 5)]; rough = 0.76; rim = 0.036; }
+	else if (region == 5) { col = mix(vec3(0.92, 0.91, 0.88), vec3(0.12, 0.1, 0.09), step(0.6, hash1(seed * 13.0))); rough = 0.79; }
+	else if (region == 6) { col = vec3(0.035, 0.032, 0.03); rough = 0.59; }
 	else if (region == 7) { col = vec3(0.9, 0.9, 0.88); rough = 0.85; }
 	v_col = col;
 	v_rough = rough;
@@ -217,9 +217,9 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = v_col * v_shade;
+	ALBEDO = v_col * v_shade * 0.91;
 	ROUGHNESS = v_rough;
-	SPECULAR = 0.35;
+	SPECULAR = 0.16;
 	RIM = v_rim;
 	RIM_TINT = 0.7;
 }

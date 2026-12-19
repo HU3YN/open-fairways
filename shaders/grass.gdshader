@@ -55,8 +55,8 @@ void fragment() {
 	c *= 1.0 - 0.16 * abs(2.0 * UV.x - 1.0);
 	c *= cloud_light(gwpos);
 	ALBEDO = c * vec3(0.88, 0.86, 1.06);
-	ROUGHNESS = 0.82;
-	SPECULAR = 0.25;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.11;
 	// Thin blades glow when the sun is behind them.
 	BACKLIGHT = c * 0.65;
 	if (!FRONT_FACING) {

@@ -19,5 +19,5 @@ void fragment() {
 	c *= 0.86 + 0.22 * n + 0.08 * (n2 - 0.5);
 	ALBEDO = c;
 	ROUGHNESS = 0.92;
-	SPECULAR = 0.25;
+	SPECULAR = 0.11;
 }

@@ -107,7 +107,7 @@ void fragment() {
 	ALPHA = a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	ALBEDO = base * cloud_light(fwpos);
-	ROUGHNESS = mix(0.9, 0.78, COLOR.a);
-	SPECULAR = mix(0.15, 0.25, COLOR.a);
+	ROUGHNESS = mix(0.95, 0.88, COLOR.a);
+	SPECULAR = mix(0.09, 0.14, COLOR.a);
 	BACKLIGHT = base * 0.55 * COLOR.a;
 }

@@ -46,8 +46,8 @@ void fragment() {
 	vec3 c = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
 	c *= cloud_light(fl_wpos);
 	ALBEDO = c;
-	ROUGHNESS = mix(0.85, 0.6, petal);
-	SPECULAR = 0.25;
+	ROUGHNESS = mix(0.91, 0.81, petal);
+	SPECULAR = 0.11;
 	// Petals are thin and glow when backlit.
 	BACKLIGHT = c * mix(0.35, 0.7, petal);
 	if (!FRONT_FACING) {
