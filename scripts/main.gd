@@ -41,7 +41,7 @@ var run_t := 0.0
 var _last_frame_us := 0
 var _res_us := 0
 var frame_ms := {}     # game state name -> PackedFloat32Array of frame ms
-var _camlog := PackedStringArray()   # --camlog FILE: camera and ball each frame
+var _camlog := PackedStringArray()   # --camlog FILE: camera and ball each frame (--jitterfps: uneven frame rate, 18 to 40 fps, like a struggling laptop)
 var render_sum := {}   # game state name -> [frames, draw calls, primitives, objects]
 
 
@@ -196,6 +196,9 @@ func _process(dt: float) -> void:
 	_res_us = now
 	if opts.has("frametimes"):
 		_record_frame()
+	if opts.has("jitterfps"):
+		# Test only: uneven frame times like a struggling laptop.
+		Engine.max_fps = randi_range(18, 40)
 	if opts.has("camlog") and game and is_instance_valid(game) and game.cam:
 		var c: Camera3D = game.cam
 		var bp: Vector3 = game.ball.pos if game.state == Game.S.FLIGHT else game.ball_pos

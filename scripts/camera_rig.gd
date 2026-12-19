@@ -86,6 +86,7 @@ var _glide_t := -1.0
 var _glide_len := 1.0
 var _g_pos := Vector3.ZERO
 var _g_look := Vector3.ZERO
+var _g_off := Vector3.ZERO   # eased pull clear of trees during the glide
 
 
 ## Starts the glide from wherever the camera is now; returns its length.
@@ -97,10 +98,13 @@ func glide_to_aim() -> float:
 	if a.length() > 0.3 and b.length() > 0.3:
 		turn = absf(a.angle_to(b))
 	var dist := global_position.distance_to(target_pos)
-	_glide_len = clampf(0.95 + 1.5 * turn / PI + dist / 70.0, 0.95, 2.8)
+	# Round 15: a bit longer for big turns, so even a half-circle round
+	# the ball peaks near 110 degrees a second instead of 130 to 250.
+	_glide_len = clampf(0.95 + 1.9 * turn / PI + dist / 70.0, 0.95, 3.0)
 	_glide_t = 0.0
 	_g_pos = global_position
 	_g_look = look
+	_g_off = Vector3.ZERO
 	_pos_vel = Vector3.ZERO
 	_look_vel = Vector3.ZERO
 	return _glide_len
@@ -140,13 +144,28 @@ func _glide_step(h: float) -> void:
 	var r := lerpf(ra, rb, e) + arc * 1.5 * absf(dy) / PI
 	var y := lerpf(a.y, b.y, e) + arc * (0.6 + 2.6 * absf(dy) / PI)
 	global_position = ball + Vector3(sin(yaw) * r, y, cos(yaw) * r)
-	# Look at the ball while swinging round it, then out down the line.
-	var line_pt := ball.lerp(target_look, e * e) + Vector3.UP * 0.4 * (1.0 - e * e)
-	look = _g_look.lerp(line_pt, smoothstep(0.0, 0.3, u))
+	# Round 15: the view turns in one steady sweep, in the same direction
+	# as the camera swings, and tilts once from where it was looking to
+	# down the line. (It used to dip to the ball and lift again: a nod
+	# that read as the camera shaking.)
+	var la := _g_look - _g_pos
+	var lb := target_look - target_pos
+	var lya := atan2(la.x, la.z)
+	var lyb := atan2(lb.x, lb.z)
+	var dly := wrapf(lyb - lya, -PI, PI)
+	if absf(dly) > PI * 0.5 and signf(dly) != signf(dy) and absf(dy) > 0.2:
+		dly -= signf(dly) * TAU
+	var lpa := atan2(la.y, Vector2(la.x, la.z).length())
+	var lpb := atan2(lb.y, Vector2(lb.x, lb.z).length())
+	var lyaw := lya + dly * e
+	var lpitch := lerpf(lpa, lpb, e)
+	var ldist := lerpf(la.length(), lb.length(), e)
+	look = global_position + Vector3(sin(lyaw) * cos(lpitch), sin(lpitch), cos(lyaw) * cos(lpitch)) * ldist
 	if u >= 1.0:
+		# (Here the path is exactly at target_pos and target_look.) The
+		# spring takes over from the same spot, so any pull clear of a
+		# tree that is still easing out carries on smoothly.
 		_glide_t = -1.0
-		global_position = target_pos
-		look = target_look
 
 
 func set_aim(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> void:
@@ -192,8 +211,12 @@ func _process(dt: float) -> void:
 	var h := minf(dt, 0.05)
 	if _glide_t >= 0.0 and mode != Mode.AIM:
 		_glide_t = -1.0
+	var gliding_now := _glide_t >= 0.0
 	if _glide_t >= 0.0:
-		_glide_step(h)
+		# The glide follows the clock exactly (it is a fixed path, so a
+		# long frame can't throw it); a tighter cap made slow laptop frames
+		# lag and then catch up, a small stutter in the sweep.
+		_glide_step(minf(dt, 0.12))
 	else:
 		var r := _damp(global_position, target_pos, _pos_vel, 1.0 / follow_speed, h)
 		global_position = r[0]
@@ -204,7 +227,16 @@ func _process(dt: float) -> void:
 	_keep_above_ground()
 	# Round 12: on the way to a clear spot the camera could still pass
 	# through a tree's leaves; keep it on the near side of them.
-	if (mode == Mode.AIM or mode == Mode.FLIGHT) and _anchor != Vector3.INF:
+	if gliding_now and _anchor != Vector3.INF:
+		# Round 15: during the glide into the stance the way round can
+		# cross a tree. Pulling the camera clear in one frame and letting
+		# go the next made it jump back and forth (the shake); ease in and
+		# out of the pull instead.
+		var want := _clear_of_trees(_anchor, global_position, 1.6) - global_position
+		_g_off = _g_off.lerp(want, 1.0 - exp(-h * 9.0))
+		global_position += _g_off
+		_keep_above_ground()
+	elif (mode == Mode.AIM or mode == Mode.FLIGHT) and _anchor != Vector3.INF:
 		var cp := _clear_of_trees(_anchor, global_position, 1.6)
 		if cp != global_position:
 			global_position = cp
