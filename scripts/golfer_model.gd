@@ -141,6 +141,20 @@ static func _tex(name: String) -> Texture2D:
 ## Settings for each surface. detail_scale is "repeats per UV unit": the body
 ## UVs cover roughly 1.8 m of body per unit, the trousers' UVs about 20 m,
 ## and the shoes' UVs are in metres.
+const MATTE := {
+	"Skin": {"roughness_base": 0.73, "specular_amount": 0.17, "rim_amount": 0.012, "clearcoat_amount": 0.0, "shine_amount": 0.05},
+	"Hair": {"roughness_base": 0.77, "specular_amount": 0.17, "rim_amount": 0.018, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Eyes": {"roughness_base": 0.27, "specular_amount": 0.38, "rim_amount": 0.0, "clearcoat_amount": 0.12, "shine_amount": 0.0},
+	"Shirt": {"roughness_base": 0.94, "specular_amount": 0.105, "rim_amount": 0.015, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Trousers": {"roughness_base": 0.93, "specular_amount": 0.095, "rim_amount": 0.012, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Cap": {"roughness_base": 0.92, "specular_amount": 0.12, "rim_amount": 0.014, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Shoes": {"roughness_base": 0.8, "specular_amount": 0.15, "rim_amount": 0.0, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Belt": {"roughness_base": 0.76, "specular_amount": 0.16, "rim_amount": 0.0, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Glove": {"roughness_base": 0.84, "specular_amount": 0.14, "rim_amount": 0.01, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+	"Metal": {"roughness_base": 0.52, "specular_amount": 0.36, "rim_amount": 0.0, "clearcoat_amount": 0.0, "shine_amount": 0.0},
+}
+
+
 static func material_for(name: String) -> ShaderMaterial:
 	var two_sided := name in ["Shirt", "Trousers", "Cap"]
 	var m := ShaderMaterial.new()
@@ -190,6 +204,14 @@ static func material_for(name: String) -> ShaderMaterial:
 				"roughness_base": 0.32, "specular_amount": 0.5, "metallic_amount": 0.85}
 		_:
 			p = {"detail_normal": "twill_n.png", "detail_strength": 0.0, "roughness_base": 0.8}
+	# Round 16: Astra's matte finishes (notes/ART_NOTES.md, "Matte
+	# finishes"): less gloss, softer rims. A zero for a setting the surface
+	# didn't use is left out, so it keeps its default.
+	var matte: Dictionary = MATTE.get(name, {})
+	for k in matte:
+		if float(matte[k]) == 0.0 and not p.has(k):
+			continue
+		p[k] = matte[k]
 	for k in p:
 		var v: Variant = p[k]
 		if v is String:

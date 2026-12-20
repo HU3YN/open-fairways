@@ -54,27 +54,27 @@ void fragment() {
 		float trim = in_bib * (smoothstep(bib_half_width - 0.022, bib_half_width - 0.016, ax) + 1.0 - smoothstep(bib_bottom + 0.016, bib_bottom + 0.022, v_model.y));
 		// Contrasting binding with an inset narrow tape on the bib.
 		float inset = 1.0 - smoothstep(0.001, 0.0035, abs(ax - (bib_half_width - 0.029)));
-		vec3 cotton = bib_col * mix(0.88, 1.0, smoothstep(0.0, 0.19, lum));
+		vec3 cotton = bib_col * mix(0.59, 0.78, smoothstep(0.0, 0.34, lum));
 		c = mix(c, mix(cotton, trim_col, inset * 0.72), in_bib);
 		c = mix(c, trim_col, clamp(trim, 0.0, 1.0));
-		rough_add = -0.1 * in_bib;
+		rough_add = 0.045 * in_bib;
 	}
-	ALBEDO = c;
+	ALBEDO = c * (use_albedo_tex ? 1.0 : 0.90);
 	NORMAL_MAP = texture(detail_normal, UV * detail_scale).rgb;
 	NORMAL_MAP_DEPTH = detail_strength;
-	ROUGHNESS = clamp(roughness_base + rough_add - shine_amount * (1.0 - COLOR.a), 0.04, 1.0);
-	SPECULAR = specular_amount;
+	ROUGHNESS = clamp(roughness_base + rough_add - shine_amount * (1.0 - COLOR.a), use_albedo_tex ? 0.26 : 0.7, 1.0);
+	SPECULAR = min(specular_amount, use_albedo_tex ? 0.36 : 0.18);
 	METALLIC = metallic_amount;
 	if (sss > 0.0) {
 		SSS_STRENGTH = sss;
 	}
 	if (rim_amount > 0.0) {
-		RIM = rim_amount;
+		RIM = min(rim_amount, 0.026);
 		RIM_TINT = rim_tint_amount;
 	}
 	if (clearcoat_amount > 0.0) {
-		CLEARCOAT = clearcoat_amount;
-		CLEARCOAT_ROUGHNESS = 0.15;
+		CLEARCOAT = use_albedo_tex ? 0.12 : 0.0;
+		CLEARCOAT_ROUGHNESS = 0.3;
 	}
 	if (anisotropy_amount > 0.0) {
 		ANISOTROPY = anisotropy_amount;

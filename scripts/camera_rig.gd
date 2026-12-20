@@ -233,8 +233,16 @@ func _process(dt: float) -> void:
 		# go the next made it jump back and forth (the shake); ease in and
 		# out of the pull instead.
 		var want := _clear_of_trees(_anchor, global_position, 1.6) - global_position
-		_g_off = _g_off.lerp(want, 1.0 - exp(-h * 9.0))
+		# Round 16: take the pull up faster than it is let go, so the ease
+		# can't trail the camera into the leaves; letting go stays gentle.
+		var rate := 20.0 if want.length() > _g_off.length() else 9.0
+		_g_off = _g_off.lerp(want, 1.0 - exp(-h * rate))
 		global_position += _g_off
+		# Still in the leaves (a long frame): stop at the near side.
+		if world != null and is_instance_valid(world) and not world.tree_hit(global_position).is_empty():
+			var cp := _clear_of_trees(_anchor, global_position, 1.6)
+			_g_off += cp - global_position
+			global_position = cp
 		_keep_above_ground()
 	elif (mode == Mode.AIM or mode == Mode.FLIGHT) and _anchor != Vector3.INF:
 		var cp := _clear_of_trees(_anchor, global_position, 1.6)

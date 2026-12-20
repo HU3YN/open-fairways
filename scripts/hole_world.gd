@@ -23,6 +23,11 @@ var flag_mat: ShaderMaterial
 var water_mats: Array[ShaderMaterial] = []
 var flag_root: Node3D
 var landscape: Landscape
+var _grass_chunks := {}
+var _grass_nodes := {}
+var _grass_clump_mesh: Mesh
+var _grass_view := Vector2.ZERO
+var grass_cleared := 0
 var furniture: CourseFurniture
 
 # Tree collision data in world space.
@@ -221,6 +226,8 @@ func _build_trees() -> void:
 	Textures.ensure()
 	foliage_mat.set_shader_parameter("leaf_tex", Textures.leaf_tex)
 	_cloud_params(foliage_mat)
+	if Perf.laptop:
+		foliage_mat.set_shader_parameter("core_detail", Vector2(25.0, 70.0))
 	var leaf: Color = theme["leaf"]
 	var bark: Color = theme["bark"]
 	# Group placements by (type, variant) so each group is one MultiMesh.
@@ -532,19 +539,75 @@ func _build_grass() -> void:
 	# small and fading there, so it barely shows, and it removes most of
 	# the grass triangles the graphics chip has to handle.
 	var lod_at: float = [45.0, 70.0, 110.0][q] + 15.0
+	_grass_clump_mesh = clump
+	_grass_view = Vector2(lod_at, view_end)
 	for key in chunks:
-		var xforms: Array = chunks[key][0]
-		var tints: PackedFloat32Array = chunks[key][1]
-		if Perf.laptop:
-			_grass_chunk(clump, xforms, tints, 1, 0.0, lod_at, 0.0)
-			_grass_chunk(clump, xforms, tints, 3, lod_at, view_end, 25.0)
-		else:
-			_grass_chunk(clump, xforms, tints, 1, 0.0, view_end, 25.0)
+		_grass_chunks[key] = chunks[key]
+		_add_grass_chunk(key)
+
+
+func _add_grass_chunk(key: Vector2i) -> void:
+	var xforms: Array = _grass_chunks[key][0]
+	var tints: PackedFloat32Array = _grass_chunks[key][1]
+	if xforms.is_empty():
+		return
+	var nodes: Array = []
+	if Perf.laptop:
+		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 1, 0.0, _grass_view.x, 0.0))
+		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 3, _grass_view.x, _grass_view.y, 25.0))
+	else:
+		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 1, 0.0, _grass_view.y, 25.0))
+	_grass_nodes[key] = nodes
+
+
+## Takes the grass clumps off a strip around a line (the cart path, built a
+## frame after the grass), so blades don't grow up through the paving.
+func clear_grass_along(line: PackedVector2Array, half_w: float) -> void:
+	if _grass_chunks.is_empty() or line.size() < 2:
+		return
+	const CHUNK := 40.0
+	var hit := {}
+	for p in line:
+		for dx in [-1, 0, 1]:
+			for dz in [-1, 0, 1]:
+				var k := Vector2i(floori((p.x + dx * half_w) / CHUNK), floori((p.y + dz * half_w) / CHUNK))
+				if _grass_chunks.has(k):
+					hit[k] = true
+	var removed := 0
+	for key in hit:
+		var xforms: Array = _grass_chunks[key][0]
+		var tints: PackedFloat32Array = _grass_chunks[key][1]
+		var keep_x: Array = []
+		var keep_t := PackedFloat32Array()
+		for i in xforms.size():
+			var o: Vector3 = (xforms[i] as Transform3D).origin
+			if _dist_to_line(Vector2(o.x, o.z), line) > half_w:
+				keep_x.append(xforms[i])
+				keep_t.append(tints[i])
+		if keep_x.size() == xforms.size():
+			continue
+		removed += xforms.size() - keep_x.size()
+		for n in _grass_nodes.get(key, []):
+			(n as Node).queue_free()
+		_grass_chunks[key] = [keep_x, keep_t]
+		_add_grass_chunk(key)
+	grass_cleared = removed
+
+
+static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
+	var best := 1e9
+	for i in line.size() - 1:
+		var a := line[i]
+		var b := line[i + 1]
+		var ab := b - a
+		var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
 
 
 ## One chunk of grass, keeping every `every`-th clump, drawn between the
 ## given distances from the camera.
-func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float) -> void:
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float) -> MultiMeshInstance3D:
 	var n := ceili(float(xforms.size()) / every)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -565,6 +628,7 @@ func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: 
 	mmi.visibility_range_end_margin = margin
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(mmi)
+	return mmi
 
 
 # ---------------------------------------------------------------------------

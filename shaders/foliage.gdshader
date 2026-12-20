@@ -10,6 +10,9 @@ uniform sampler2D leaf_tex : source_color, filter_linear_mipmap;
 // Leaves closer than this to the camera dissolve so the view never ends up
 // inside a dark canopy.
 uniform float near_fade = 6.0;
+// Where the leaf texture on crown cores fades out (Claude, round 16: the
+// laptop renderer brings this in closer to save fill cost).
+uniform vec2 core_detail = vec2(52.0, 155.0);
 
 varying float cam_dist;
 varying vec3 plant_pos;
@@ -29,6 +32,17 @@ void vertex() {
 	// pixels that the glow blew up into small black squares.
 	if (dot(NORMAL, NORMAL) < 1e-8) {
 		NORMAL = vec3(0.0, 1.0, 0.0);
+	}
+	// Break the repeated spherical crown outlines without moving wood.
+	if (leaf > 0.5) {
+		float phase = dot(VERTEX, vec3(2.3, 3.52, 1.18));
+		float amplitude = min(1.0, max(0.0, VERTEX.y) * 0.28);
+		if (UV.x < 0.0) {
+			VERTEX += NORMAL * (sin(phase) * 0.22 - 0.13) * amplitude;
+		}
+		float tint = sin(dot(MODEL_MATRIX[3].xz, vec2(0.971, 0.367)));
+		COLOR.rgb *= mix(vec3(0.73, 0.93, 1.13), vec3(1.21, 1.08, 0.86), tint * 0.5 + 0.5);
+		COLOR.rgb *= 1.0 + 0.12 * sin(phase);
 	}
 	float hfac = max(VERTEX.y, 0.0);
 	float ph = wp.x * 0.21 + wp.z * 0.17;
@@ -64,10 +78,31 @@ void fragment() {
 	float a = 1.0;
 	if (UV.x >= 0.0) {
 		vec4 t = texture(leaf_tex, UV);
-		base *= t.rgb;
+		// Undo the black border in partially covered leaf mips.
+		base *= min(t.rgb / max(t.a, 0.38), vec3(1.0));
 		base *= mix(0.90, 1.05, UV.y);
 		a = t.a;
-	} else if (COLOR.a < 0.5 && cam_dist < 18.0) {
+	} else if (COLOR.a > 0.5) {
+		// Project the leaf clusters onto the canopy core. Open small
+		// gaps at grazing angles to break the hard edge of the hull.
+		float detail_fade = 1.0 - smoothstep(core_detail.x, core_detail.y, cam_dist);
+		// (Claude, round 16: same look, but the two leaf lookups are
+		// skipped past core_detail.y where detail_fade is 0 and they add nothing.)
+		if (detail_fade > 0.0) {
+			vec2 crown = vec2(plant_pos.x + plant_pos.z * 0.72, plant_pos.y + plant_pos.z * 0.39);
+			float scale = 0.82;
+			vec2 uv = crown * scale;
+			vec4 leaves = textureGrad(leaf_tex, fract(uv), dFdx(uv), dFdy(uv));
+			vec2 other = vec2(crown.y - crown.x, crown.y + crown.x) * 0.36;
+			float clump = textureGrad(leaf_tex, fract(other), dFdx(other), dFdy(other)).a;
+			float density = leaves.a + clump * 0.76;
+			float edge = 1.0 - smoothstep(0.08, 0.65, abs(dot(NORMAL, VIEW)));
+			a = 1.0 - edge * detail_fade * (1.0 - smoothstep(0.03, 0.37, density));
+			base *= mix(vec3(0.95), vec3(0.82, 0.89, 0.89) + vec3(0.52, 0.44, 0.29) * density, detail_fade);
+		} else {
+			base *= 0.95;
+		}
+	} else if (cam_dist < 18.0) {
 		// Trunk-local fluting for unwrapped solid bark.
 		float phase = dot(plant_pos.xz, vec2(78.0, 51.0)) + 1.7 * sin(plant_pos.y * 3.0 + plant_pos.z * 9.0);
 		float furrow = abs(sin(phase) + 0.35 * cos(phase * 2.7));
@@ -81,7 +116,7 @@ void fragment() {
 	ALPHA = a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	ALBEDO = base * cloud_light(fwpos);
-	ROUGHNESS = mix(0.9, 0.78, COLOR.a);
-	SPECULAR = mix(0.15, 0.25, COLOR.a);
+	ROUGHNESS = mix(0.95, 0.88, COLOR.a);
+	SPECULAR = mix(0.09, 0.14, COLOR.a);
 	BACKLIGHT = base * 0.55 * COLOR.a;
 }

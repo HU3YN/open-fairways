@@ -38,7 +38,12 @@ static var _mats := {}
 ## A tee marker painted in colour col (white, blue, red, gold ...).
 ## About 17 cm across and 10 cm tall. Round, so it has no facing.
 static func tee_marker(col: Color) -> Node3D:
-	return _make("TeeMarker", {"Paint": _paint(col, 0.18, true)})
+	# Round 16: Astra's matte enamel (no clear coat). A white marker
+	# clipped to pure white in the noon sun, so very light paint is toned
+	# down a touch.
+	if col.get_luminance() > 0.85:
+		col = col.darkened(0.12)
+	return _make("TeeMarker", {"Paint": _paint(col, 0.76, false, 0.16)})
 
 
 ## A 7 ft white fibreglass flagstick. Origin at green level; the pole goes
@@ -330,13 +335,14 @@ static func _std(mname: String) -> Material:
 
 ## Glossy painted surface in colour col. clearcoat adds the thin, shiny
 ## varnish layer that makes paint look like paint and not like clay.
-static func _paint(col: Color, rough: float, coat: bool) -> StandardMaterial3D:
-	var key := "Paint:%s:%s" % [col.to_html(false), coat]
+static func _paint(col: Color, rough: float, coat: bool, spec := 0.5) -> StandardMaterial3D:
+	var key := "Paint:%s:%s:%.2f:%.2f" % [col.to_html(false), coat, rough, spec]
 	if _mats.has(key):
 		return _mats[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
+	m.metallic_specular = spec
 	if coat:
 		m.clearcoat_enabled = true
 		m.clearcoat = 0.6

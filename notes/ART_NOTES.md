@@ -4,9 +4,9 @@
 
 The golfer and caddie share the rig. Keep the per-surface overrides and the eye texture. The crowd still uses UV region and joint IDs. All prop node names and attachment origins are unchanged. Gallery prop LOD generation is enabled. The older generators under tools produce the previous designs, so keep the revised GLBs when rebuilding other assets.
 
-## Terrain hookup for Claude
+## Round 14 terrain integration
 
-The game currently generates terrain materials at runtime. Each directory under `res://assets/terrain/` contains a standalone `material.tres` for look development plus `albedo.png` (sRGB), `normal.png` (OpenGL +Y) and `roughness.png` (linear red). All repeat, use mipmaps and are 1024 square.
+SurfaceArt loads seven ground layers into texture arrays at runtime. The laptop path samples colour only. Each directory under `res://assets/terrain/` contains a standalone `material.tres` for look development plus `albedo.png` (sRGB), `normal.png` (OpenGL +Y) and `roughness.png` (linear red). All repeat, use mipmaps and are 1024 square.
 
 | Surface | Initial repeat in metres |
 | --- | ---: |
@@ -19,11 +19,11 @@ The game currently generates terrain materials at runtime. Each directory under 
 | bark | 1.0 |
 | rock | 2.4 |
 
-For the six ground surfaces, bind matching layers in three texture arrays in the order above. Sample with world XZ and the existing terrain masks. Blend into the course colour before shadows, cup and grid overlays. Preserve mowing stripes and course-specific tint. Fade microdetail by distance and retain the procedural fallback on low settings. For bark, use trunk-local cylindrical UVs with V up. Project rock in object space. These are visual changes only. Keep surface IDs and ball response unchanged.
+The table gives the base scales. The course shader multiplies the four turf UV scales by 0.54 to keep the grain visible at address. The colour treatment uses the existing surface masks and runs before the cup and putting grid. Bark is a separate material. Its maps would need cylindrical trunk UVs or a projection in the foliage shader.
 
-## Vegetation hookup for Claude
+## Vegetation integration
 
-Load `res://assets/botany.glb` as a mesh library. All six children have local origins at ground level. Select one mesh per batch instead of placing the entire library. Keep procedural placement, clearances and collision unchanged.
+Round 14 uses `res://assets/botany.glb` as a mesh library for oaks and shrubs. All six children have local origins at ground level. Select one mesh per batch instead of placing the entire library. Keep procedural placement, clearances and collision unchanged.
 
 | Nodes | Material override | Suggested use |
 | --- | --- | --- |
@@ -34,8 +34,43 @@ Load `res://assets/botany.glb` as a mesh library. All six children have local or
 
 The foliage shader expects the game's existing leaf texture on the cards. Negative UVs mark solid geometry. Vertex alpha separates wood and leaves or stems and petals. Grass uses V for height and U for blade width. Keep the lighter procedural clumps at distance and use the existing MultiMesh culling. Profile these starting distances on target hardware.
 
-The updates in foliage.gdshader, grass.gdshader and flowers.gdshader also apply to existing vegetation. The new mesh library and eight PBR materials need explicit assignment before they appear on courses.
+The updates in foliage.gdshader, grass.gdshader and flowers.gdshader also apply to existing vegetation. BentFescue and FieldDaisy remain optional replacements for the procedural clumps.
 
 ## Visual QA
 
-The caddie standing beside the bag has a raised hand in the gallery view on course 1, hole 0. If that pose should grip the bag, adjust the hand target in the caddie controller. The bag origin and rig have been preserved. Test Forward+ skin appearance and laptop frame time on hardware before release.
+On the first parkland tee, grass grows through the cart path on the left. Claude can suppress procedural grass within the cart path ribbon when placing clumps. The grass shader has no path mask. Also check the caddie’s raised hand beside the bag in the standing pose.
+
+The tee, gallery and approach were compared against 5bface4 on Godot 4.7.2 Compatibility at quality 0. The tournament bag, golfer, tee markers, cloud shapes and course shading load through existing paths. Check Forward+ and laptop GPU frame times before release.
+
+## Matte finishes | runtime handoff for Claude
+
+Godot replaces the golfer's imported finishes in `scripts/golfer_model.gd`. The baked colour and seam shading survive. The bright stripe on the shoe and the white trouser edges come from the replacement materials. These values were tested on a separate Godot instance under the same light. They are pending integration in `material_for`. Leave absent zero parameters at their defaults.
+
+Surface | roughness_base | specular_amount | rim_amount | clearcoat_amount | shine_amount
+---|---:|---:|---:|---:|---:
+Skin | 0.73 | 0.17 | 0.012 | 0 | 0.05
+Hair | 0.77 | 0.17 | 0.018 | 0 | 0
+Eyes | 0.27 | 0.38 | 0 | 0.12 | 0
+Shirt | 0.94 | 0.105 | 0.015 | 0 | 0
+Trousers | 0.93 | 0.095 | 0.012 | 0 | 0
+Cap | 0.92 | 0.12 | 0.014 | 0 | 0
+Shoes | 0.8 | 0.15 | 0 | 0 | 0
+Belt | 0.76 | 0.16 | 0 | 0 | 0
+Glove | 0.84 | 0.14 | 0.01 | 0 | 0
+Metal | 0.52 | 0.36 | 0 | 0 | 0
+
+For TeeMarker paint in `scripts/props.gd`, disable clearcoat and use roughness 0.76 and metallic_specular 0.16. Include roughness and specular in the paint cache key so other props with the same colour retain their finish. Check the white marker under the noon sun. Its paint still clips in the test and may need a darker base colour.
+
+## Round 16 integration (Claude)
+
+Wired in from art/matte-finishes (f5ab514, which includes art/club-championship):
+
+- `scripts/golfer_model.gd`: the matte table above is in `MATTE`, applied in `material_for`. Zero values are skipped where the surface has no such parameter, so absent ones keep their defaults.
+- `scripts/props.gd`: TeeMarker paint has no clearcoat, roughness 0.76, metallic_specular 0.16, and the paint cache key includes roughness and specular. A marker colour brighter than 0.85 luminance is darkened by 12% so the white marker no longer clips at noon.
+- Cart path grass: `HoleWorld.clear_grass_along()` removes procedural grass clumps within 1.85 m of the path centre line (ribbon half width 1.25 m plus 0.6 m). `CourseFurniture` calls it once the path is laid. No shader change.
+- `shaders/foliage.gdshader`: the canopy core leaf lookups are skipped once `detail_fade` reaches 0, which gives the same image. The fade distances are now the uniform `core_detail` (default 52 to 155 m, unchanged). The laptop renderer sets it to 25 to 70 m. Astra's crown shading cost about 10% in the laptop frame-time test; after this change it costs about 5% compared with round 15.
+
+Still open for art:
+
+- The coloured squares (red, blue, purple, black) in far tree lines on Forward+ Ultra are still there in this branch. The cause is a NaN normal reaching screen-space lighting. A candidate fix is on the unmerged branch round15-art-wip; it was not merged.
+- BentFescue and FieldDaisy are not placed yet. The procedural clumps stay in use.
