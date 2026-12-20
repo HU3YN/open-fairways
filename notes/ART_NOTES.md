@@ -80,3 +80,11 @@ Still open for art:
 The existing oak and shrub paths load the revised near and far models. Keep the same foliage material and leaf texture. The shader bends the upper crown slightly per instance. Ground positions and collision shapes stay unchanged.
 
 Godot 4.7.2 Compatibility at quality 0 showed a flat, pale skyline on Sunstone Canyon hole 1. Claude can assign a dedicated material in `scripts/landscape.gd` at `_build_far_hills()`. The two hill rings currently use a vertex-colour StandardMaterial3D, so the terrain shader cannot add relief there. Preserve the existing distance fog and use the ring vertex colours as the base for darker eroded gullies and warmer exposed ridges.
+
+## Highlands
+
+The sky draws three distant ridges behind the existing hill meshes. Only the visible sky changes. The ambient cubemap stays as before. On the four current courses the rough colour ratio distinguishes the cool alpine, parkland, coastal and dry palettes. This is independent of the time of day. If those colours change or another course is added, Claude should pass the course kind to the sky shader explicitly from WorldEnv. The generated ranges have no collision or near-field parallax.
+
+The near grass fan uses HoleWorld._grass_clump's unindexed nine-corner layout and constant U. Keep the four-segment fescue's upward normals distinct. Revisit the width calculation if the mesh becomes indexed. The fan collapses to the existing stalk by 24 m, before the distance batches switch. The turf root sample fades away by 14 m.
+
+Check hardware frame times and the Forward+ colour response before release. Compatibility captures here use software rendering.

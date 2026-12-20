@@ -43,7 +43,7 @@ void fragment() {
 	if (h <= 0.002) {
 		discard;
 	}
-	vec2 uv = d.xz / (h + 0.08) * 0.11;
+	vec2 uv = d.xz / (h + 0.17) * 0.093;
 	vec2 off = TIME * drift;
 	float c = density(uv, off);
 	float edge = 1.0 - cloud_cover;
@@ -52,29 +52,29 @@ void fragment() {
 	float tufts = texture(cloud_noise, curls + c * 0.42).r - 0.5;
 	float strands = texture(cloud_noise, curls * vec2(1.85, 3.7) + tufts * 0.3).r - 0.5;
 	c += (0.16 * tufts + 0.068 * strands) * smoothstep(0.03, 0.23, h);
-	float cm = smoothstep(edge + 0.014, edge + 0.155, c);
-	cm *= smoothstep(0.0, 0.12, h);
+	// Higher fragments of the same cloud bank swell above its flatter base.
+	// Use the projected sun offset to put the grey underside on the lee side.
+	vec2 light_uv = sun_dir.xz / max(length(sun_dir.xz), 0.001);
+	float crown = texture(cloud_noise, uv * 1.19 - off + light_uv * 0.018).r;
+	float pile = smoothstep(0.38, 0.68, crown) * smoothstep(0.33, 0.59, c);
+	float shape = c + pile * 0.124 - 0.037;
+	float cm = smoothstep(edge - 0.024, edge + 0.123, shape);
+	// Leave clear air between the distant range and the cloud base.
+	cm *= smoothstep(0.15, 0.30, h);
 	if (cm < 0.003) {
 		discard;
 	}
-	float thick = smoothstep(edge, edge + 0.5, c);
 	float sd = max(dot(d, sun_dir), 0.0);
-	vec3 lit = cloud_tint * (1.05 + 0.6 * pow(sd, 4.0));
-	vec3 shade = mix(horizon_col, cloud_shade, 0.6);
-	float shading = thick * 0.55;
-	vec3 extra = vec3(0.0);
+	float sunward = texture(cloud_noise, uv - off + light_uv * 0.046).r;
+	float shade = smoothstep(-0.14, 0.16, sunward - shape);
 	if (detail > 0) {
-		// Self-shading: look a little way toward the sun across the layer.
-		// If the cloud is thicker there, this part is in its shadow.
-		vec2 to_sun = sun_dir.xz / max(length(sun_dir.xz), 0.001);
-		float c2 = density(uv + to_sun * 0.035, off);
-		float occl = smoothstep(-0.02, 0.12, c2 - c);
-		shading = clamp(shading + occl * 0.28 - (1.0 - occl) * 0.08, 0.0, 0.85);
-		// Silver lining: thin edges glow when the sun is just behind them.
-		float rim = (1.0 - thick) * cm;
-		extra = sun_col * rim * (pow(sd, 12.0) * 1.6 + pow(sd, 3.0) * 0.25);
+		shade = mix(shade, smoothstep(-0.115, 0.12, density(uv + light_uv * 0.021, off) - shape), 0.48);
 	}
-	vec3 ccol = mix(lit, shade, shading) + extra;
-	ALBEDO = ccol * exposure;
-	ALPHA = cm * 0.92;
+	float thick = smoothstep(edge, edge + 0.245, shape);
+	float shadow = clamp(0.56 * shade + 0.64 * thick - 0.34 * pile + 0.07 * strands, 0.0, 1.0);
+	vec3 underside = mix(cloud_shade, horizon_col, 0.18) * vec3(0.78, 0.83, 0.89);
+	vec3 ccol = mix(cloud_tint * 1.08, underside, shadow);
+	ccol += sun_col * (1.0 - thick) * (0.075 + pow(sd, 9.0) * 1.4);
+	ALBEDO = mix(horizon_col, ccol, smoothstep(0.10, 0.34, h)) * exposure;
+	ALPHA = cm * 0.97;
 }

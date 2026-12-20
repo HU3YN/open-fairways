@@ -349,9 +349,9 @@ void fragment() {
 	// variation, but separate shaded long grass from the clipped surfaces.
 	float turf = aw[0] + aw[1] + aw[2] + aw[3];
 	vec3 dye = aw[0] * vec3(0.736, 0.835, 1.19)
-		+ aw[1] * vec3(0.595, 0.702, 1.10)
+		+ aw[1] * vec3(0.619, 0.688, 1.19)
 		+ aw[2] * vec3(0.57, 0.68, 1.06)
-		+ aw[3] * vec3(0.616, 0.671, 1.07);
+		+ aw[3] * vec3(0.577, 0.632, 1.13);
 	dye += aw[4] * vec3(1.08, 1.065, 1.01) + vec3(aw[5] + aw[6]);
 	// In Forward+ the surface colour is linear, so apply the equivalent
 	// reflectance ratio there. Preserve the course's sand and rock masks.
@@ -360,7 +360,7 @@ void fragment() {
 	// Irrigated turf stays cooler than the perimeter. Blend broad
 	// drainage patterns with finer patches of dry, seeded rough.
 	float stress = smoothstep(0.43, 0.69, 0.53 * n_big + 0.32 * n_mid + 0.15 * tuss);
-	vec3 straw = mix(vec3(0.92, 0.98, 1.01), vec3(1.32, 1.10, 0.84), stress);
+	vec3 straw = mix(vec3(0.92, 0.98, 1.01), vec3(1.24, 1.07, 0.89), stress);
 	col *= mix(vec3(1.0), OUTPUT_IS_SRGB ? straw : straw * straw,
 		aw[3] + 0.32 * aw[2] + 0.12 * aw[1]);
 
@@ -420,6 +420,14 @@ void fragment() {
 			vec3 tavg = textureLod(art_albedo, vec3(0.5, 0.5, float(i)), 12.0).rgb;
 			// Mostly brightness (keeps the course's colour saturated), a
 			// little of the texture's own colour variation.
+			// In the rough, offset the tips against a darker underlayer at
+			// low viewing angles. Reuse the albedo for coverage on laptops.
+			if (i == 3 && dist_cam < 14.0) {
+				vec2 offset = view_dir.xz * 0.037 * tile;
+				vec3 roots = textureGrad(art_albedo, vec3(uv + offset, 3.0), ux, uy).rgb;
+				float gap = 1.0 - smoothstep(0.54, 1.16, t.g / max(tavg.g, 0.01));
+				t = mix(t, 0.67 * roots, gap * (1.0 - smoothstep(5.0, 14.0, dist_cam)) * 0.64);
+			}
 			vec3 ratio = t / max(tavg, vec3(0.01));
 			float lr = dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(tavg, vec3(0.3, 0.59, 0.11)), 0.01);
 			det += aw[i] * mix(vec3(1.0), clamp(mix(vec3(lr), ratio, 0.3), vec3(0.35), vec3(2.0)), art_strength[i] * (i < 4 ? 0.89 : 1.0));

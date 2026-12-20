@@ -99,3 +99,7 @@ Course naturalism — original RidgeOak and Myrtle geometry, secondary
 branches and leaf sprays. Vertex occlusion baked in Blender 4.3.2.
 Uses the existing Open Fairways procedural leaf and terrain textures.
 Turf, bunker and foliage shader changes are original project work.
+
+Highlands — original procedural ridgelines, strata, cloud shading,
+turf depth and grass fans by Open Fairways. Uses the project's existing
+generated Perlin noise and turf maps. No external artwork added.
