@@ -859,6 +859,8 @@ func _build_cart_path() -> void:
 	if keep.size() < 12:
 		return
 	path_line = keep
+	# Paving 1.25 m either side; keep blades a little further off its edge.
+	world.clear_grass_along(keep, 1.25 + 0.6)
 	var pmat := _path_material()
 	var piece := PackedVector2Array()
 	for i in keep.size():

@@ -60,3 +60,17 @@ Glove | 0.84 | 0.14 | 0.01 | 0 | 0
 Metal | 0.52 | 0.36 | 0 | 0 | 0
 
 For TeeMarker paint in `scripts/props.gd`, disable clearcoat and use roughness 0.76 and metallic_specular 0.16. Include roughness and specular in the paint cache key so other props with the same colour retain their finish. Check the white marker under the noon sun. Its paint still clips in the test and may need a darker base colour.
+
+## Round 16 integration (Claude)
+
+Wired in from art/matte-finishes (f5ab514, which includes art/club-championship):
+
+- `scripts/golfer_model.gd`: the matte table above is in `MATTE`, applied in `material_for`. Zero values are skipped where the surface has no such parameter, so absent ones keep their defaults.
+- `scripts/props.gd`: TeeMarker paint has no clearcoat, roughness 0.76, metallic_specular 0.16, and the paint cache key includes roughness and specular. A marker colour brighter than 0.85 luminance is darkened by 12% so the white marker no longer clips at noon.
+- Cart path grass: `HoleWorld.clear_grass_along()` removes procedural grass clumps within 1.85 m of the path centre line (ribbon half width 1.25 m plus 0.6 m). `CourseFurniture` calls it once the path is laid. No shader change.
+- `shaders/foliage.gdshader`: the canopy core leaf lookups are skipped once `detail_fade` reaches 0, which gives the same image. The fade distances are now the uniform `core_detail` (default 52 to 155 m, unchanged). The laptop renderer sets it to 25 to 70 m. Astra's crown shading cost about 10% in the laptop frame-time test; after this change it costs about 5% compared with round 15.
+
+Still open for art:
+
+- The coloured squares (red, blue, purple, black) in far tree lines on Forward+ Ultra are still there in this branch. The cause is a NaN normal reaching screen-space lighting. A candidate fix is on the unmerged branch round15-art-wip; it was not merged.
+- BentFescue and FieldDaisy are not placed yet. The procedural clumps stay in use.

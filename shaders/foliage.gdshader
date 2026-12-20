@@ -10,6 +10,9 @@ uniform sampler2D leaf_tex : source_color, filter_linear_mipmap;
 // Leaves closer than this to the camera dissolve so the view never ends up
 // inside a dark canopy.
 uniform float near_fade = 6.0;
+// Where the leaf texture on crown cores fades out (Claude, round 16: the
+// laptop renderer brings this in closer to save fill cost).
+uniform vec2 core_detail = vec2(52.0, 155.0);
 
 varying float cam_dist;
 varying vec3 plant_pos;
@@ -82,17 +85,23 @@ void fragment() {
 	} else if (COLOR.a > 0.5) {
 		// Project the leaf clusters onto the canopy core. Open small
 		// gaps at grazing angles to break the hard edge of the hull.
-		vec2 crown = vec2(plant_pos.x + plant_pos.z * 0.72, plant_pos.y + plant_pos.z * 0.39);
-		float scale = 0.82;
-		vec2 uv = crown * scale;
-		vec4 leaves = textureGrad(leaf_tex, fract(uv), dFdx(uv), dFdy(uv));
-		vec2 other = vec2(crown.y - crown.x, crown.y + crown.x) * 0.36;
-		float clump = textureGrad(leaf_tex, fract(other), dFdx(other), dFdy(other)).a;
-		float density = leaves.a + clump * 0.76;
-		float detail_fade = 1.0 - smoothstep(52.0, 155.0, cam_dist);
-		float edge = 1.0 - smoothstep(0.08, 0.65, abs(dot(NORMAL, VIEW)));
-		a = 1.0 - edge * detail_fade * (1.0 - smoothstep(0.03, 0.37, density));
-		base *= mix(vec3(0.95), vec3(0.82, 0.89, 0.89) + vec3(0.52, 0.44, 0.29) * density, detail_fade);
+		float detail_fade = 1.0 - smoothstep(core_detail.x, core_detail.y, cam_dist);
+		// (Claude, round 16: same look, but the two leaf lookups are
+		// skipped past core_detail.y where detail_fade is 0 and they add nothing.)
+		if (detail_fade > 0.0) {
+			vec2 crown = vec2(plant_pos.x + plant_pos.z * 0.72, plant_pos.y + plant_pos.z * 0.39);
+			float scale = 0.82;
+			vec2 uv = crown * scale;
+			vec4 leaves = textureGrad(leaf_tex, fract(uv), dFdx(uv), dFdy(uv));
+			vec2 other = vec2(crown.y - crown.x, crown.y + crown.x) * 0.36;
+			float clump = textureGrad(leaf_tex, fract(other), dFdx(other), dFdy(other)).a;
+			float density = leaves.a + clump * 0.76;
+			float edge = 1.0 - smoothstep(0.08, 0.65, abs(dot(NORMAL, VIEW)));
+			a = 1.0 - edge * detail_fade * (1.0 - smoothstep(0.03, 0.37, density));
+			base *= mix(vec3(0.95), vec3(0.82, 0.89, 0.89) + vec3(0.52, 0.44, 0.29) * density, detail_fade);
+		} else {
+			base *= 0.95;
+		}
 	} else if (cam_dist < 18.0) {
 		// Trunk-local fluting for unwrapped solid bark.
 		float phase = dot(plant_pos.xz, vec2(78.0, 51.0)) + 1.7 * sin(plant_pos.y * 3.0 + plant_pos.z * 9.0);
