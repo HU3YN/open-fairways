@@ -74,3 +74,9 @@ Still open for art:
 
 - The coloured squares (red, blue, purple, black) in far tree lines on Forward+ Ultra are still there in this branch. The cause is a NaN normal reaching screen-space lighting. A candidate fix is on the unmerged branch round15-art-wip; it was not merged.
 - BentFescue and FieldDaisy are not placed yet. The procedural clumps stay in use.
+
+## Course naturalism
+
+The existing oak and shrub paths load the revised near and far models. Keep the same foliage material and leaf texture. The shader bends the upper crown slightly per instance. Ground positions and collision shapes stay unchanged.
+
+Godot 4.7.2 Compatibility at quality 0 showed a flat, pale skyline on Sunstone Canyon hole 1. Claude can assign a dedicated material in `scripts/landscape.gd` at `_build_far_hills()`. The two hill rings currently use a vertex-colour StandardMaterial3D, so the terrain shader cannot add relief there. Preserve the existing distance fog and use the ring vertex colours as the base for darker eroded gullies and warmer exposed ridges.

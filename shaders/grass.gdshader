@@ -38,7 +38,7 @@ void vertex() {
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
 	// Far away, shrink the clump and sink it under the ground so it vanishes.
 	VERTEX.xz *= mix(0.3, 1.0, keep);
-	VERTEX.y = VERTEX.y * mix(0.60, 1.0, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
+	VERTEX.y = VERTEX.y * mix(0.52, 0.81, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8));
 }
 
@@ -54,11 +54,11 @@ void fragment() {
 	// Folded blades have width UVs. Legacy clumps use a constant 0.5.
 	c *= 1.0 - 0.16 * abs(2.0 * UV.x - 1.0);
 	c *= cloud_light(gwpos);
-	ALBEDO = c * vec3(0.88, 0.86, 1.06);
+	ALBEDO = c * vec3(0.79, 0.78, 0.94);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.11;
 	// Thin blades glow when the sun is behind them.
-	BACKLIGHT = c * 0.65;
+	BACKLIGHT = c * 0.31;
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}

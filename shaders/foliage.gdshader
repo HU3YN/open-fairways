@@ -41,9 +41,16 @@ void vertex() {
 			VERTEX += NORMAL * (sin(phase) * 0.22 - 0.13) * amplitude;
 		}
 		float tint = sin(dot(MODEL_MATRIX[3].xz, vec2(0.971, 0.367)));
-		COLOR.rgb *= mix(vec3(0.73, 0.93, 1.13), vec3(1.21, 1.08, 0.86), tint * 0.5 + 0.5);
+		COLOR.rgb *= mix(vec3(0.72, 0.89, 1.04), vec3(1.15, 1.02, 0.78), tint * 0.5 + 0.5);
 		COLOR.rgb *= 1.0 + 0.12 * sin(phase);
 	}
+	// Break up repeated crowns. Keep the trunk fixed and ease the
+	// displacement in above the lower limbs, matching both LODs.
+	vec2 seed = MODEL_MATRIX[3].xz;
+	vec2 lean = sin(vec2(dot(seed, vec2(0.33, 0.72)), dot(seed, vec2(0.57, -0.23))));
+	float crown_height = max(0.0, VERTEX.y - 1.6);
+	VERTEX.xz += lean * (0.084 * crown_height);
+	VERTEX.y += 0.067 * dot(lean, VERTEX.xz) * smoothstep(0.0, 2.0, crown_height);
 	float hfac = max(VERTEX.y, 0.0);
 	float ph = wp.x * 0.21 + wp.z * 0.17;
 	float sway = sin(TIME * 1.3 + ph) * 0.6 + sin(TIME * 2.7 + ph * 2.1) * 0.25;
@@ -90,7 +97,7 @@ void fragment() {
 		// skipped past core_detail.y where detail_fade is 0 and they add nothing.)
 		if (detail_fade > 0.0) {
 			vec2 crown = vec2(plant_pos.x + plant_pos.z * 0.72, plant_pos.y + plant_pos.z * 0.39);
-			float scale = 0.82;
+			float scale = 1.16;
 			vec2 uv = crown * scale;
 			vec4 leaves = textureGrad(leaf_tex, fract(uv), dFdx(uv), dFdy(uv));
 			vec2 other = vec2(crown.y - crown.x, crown.y + crown.x) * 0.36;
@@ -118,5 +125,5 @@ void fragment() {
 	ALBEDO = base * cloud_light(fwpos);
 	ROUGHNESS = mix(0.95, 0.88, COLOR.a);
 	SPECULAR = mix(0.09, 0.14, COLOR.a);
-	BACKLIGHT = base * 0.55 * COLOR.a;
+	BACKLIGHT = base * 0.36 * COLOR.a;
 }
