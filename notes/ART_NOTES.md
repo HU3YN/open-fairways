@@ -88,3 +88,17 @@ The sky draws three distant ridges behind the existing hill meshes. Only the vis
 The near grass fan uses HoleWorld._grass_clump's unindexed nine-corner layout and constant U. Keep the four-segment fescue's upward normals distinct. Revisit the width calculation if the mesh becomes indexed. The fan collapses to the existing stalk by 24 m, before the distance batches switch. The turf root sample fades away by 14 m.
 
 Check hardware frame times and the Forward+ colour response before release. Compatibility captures here use software rendering.
+
+### Nearer hill material for Claude
+
+The pale band below the new skyline comes from the existing hill rings. For the optional second step, replace the StandardMaterial3D setup in `Landscape._build_far_hills()` with the following. Keep the current mesh, material_override assignment and shadow flags. The shader includes distance haze so it disables the second fog pass on these two rings only.
+
+```gdscript
+var mat := ShaderMaterial.new()
+mat.shader = load("res://shaders/foothills.gdshader")
+mat.set_shader_parameter("land_noise", Textures.noise_tex)
+mat.set_shader_parameter("haze", theme["fog"])
+mat.set_shader_parameter("dry", kind == "desert")
+```
+
+Update the haze colour when switching time of day if the active fog colour differs from the theme default. The coastal sky skips the extra mountain layer to preserve the open sea.

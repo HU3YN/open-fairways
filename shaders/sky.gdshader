@@ -52,6 +52,7 @@ vec3 mountains(vec3 ray, vec3 sky_col, vec3 sun) {
 	float arid = smoothstep(0.79, 0.85, ratio);
 	float alpine = 1.0 - smoothstep(0.571, 0.60, ratio);
 	float coast = smoothstep(0.66, 0.70, ratio) * (1.0 - arid);
+	if (coast > 0.99) { return sky_col; }
 	float height_scale = 1.0 + 0.32 * arid + 0.24 * alpine - 0.94 * coast;
 	// Wide saddles interrupt the ridgeline between groups of peaks.
 	float saddle = dot(az, vec2(0.87, 0.49));
