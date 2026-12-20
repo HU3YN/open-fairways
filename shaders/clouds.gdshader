@@ -2,8 +2,8 @@
 // (atmosphere.gd), so it can move: the clouds drift with the wind, in the
 // same direction as their shadows on the ground. Hills and trees in front
 // hide it through the depth test.
-// Same noise, cover and colours as the clouds sky.gdshader puts in the
-// (still) radiance cubemap, so lighting and reflections still match.
+// Keep the broad density, cover and palette of the sky. Shape only
+// the visible dome with smaller wisps around the large cloud masses.
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled, shadows_disabled;
 
@@ -47,7 +47,12 @@ void fragment() {
 	vec2 off = TIME * drift;
 	float c = density(uv, off);
 	float edge = 1.0 - cloud_cover;
-	float cm = smoothstep(edge, edge + 0.22, c);
+	// Wind stretches the smaller curls. Fade high frequencies at the horizon.
+	vec2 curls = (uv - off * 1.62) * vec2(13.2, 19.0);
+	float tufts = texture(cloud_noise, curls + c * 0.42).r - 0.5;
+	float strands = texture(cloud_noise, curls * vec2(1.85, 3.7) + tufts * 0.3).r - 0.5;
+	c += (0.16 * tufts + 0.068 * strands) * smoothstep(0.03, 0.23, h);
+	float cm = smoothstep(edge + 0.014, edge + 0.155, c);
 	cm *= smoothstep(0.0, 0.12, h);
 	if (cm < 0.003) {
 		discard;

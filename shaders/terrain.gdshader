@@ -195,7 +195,14 @@ void fragment() {
 	if (waste_on) {
 		float wt = waste_threshold(p);
 		float wm = smoothstep(wt - 1.5, wt + 1.5, fw) * smoothstep(10.0, 13.0, gd) * smoothstep(6.0, 9.0, td);
-		vec3 wc = waste_col * (0.9 + 0.18 * n_mid + 0.1 * (n_fine - 0.5));
+		// Dry washes collect darker gravel in branching streaks. Keep
+		// the raked bunkers distinct from the iron-rich waste ground.
+		float wash = abs(2.0 * n_mid - 1.0 + 0.19 * (tuss - 0.5));
+		float gravel = 1.0 - smoothstep(0.02, 0.42, wash);
+		vec3 oxide = mix(vec3(0.89, 0.81, 0.75), vec3(0.68, 0.49, 0.38),
+			0.18 * gravel + 0.82 * smoothstep(0.21, 0.72, n_big));
+		vec3 wc = waste_col * (OUTPUT_IS_SRGB ? oxide : oxide * oxide);
+		wc *= 0.91 + 0.145 * (n_fine - 0.5) + 0.12 * (n_tiny - 0.5);
 		// Scattered dry tufts on the sand.
 		wc = mix(wc, rough2_col * 0.8, smoothstep(0.62, 0.7, n_fine) * 0.6);
 		col = mix(col, wc, wm);
@@ -327,6 +334,41 @@ void fragment() {
 	float wet_beach = 1.0 - smoothstep(-0.2, 0.5, wpos.y);
 	col = mix(col, col * 0.55, wet_beach);
 
+	// Colour comes from the cut and the cultivar. Keep the local course
+	// variation, but separate shaded long grass from the clipped surfaces.
+	float turf = aw[0] + aw[1] + aw[2] + aw[3];
+	vec3 dye = aw[0] * vec3(0.86, 0.923, 1.31)
+		+ aw[1] * vec3(0.775, 0.823, 1.22)
+		+ aw[2] * vec3(0.65, 0.76, 1.18)
+		+ aw[3] * vec3(0.66, 0.70, 1.02);
+	dye += aw[4] * vec3(1.08, 1.065, 1.01) + vec3(aw[5] + aw[6]);
+	// In Forward+ the surface colour is linear, so apply the equivalent
+	// reflectance ratio there. Preserve the course's sand and rock masks.
+	col *= OUTPUT_IS_SRGB ? dye : dye * dye;
+
+	// A reel mower makes overlapping passes. The tee is cut diagonally
+	// in two directions, with a narrow clean-up lap around its apron.
+	vec2 along = vec2(dot(p - tee_box.xy, sperp), dot(p - tee_box.xy, sdir));
+	vec2 row = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * along;
+	vec2 pitch = row / 1.48 + 0.016 * (n_fine - 0.5);
+	vec2 footprint = max(fwidth(pitch), vec2(0.012));
+	vec2 blade = sin(pitch * 3.14159265);
+	vec2 cut = smoothstep(-3.0 * footprint, 3.0 * footprint, blade) * 2.0 - 1.0;
+	cut *= 1.0 - smoothstep(vec2(0.22), vec2(0.80), footprint);
+	float lap = smoothstep(0.34, 0.41, -td);
+	float weave = dot(cut, vec2(0.089, 0.054));
+	float roller = 1.0 - smoothstep(0.008, 0.022 + footprint.x, abs(fract(pitch.x) - 0.5));
+	roller *= 1.0 - smoothstep(0.025, 0.13, footprint.x);
+	float cut_lay = tm * mix(-0.105, weave - roller * 0.052, lap);
+	cut_lay += (1.0 - tm) * fm * (1.0 - frm) * stripe * stripe_fade * 0.014;
+	cut_lay += gm * gstripe * cleanup * 0.048;
+	cut_lay -= (1.0 - smoothstep(0.0, 0.16, abs(gd - fringe_w))) * 0.12;
+	// Irregular tufts at three scales keep the surface legible beyond
+	// the distance where the individual blades average into a single mip.
+	float nap = (n_tiny - 0.5) * 0.22 + (n_fine - 0.5) * 0.17 + (tuss - 0.5) * 0.19;
+	float variation = mix(0.66, 1.13, rough_amt) * (1.0 - 0.55 * gm);
+	col *= 1.0 + turf * (cut_lay + nap * variation) * (OUTPUT_IS_SRGB ? 1.0 : 1.65);
+
 	// Art textures: each ground type's own grass blades, sand grains or
 	// stone, as a brightness pattern around its average colour, so the
 	// course's colours, stripes and patches stay as they are.
@@ -341,9 +383,12 @@ void fragment() {
 		float wsum = 0.0;
 		for (int i = 0; i < 7; i++) {
 			if (aw[i] < 0.02) continue;
-			vec2 uv = p * art_scale[i];
-			vec2 ux = dpx * art_scale[i];
-			vec2 uy = dpy * art_scale[i];
+			// Stretch the turf's native microtexture to keep blade clusters
+			// visible at address. Offset the repeat with broad ground noise.
+			float tile = art_scale[i] * (i < 4 ? 0.54 : 1.0);
+			vec2 uv = (p + vec2(n_mid, n_big) * 0.34) * tile;
+			vec2 ux = dpx * tile;
+			vec2 uy = dpy * tile;
 			if (i == 6) {
 				// Cliffs: wrap round the face (horizontal by x+z, vertical by height).
 				uv = vec2(p.x + p.y, -wpos.y) * art_scale[i];
@@ -359,7 +404,7 @@ void fragment() {
 			// little of the texture's own colour variation.
 			vec3 ratio = t / max(tavg, vec3(0.01));
 			float lr = dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(tavg, vec3(0.3, 0.59, 0.11)), 0.01);
-			det += aw[i] * mix(vec3(1.0), clamp(mix(vec3(lr), ratio, 0.3), vec3(0.35), vec3(2.0)), art_strength[i]);
+			det += aw[i] * mix(vec3(1.0), clamp(mix(vec3(lr), ratio, 0.3), vec3(0.35), vec3(2.0)), art_strength[i] * (i < 4 ? 1.18 : 1.0));
 			if (!art_lite) {
 				nsum += aw[i] * textureGrad(art_normal, vec3(uv, float(i)), ux, uy).rgb;
 				rsum += aw[i] * textureGrad(art_rough, vec3(uv, float(i)), ux, uy).r;
@@ -412,8 +457,8 @@ void fragment() {
 	EMISSION = emission;
 	// Greens are cut very short and catch a soft sheen; sand and rough
 	// stay matte.
-	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.78, gm);
-	SPECULAR = mix(0.18, 0.24, gm);
+	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.88, gm);
+	SPECULAR = mix(0.085, 0.12, gm);
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)
 	vec3 nm = vec3(0.5, 0.5, 1.0);
