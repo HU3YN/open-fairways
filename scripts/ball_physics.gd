@@ -69,6 +69,8 @@ var _dry_k := 0
 var step_dt := DT                  # previews may use a coarser step
 var events: Array = []            # [{type, pos, surface}] for sounds and messages
 var plugged := false              # round 19: came to rest buried in a bunker
+var _cup_touch := false           # round 22: already lipped or hopped on this pass of the cup
+var _lip_pending := {}            # round 22: a lip that becomes a "lip" event if the ball comes back out
 var _surf_cache_pos := Vector2(1e9, 1e9)
 
 
@@ -91,6 +93,8 @@ func ground(p: Vector3) -> float:
 func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backspin_rpm: float, side_spin_rpm: float) -> void:
 	pos = from
 	start_pos = from
+	_cup_touch = false
+	_lip_pending = {}
 	var a := deg_to_rad(launch_deg)
 	var d3 := Vector3(dir.x, 0.0, dir.y)
 	vel = d3 * cos(a) * speed + Vector3.UP * sin(a) * speed
@@ -348,16 +352,45 @@ func _check_cup() -> void:
 	var d := Vector2(pos.x - layout.pin.x, pos.z - layout.pin.y)
 	var r := d.length()
 	if r > HoleLayout.CUP_RADIUS + 0.004:
+		if r > HoleLayout.CUP_RADIUS + 0.03:
+			_cup_touch = false
+			# It caught the rim and came back out: now it's a lip-out.
+			if not _lip_pending.is_empty():
+				events.append(_lip_pending)
+				_lip_pending = {}
 		return
 	var speed := Vector2(vel.x, vel.z).length()
-	if speed < 1.55:
+	# Round 22: a ball dead centre drops at up to 1.55 m/s; one that only
+	# catches the edge has to be dying to fall in. Anything quicker over
+	# the edge lips out, and quicker through the middle hops the hole.
+	var c := clampf(r / HoleLayout.CUP_RADIUS, 0.0, 1.0)
+	var v_max := 1.55 * (0.45 + 0.55 * sqrt(maxf(0.0, 1.0 - c * c)))
+	if speed < v_max:
 		state = State.HOLED
 		pos = Vector3(layout.pin.x, terrain.height(layout.pin.x, layout.pin.y) - 0.07, layout.pin.y)
 		vel = Vector3.ZERO
+		_lip_pending = {}    # it rattled in: the cup sound says it all
 		events.append({"type": "holed", "pos": pos})
-	elif r < HoleLayout.CUP_RADIUS * 0.6:
+	elif c < 0.6:
 		# Too fast: it hops the hole and slows down a little.
 		vel *= 0.8
+		if not _cup_touch:
+			_cup_touch = true
+			_lip_pending = {"type": "lip", "pos": pos, "hop": true, "speed": speed}
+	elif not _cup_touch:
+		# Lip-out: the rim grabs the ball, swings it round and throws it
+		# off at an angle, a little slower. Faster balls bend less.
+		_cup_touch = true
+		var h := Vector2(vel.x, vel.z)
+		var n := d / maxf(r, 0.001)
+		var turn := deg_to_rad(lerpf(42.0, 12.0, clampf((speed - v_max) / 1.5, 0.0, 1.0)) * c)
+		var side := signf(h.x * n.y - h.y * n.x)
+		var h2 := h.rotated(-side * turn) * 0.72
+		if h2.dot(n) < h.dot(n) * 0.72:
+			h2 = h.rotated(side * turn) * 0.72
+		vel.x = h2.x
+		vel.z = h2.y
+		_lip_pending = {"type": "lip", "pos": pos, "hop": false, "speed": speed}
 
 
 ## Quick simulation without trees or wind, used for the aiming preview.

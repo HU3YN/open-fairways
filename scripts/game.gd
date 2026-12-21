@@ -477,6 +477,8 @@ func _set_state(s: S) -> void:
 	state = s
 	state_t = 0.0
 	_skip_at = -1.0
+	if s != S.FLIGHT and sfx:
+		sfx.set_roll(0.0)
 
 
 func _process(dt: float) -> void:
@@ -826,6 +828,7 @@ func _on_impact() -> void:
 	hud.hide_shot_stats()
 	_caddy_token += 1
 	_show_caddy("")
+	_lipped = false
 	if champ:
 		bcast.hide_lower_third()
 		if strokes == 1 and lie == HoleLayout.Surf.TEE:
@@ -878,6 +881,7 @@ func _flight_update(dt: float) -> void:
 	if autoplay and not human_pace:
 		mult = 4.0
 	ball.step(dt * mult)
+	_update_roll_sound()
 	cam.ball = ball.pos
 	cam.ball_vel = ball.vel
 	if ball.state == BallPhysics.State.FLYING:
@@ -896,6 +900,29 @@ func _flight_update(dt: float) -> void:
 		_on_ball_stopped()
 
 
+## Round 22: the ball rolling. Louder and a touch higher the faster it
+## goes; clearest on the green, softer on the fairway, silent in the rough.
+var _lipped := false
+
+
+func _update_roll_sound() -> void:
+	if ball.state != BallPhysics.State.ROLLING:
+		sfx.set_roll(0.0, 1.0)
+		return
+	var sp := Vector3(ball.vel.x, 0.0, ball.vel.z).length()
+	var k := 0.0
+	match ball.surface:
+		HoleLayout.Surf.GREEN:
+			k = 1.0
+		HoleLayout.Surf.FRINGE, HoleLayout.Surf.COLLECTION:
+			k = 0.75
+		HoleLayout.Surf.FAIRWAY, HoleLayout.Surf.TEE, HoleLayout.Surf.FIRST_CUT:
+			k = 0.55
+		HoleLayout.Surf.WASTE:
+			k = 0.8
+	sfx.set_roll(k * clampf(sp / 3.0, 0.0, 1.0), 0.85 + clampf(sp / 6.0, 0.0, 0.35))
+
+
 func _handle_events() -> void:
 	for e in ball.events:
 		match e["type"]:
@@ -907,6 +934,8 @@ func _handle_events() -> void:
 					var v := clampf(-24.0 + sp * 1.2, -24.0, -4.0)
 					if s == HoleLayout.Surf.SAND:
 						sfx.play("land_sand", v)
+					elif s == HoleLayout.Surf.WASTE:
+						sfx.play("land_hard", v + 2.0)
 					elif s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
 						sfx.play("land_green", v)
 					else:
@@ -919,6 +948,11 @@ func _handle_events() -> void:
 				cam.water_y = wp.y
 			"holed":
 				sfx.play("cup", -2)
+			"lip":
+				# Round 22: the rim catches it (or it hops a too-fast putt).
+				var ls: float = e["speed"]
+				sfx.play("lip", clampf(-12.0 + ls * 3.0, -12.0, -2.0), 0.95 if e.get("hop", false) else 1.0)
+				_lipped = true
 	ball.events.clear()
 
 
@@ -952,9 +986,12 @@ func _on_ball_stopped() -> void:
 			var carry := Vector2(ball.carry_point.x - shot_from.x, ball.carry_point.z - shot_from.z).length()
 			var total := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length()
 			var sub := dist_txt
+			var head: String = HoleLayout.SURF_NAMES[s]
+			if _lipped and d < 3.0:
+				head = "Lipped out"
 			if club != Clubs.PUTTER:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
-			hud.toast(HoleLayout.SURF_NAMES[s], sub, Hud.TEXT, 2.4)
+			hud.toast(head, sub, Hud.TEXT, 2.4)
 			round_stats.shot_end(d, s, total, 0, false)
 			if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER:
 				_show_shot_stats(carry, total)

@@ -5,7 +5,7 @@ extends Node
 
 const NAMES := ["hit_driver", "hit_iron", "hit_wedge", "hit_putt", "hit_sand", "whoosh",
 	"land_grass", "land_green", "land_sand", "tree_hit", "leaves", "splash", "cup",
-	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick"]
+	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard"]
 
 ## Ambient bird calls for each course kind (WAVs made by tools/make_bird_sounds.py).
 ## A name listed twice is picked twice as often, a cheap way to weight the choice.
@@ -44,6 +44,7 @@ func _ready() -> void:
 	ambience.volume_db = -14.0
 	add_child(ambience)
 	_setup_birds()
+	_setup_roll()
 
 
 func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
@@ -55,6 +56,49 @@ func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
 	p.volume_db = volume_db
 	p.pitch_scale = pitch
 	p.play()
+
+
+## Round 22: one looping player for the ball rolling along the ground.
+## game.gd sets a level (0..1) and pitch every frame; it eases toward them.
+var roll: AudioStreamPlayer
+var _roll_level := 0.0
+var _roll_target := 0.0
+
+
+func _setup_roll() -> void:
+	var s: AudioStreamWAV = load("res://audio/roll.wav")
+	if s == null:
+		return
+	s = s.duplicate()
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_begin = 0
+	s.loop_end = s.data.size() / 2
+	roll = AudioStreamPlayer.new()
+	roll.stream = s
+	roll.volume_db = -80.0
+	add_child(roll)
+
+
+func set_roll(level: float, pitch := 1.0) -> void:
+	_roll_target = 0.0 if muted else clampf(level, 0.0, 1.0)
+	if roll:
+		roll.pitch_scale = lerpf(roll.pitch_scale, pitch, 0.2)
+
+
+func _update_roll(dt: float) -> void:
+	if roll == null:
+		return
+	var target := 0.0 if get_tree().paused else _roll_target
+	# Quick to start (the ball touches down), slower to fade (it slows).
+	var rate := 18.0 if target > _roll_level else 6.0
+	_roll_level = lerpf(_roll_level, target, 1.0 - exp(-rate * dt))
+	if _roll_level < 0.01:
+		if roll.playing:
+			roll.stop()
+		return
+	if not roll.playing:
+		roll.play(randf() * 2.5)
+	roll.volume_db = linear_to_db(_roll_level) - 13.0
 
 
 ## Starts the background for a course kind ("coast", "forest", "desert"): the
@@ -350,6 +394,7 @@ func life_event(n: String, volume_db: float) -> void:
 
 
 func _process(dt: float) -> void:
+	_update_roll(dt)
 	if life_allowed.is_empty():
 		return
 	_update_gust(dt)
