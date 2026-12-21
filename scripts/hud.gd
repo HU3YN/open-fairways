@@ -43,6 +43,7 @@ var toast_title: Label
 var toast_sub: Label
 var toast_t := 0.0
 var hint_label: Label
+var mulligan_btn: Button
 var loading: ColorRect
 var loading_title: Label
 var loading_sub: Label
@@ -323,6 +324,55 @@ func _build_toast() -> void:
 	toast_box.modulate.a = 0.0
 
 
+## Round 21: the caddie's line in free play. The championship has its own
+## (broadcast_hud.gd); this is the same card, built only for free play.
+var caddie_panel: PanelContainer
+var caddie_label: Label
+
+
+func build_caddie_note() -> void:
+	if caddie_panel:
+		return
+	caddie_panel = panel(PANEL_SOFT, 6, 14)
+	caddie_panel.anchor_top = 1.0
+	caddie_panel.anchor_bottom = 1.0
+	caddie_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	caddie_panel.offset_left = 40
+	caddie_panel.offset_right = 40 + 560
+	caddie_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	play_ui.add_child(caddie_panel)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	caddie_panel.add_child(h)
+	var tag := label("CADDY", f_cond, 22, ACCENT)
+	tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	h.add_child(tag)
+	caddie_label = label("", f_med, 20, TEXT)
+	caddie_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	caddie_label.custom_minimum_size = Vector2(470, 0)
+	h.add_child(caddie_label)
+	caddie_panel.visible = false
+	add_focus_item("info", caddie_panel)
+
+
+func set_caddie_note(text: String) -> void:
+	if caddie_panel == null:
+		return
+	caddie_label.text = text
+	caddie_panel.visible = text != ""
+	if caddie_panel.visible:
+		_place_caddie_note()
+
+
+## Sits just above the club card (its height depends on the font).
+func _place_caddie_note() -> void:
+	var club_card := club_name.get_parent().get_parent() as Control
+	if club_card == null:
+		return
+	caddie_panel.offset_bottom = -(get_viewport().get_visible_rect().size.y - club_card.get_global_rect().position.y) - 12.0
+	caddie_panel.offset_top = caddie_panel.offset_bottom - caddie_panel.get_combined_minimum_size().y
+
+
 func _build_hint() -> void:
 	hint_label = outlined(label("", f_med, 21, Color(0.92, 0.93, 0.9)), 6)
 	hint_label.anchor_left = 0.5
@@ -365,7 +415,10 @@ func _build_help() -> void:
 		["Aim", "A / D or arrow keys, or drag with right mouse", "Left stick / D-pad"],
 		["Club", "Q / E or mouse wheel", "LB / RB"],
 		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
+		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
 		["Landing view", "C", "Y"],
+		["Caddie tips", "T  (free play)", "Right stick click"],
+		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -379,7 +432,7 @@ func _build_help() -> void:
 		k.custom_minimum_size = Vector2(520, 0)
 		grid.add_child(k)
 		grid.add_child(label(r[2], f_reg, 20, DIM))
-	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin with no wind. If you miss your power, wait: the marker comes round again.", f_reg, 19, DIM)
+	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin, allowing for the wind, and the aim arc shows where it lands in today's wind. If you miss your power, wait: the marker comes round again. From the rough a flier lie flies further and runs; a ball buried in a bunker comes out short. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. The putt line shows the first two thirds of the roll at the flag power.", f_reg, 19, DIM)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size = Vector2(900, 0)
 	v.add_child(tip)
@@ -427,6 +480,7 @@ func _build_pause() -> void:
 	button("Restart hole", "restart_hole", pause_box)
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
+	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
 	pause_panel.visible = false
@@ -518,17 +572,28 @@ static func to_par_text(v: int) -> String:
 	return ("+%d" % v) if v > 0 else str(v)
 
 
-func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0) -> void:
+func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0, shape_mode := 0, slope_text := "") -> void:
 	club_name.text = String(club["name"]).to_upper()
 	if club["kind"] == "putter":
 		club_sub.text = "UP TO %d FT" % putt_range_ft
 		spin_label.text = ""
 	else:
 		club_sub.text = "CARRY %d YDS" % carry_yds
-		spin_label.text = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
+		# Round 18: the shot shape shows next to the spin.
+		var bits: Array = []
+		var sp: String = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
+		if sp != "":
+			bits.append(sp)
+		if shape_mode != 0:
+			bits.append("DRAW" if shape_mode < 0 else "FADE")
+		spin_label.text = " · ".join(bits)
 	var lname: String = HoleLayout.SURF_NAMES[lie]
 	lie_label.text = "%s  %d%%" % [lname.to_upper(), lie_pct]
-	lie_label.add_theme_color_override("font_color", DIM if lie_pct >= 95 else Color(0.95, 0.78, 0.5))
+	# Round 18: a sloping lie is named under the lie.
+	if slope_text != "":
+		lie_label.text += "\n" + slope_text
+	var warm := lie_pct < 95 or slope_text != ""
+	lie_label.add_theme_color_override("font_color", Color(0.95, 0.78, 0.5) if warm else DIM)
 
 
 func set_pin_label(screen: Vector2, on: bool, text: String) -> void:
@@ -603,6 +668,10 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 		var to_par: int = data.get("to_par", 0)
 		end_title.text = "ROUND COMPLETE"
 		end_sub.text = "%s  ·  %d strokes  ·  %s" % [data.get("title", ""), total, to_par_text(to_par)]
+		# Round 20: new personal records, one to a line.
+		var news: Array = data.get("records", [])
+		if not news.is_empty():
+			end_sub.text += "\n" + "\n".join(news)
 		end_card.data = data
 		end_card.update_size()
 		end_card.queue_redraw()
@@ -716,6 +785,8 @@ func _update_focus(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	_update_focus(dt)
+	if caddie_panel and caddie_panel.visible:
+		_place_caddie_note()
 	if toast_t > 0.0:
 		toast_t -= dt
 		if toast_t < 0.6:

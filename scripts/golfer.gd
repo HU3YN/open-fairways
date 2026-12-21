@@ -437,6 +437,8 @@ func address() -> void:
 	_glance = 0.0
 	_wag_a = 0.0
 	_wag_b = 0.0
+	_swivel = {"L": 0.0, "R": 0.0}
+	_hand_push = Vector3.ZERO
 
 
 func begin_backswing() -> void:
@@ -543,6 +545,7 @@ func _tick(dt: float) -> void:
 		idle_w = lerpf(idle_w, 0.0, 1.0 - exp(-dt * 18.0))
 	_update_idle(dt)
 	_look_dt = dt
+	_pose_dt = dt
 	match phase:
 		Phase.ADDRESS:
 			# Only the waggle moves the club at address.
@@ -1064,13 +1067,193 @@ func _apply_pose() -> void:
 		_look_s = want
 	_look_dt = 0.0
 	_look = _look_s
+	# Round 24: keep the hands clear of the head and cap after impact.
+	_clear_hand_path()
+	_wrist_l_target = _hands - _hand_dir(_fore_l, _cdir) * 0.07
 
 	_solve()
+	_pose_dt = 0.0
 	_place_club()
+
+
+# ---------------------------------------------------------------------------
+# Clearance (follow-through and finish): arms and gloves stay off the head
+# and cap. The head and cap are a few spheres that turn with the head; each
+# arm is three capsules (upper arm, forearm, hand). The hands are moved out
+# first (only after impact, so the strike is untouched), then each elbow
+# swings round the shoulder-to-wrist line until the arm is clear.
+# ---------------------------------------------------------------------------
+
+## [offset from the head bone in its rest frame, radius], metres.
+const HEAD_SPHERES := [
+	[Vector3(0.0, 0.041, -0.008), 0.100],   # cranium
+	[Vector3(0.0, -0.012, 0.064), 0.078],   # face and chin
+	[Vector3(0.0, 0.111, -0.028), 0.100],   # cap crown
+	[Vector3(0.0, 0.074, 0.130), 0.082],    # cap brim
+]
+const R_UPPER_ARM := 0.055
+const R_FOREARM := 0.045
+const R_HAND := 0.055
+const HAND_LEN := 0.11
+const CLEAR_GAP := 0.02
+var _pose_dt := 0.0
+var _swivel := {"L": 0.0, "R": 0.0}   # smoothed elbow swing (rad) for clearance
+var _spheres: Array = []              # this frame's head spheres [centre, radius]
+var _head_axis := [Vector3.ZERO, Vector3.UP]   # chin and cap-top points: the hands keep off this line
+var _head_i := -1
+var _neck_i := -1
+var clearance_on := true              # tools can switch it off to compare
+
+
+func _clearance_active() -> bool:
+	return clearance_on and not is_putter and (phase == Phase.FOLLOW or phase == Phase.FINISH)
+
+
+## The head bone's transform for this frame (the trunk, neck and head rules
+## of _solve(), walked down the chain), and the head spheres from it.
+func _update_head_spheres() -> void:
+	_spheres.clear()
+	if _head_i < 0:
+		_head_i = sk.find_bone("head")
+		_neck_i = sk.find_bone("neck01")
+	if _head_i < 0:
+		return
+	if not _chains.has(_head_i):
+		_trunk_point(_head_i)
+	var chain: PackedInt32Array = _chains[_head_i]
+	var qp := _r_pelvis.get_rotation_quaternion()
+	var qc := _r_chest.get_rotation_quaternion()
+	var g := Transform3D(_r_pelvis * rest_global[0].basis, _pelvis_pos)
+	var face := _face_basis(_look)
+	for n in range(1, chain.size()):
+		var b := chain[n]
+		var carried := g * rest_local[b]
+		var w := _spine_weight(b)
+		if w >= 0.0:
+			g = Transform3D(Basis(qp.slerp(qc, w)) * rest_global[b].basis, carried.origin)
+		elif b == _neck_i:
+			var rel := (face * _r_chest.inverse()).get_rotation_quaternion()
+			g = Transform3D(Basis(Quaternion.IDENTITY.slerp(rel, 0.55)) * carried.basis, carried.origin)
+		elif b == _head_i:
+			g = Transform3D(face * rest_global[b].basis, carried.origin)
+		else:
+			g = carried
+	for s in HEAD_SPHERES:
+		_spheres.append([g.origin + face * (s[0] as Vector3), float(s[1])])
+	_head_axis = [g.origin + face * Vector3(0.0, -0.04, 0.05), g.origin + face * Vector3(0.0, 0.13, 0.02)]
+
+
+## How far the capsule a-b of radius r reaches into the head (0 = clear),
+## and the direction to push it out.
+func _capsule_hit(a: Vector3, b: Vector3, r: float) -> Array:
+	var worst := 0.0
+	var push := Vector3.ZERO
+	var ab := b - a
+	var l2 := maxf(ab.length_squared(), 1e-8)
+	for s in _spheres:
+		var c: Vector3 = s[0]
+		var k := clampf((c - a).dot(ab) / l2, 0.0, 1.0)
+		var q := a + ab * k
+		var d := q - c
+		var pen := float(s[1]) + r + CLEAR_GAP - d.length()
+		if pen > worst:
+			worst = pen
+			push = d.normalized() if d.length() > 1e-5 else Vector3.UP
+	return [worst, push]
+
+
+## Moves the hands (and so the grip and club) out of the head and cap:
+## the lead wrist, both hands and the end of the grip are kept a hand's
+## width from every head sphere. The push is eased so it never jumps,
+## and it is only used after impact, so the strike is untouched.
+var _hand_push := Vector3.ZERO
+
+
+const HEAD_CLEAR_R := 0.135   # head and cap round the chin-to-cap-top line (the brim is checked by the arms)
+
+
+func _clear_hand_path() -> void:
+	var want := Vector3.ZERO
+	if _clearance_active():
+		_update_head_spheres()
+		var hd := _hand_dir(_fore_l, _cdir)
+		var a: Vector3 = _head_axis[0]
+		var ab: Vector3 = (_head_axis[1] as Vector3) - a
+		var l2 := maxf(ab.length_squared(), 1e-6)
+		var axis := ab.normalized()
+		# Always out the same way, toward his lead side and a little behind
+		# the head (where the hands finish), so the hands slide round the
+		# head instead of jumping from one side of it to the other.
+		var fwd := _r_chest * Vector3(0, 0, 1)
+		var u := _r_chest * Vector3(1, 0, 0) - fwd * 0.5
+		u = (u - axis * u.dot(axis)).normalized()
+		var rr := HEAD_CLEAR_R + R_HAND + CLEAR_GAP
+		var tmax := 0.0
+		for q in [_hands - hd * 0.07, _hands, _hands + _cdir * 0.07, _hands + _cdir * 0.12]:
+			var k := clampf(((q as Vector3) - a).dot(ab) / l2, 0.0, 1.0)
+			var w: Vector3 = (q as Vector3) - (a + ab * k)
+			if k > 0.0 and k < 1.0:
+				w -= axis * w.dot(axis)
+			var wu := w.dot(u)
+			var disc := rr * rr - w.length_squared() + wu * wu
+			if w.length() < rr and disc > 0.0:
+				tmax = maxf(tmax, -wu + sqrt(disc))
+		want = u * tmax
+	if _pose_dt > 0.0 and want.length() < _hand_push.length():
+		_hand_push = _hand_push.lerp(want, 1.0 - exp(-_pose_dt * 8.0))
+	else:
+		_hand_push = want
+	_hands += _hand_push
+
+
+## Penetration of a whole arm for this elbow position.
+func _arm_pen(sh: Vector3, el: Vector3, wr: Vector3, hd: Vector3) -> float:
+	return maxf(maxf(float(_capsule_hit(sh, el, R_UPPER_ARM)[0]), float(_capsule_hit(el, wr, R_FOREARM)[0])),
+		float(_capsule_hit(wr, wr + hd * HAND_LEN, R_HAND)[0]))
+
+
+## Swings the elbow round the shoulder-to-wrist line (the hand stays put)
+## by the smallest angle that clears the head, eased from frame to frame.
+func _clear_elbow(side: String, sh: Vector3, el: Vector3, wr: Vector3, hd: Vector3) -> Vector3:
+	var want := 0.0
+	if _clearance_active() and not _spheres.is_empty():
+		var axis := (wr - sh)
+		if axis.length() > 1e-4:
+			axis = axis.normalized()
+			if _arm_pen(sh, el, wr, hd) > 0.0:
+				# Of the angles that clear the head, take the one nearest
+				# last frame's (so the elbow never flips side); if none
+				# clears, the one that gets closest.
+				var prev: float = _swivel[side]
+				var best := 0.0
+				var best_cost := 1e9
+				for step in range(-12, 13):
+					var ang: float = deg_to_rad(10.0) * step
+					var e2 := sh + Basis(axis, ang) * (el - sh)
+					var pen := _arm_pen(sh, e2, wr, hd)
+					var cost := absf(ang - prev) * 0.3 + absf(ang) * 0.2 + maxf(pen, 0.0) * 100.0
+					if cost < best_cost:
+						best_cost = cost
+						best = ang
+				want = best
+	var cur: float = _swivel[side]
+	if _pose_dt > 0.0:
+		# Out quickly, back gently.
+		var rate := 40.0 if absf(want) > absf(cur) else 6.0
+		cur = lerpf(cur, want, 1.0 - exp(-_pose_dt * rate))
+	else:
+		cur = want
+	_swivel[side] = cur
+	if absf(cur) < 1e-4:
+		return el
+	var ax := (wr - sh).normalized()
+	return sh + Basis(ax, cur) * (el - sh)
 
 
 func _solve() -> void:
 	var n := sk.get_bone_count()
+	if not _clearance_active():
+		_spheres.clear()
 	var lead_elbow := Vector3.ZERO
 	var trail_elbow := Vector3.ZERO
 	var knee_l := Vector3.ZERO
@@ -1105,6 +1288,7 @@ func _solve() -> void:
 					debug_reach = carried.origin.distance_to(_wrist_l_target) - (len_upper_arm + len_forearm)
 					lead_elbow = _ik(carried.origin, _wrist_l_target, len_upper_arm, len_forearm,
 						Vector3.DOWN * 0.6 + _r_chest * Vector3(0.5, 0.0, -0.4))
+					lead_elbow = _clear_elbow("L", carried.origin, lead_elbow, _wrist_l_target, _hand_dir(_fore_l, _cdir))
 					out = _aim(carried, lead_elbow)
 				"upperarm02.L":
 					out = _aim(carried, lead_elbow)
@@ -1122,6 +1306,7 @@ func _solve() -> void:
 				"upperarm01.R":
 					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm,
 						Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35))
+					trail_elbow = _clear_elbow("R", carried.origin, trail_elbow, _wrist_r_target, _hand_dir(_fore_r, _cdir))
 					out = _aim(carried, trail_elbow)
 				"upperarm02.R":
 					out = _aim(carried, trail_elbow)

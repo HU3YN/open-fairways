@@ -26,6 +26,16 @@ func _click() -> void:
 	Input.flush_buffered_events()
 
 
+func _key(k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.pressed = down
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+		await process_frame
+
+
 func _wait(sec: float) -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < sec * 1000.0:
@@ -82,5 +92,37 @@ func _run(main: Node) -> void:
 		_click()
 		await _wait(0.3)
 		_check(game.state == Game.S.AIM, "click with help open doesn't swing")
+		if game.help_open:
+			game._toggle_help(false)
+		# 4. Round 21: the caddie's card shows in free play, and T hides and
+		# shows it again (twice, so the saved choice ends where it started).
+		var was: bool = game.caddie_tips
+		if not was:
+			await _key(KEY_T)
+			await _wait(0.2)
+		await _wait(2.0)
+		var p: Control = game.hud.caddie_panel
+		_check(p != null and p.visible and game.hud.caddie_label.text != "", "caddie card shows in free play: %s" % (game.hud.caddie_label.text if p else "none"))
+		await _key(KEY_T)
+		await _wait(0.3)
+		_check(not game.caddie_tips and not p.visible, "T hides the caddie card")
+		await _key(KEY_T)
+		await _wait(2.0)
+		_check(game.caddie_tips and p.visible, "T shows it again")
+		if not was:
+			await _key(KEY_T)
+			await _wait(0.2)
+		# 5. Round 24: M takes the last shot again (free play): the stroke
+		# comes off and the ball is back where it was struck from.
+		var st_before: int = game.strokes
+		var from: Vector3 = game.shot_from
+		await _wait(0.4)
+		await _key(KEY_M)
+		await _wait(1.2)
+		_check(game.state == Game.S.AIM and game.strokes == st_before - 1 and game.ball_pos.distance_to(from) < 0.01 and game.mulligans == 1,
+			"M takes a mulligan (strokes %d -> %d, ball back %.3f m off, state %s)" % [st_before, game.strokes, game.ball_pos.distance_to(from), Game.S.keys()[game.state]])
+		await _key(KEY_M)
+		await _wait(0.5)
+		_check(game.strokes == st_before - 1 and game.mulligans == 1, "a second M does nothing before the next shot")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
