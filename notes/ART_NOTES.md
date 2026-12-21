@@ -102,3 +102,11 @@ mat.set_shader_parameter("dry", kind == "desert")
 ```
 
 Update the haze colour when switching time of day if the active fog colour differs from the theme default. The coastal sky skips the extra mountain layer to preserve the open sea.
+
+## Field Study
+
+The existing SurfaceArt array loads the new 1K green, fairway, fringe and rough textures. Keep the current layer order and mipmaps. A second rotated albedo sample blends in between 1.6 m and 11 m for grass layers only, ending with the normal art distance fade. This adds texture bandwidth. Check laptop GPU timings before release. No Terrain3D plugin or external library is needed at runtime.
+
+The oak and myrtle have higher detail nearby. The far versions retain the leaf cards while simplifying the solid parts. Keep existing switch distances. The golfer now wears stone twill so folds remain visible when the trousers are in shadow. The rig, material order, indices, joint weights and UVs are unchanged.
+
+Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. The cart path is still bright and nearly featureless. Claude can expose its path material for a textured aggregate surface. The foothill handoff above remains separate.

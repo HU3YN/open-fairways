@@ -120,3 +120,5 @@ shading. Far geometry simplification, cache and vertex fetch optimization
 used meshoptimizer by Arseny Kapoulkine and contributors (MIT) offline.
 https://github.com/zeux/meshoptimizer/tree/67a14bf4845963b35b67f857234ab3baf62260d9
 No third-party code or additional runtime dependencies are distributed.
+The stone-colour twill tailoring, cap and footwear refinements are original
+Open Fairways work on the credited MakeHuman-based golfer.
