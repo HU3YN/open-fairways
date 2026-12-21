@@ -9,6 +9,9 @@ extends SceneTree
 
 var rng := RandomNumberGenerator.new()
 var fails := 0
+## Round 18: SLOPES=1 plays with sloping lies on (the player aims off for
+## the curve the slope puts on the ball, as a golfer would).
+var slopes := OS.get_environment("SLOPES") == "1"
 
 func _init() -> void:
 	rng.seed = 2024
@@ -61,7 +64,8 @@ func play_hole(w: HoleWorld) -> Dictionary:
 			shot = read_putt(w, pos, lie)
 		else:
 			shot = plan_full(w, pos, lie, club, dist)
-		var sp := ShotMaker.params(shot["club"], shot["power"], lie, 0, rng.randfn(0.0, 0.035) if shot["club"] != Clubs.PUTTER else rng.randfn(0.0, 0.015), shot["range"])
+		var sl: Vector2 = ShotMaker.slope_at(w, pos, shot["dir"]) if slopes and shot["club"] != Clubs.PUTTER and lie != HoleLayout.Surf.GREEN else Vector2.ZERO
+		var sp := ShotMaker.params(shot["club"], shot["power"], lie, 0, rng.randfn(0.0, 0.035) if shot["club"] != Clubs.PUTTER else rng.randfn(0.0, 0.015), shot["range"], 0, sl)
 		var dir := ShotMaker.rotate_dir(shot["dir"], sp["dir_deg"])
 		ball.wind = Vector3(wdir.x, 0, wdir.y) * mph * 0.447 if shot["club"] != Clubs.PUTTER else Vector3.ZERO
 		ball.launch(pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
@@ -93,6 +97,16 @@ func plan_full(w: HoleWorld, pos: Vector3, lie: int, club: int, dist: float) -> 
 	var carry_m := ShotMaker.carry_yards(club, lie) / ShotMaker.YD
 	var target := w.layout.aim_point(from2, carry_m)
 	var dir := (target - from2).normalized()
+	if slopes:
+		# Aim off so the slope's curve brings it back to the target line.
+		var sl := ShotMaker.slope_at(w, pos, dir)
+		var cp := ShotMaker.carry_point(w, pos, dir, ShotMaker.params(club, 1.0, lie, 0, 0.0, 0, 0, sl))
+		var v := Vector2(cp.x - pos.x, cp.z - pos.z)
+		var off := v.dot(HoleLayout.right_of(dir))
+		if v.length() > 1.0:
+			dir = dir.rotated(-atan2(off, v.dot(dir)))
+		var p2 := ShotMaker.power_for(w, pos, dir, club, lie, 0, dist, 0, 0, ShotMaker.slope_at(w, pos, dir))
+		return {"club": club, "power": clampf(p2, 0.1, 1.0), "dir": dir, "range": 0}
 	var p := ShotMaker.power_for(w, pos, dir, club, lie, 0, dist, 0)
 	return {"club": club, "power": clampf(p, 0.1, 1.0), "dir": dir, "range": 0}
 

@@ -59,6 +59,8 @@ var strokes := 0
 var club := 0
 var putt_range := 2
 var spin_mode := 0
+var shape_mode := 0          # round 18: -1 draw, 0 straight, +1 fade
+var lie_slope := Vector2.ZERO  # round 18: ground at the ball (see ShotMaker.slope_at)
 var aim_dir := Vector2(0, 1)
 var power := 0.0
 var power_dir := 1.0          # +1 while the power marker climbs, -1 while it falls
@@ -389,8 +391,10 @@ func _new_shot() -> void:
 	club = ShotMaker.auto_club(dist, lie, near_green)
 	putt_range = Clubs.best_putt_range(dist)
 	spin_mode = 0
+	shape_mode = 0
 	landing_view = false
 	_default_aim()
+	_refresh_slope()
 	_place_golfer()
 	preview_dirty = true
 	pin_power = -1.0
@@ -404,6 +408,13 @@ func _new_shot() -> void:
 			_crowd_new_shot()
 		_crowd_prepped = false
 		_caddy_later()
+
+
+## Round 18: the slope under the ball for the current aim.
+func _refresh_slope() -> void:
+	lie_slope = Vector2.ZERO
+	if club != Clubs.PUTTER and lie != HoleLayout.Surf.GREEN:
+		lie_slope = ShotMaker.slope_at(world, ball_pos, aim_dir)
 
 
 func _dist_to_pin() -> float:
@@ -438,7 +449,7 @@ func _update_club_hud() -> void:
 	var c := Clubs.get_club(club)
 	var lf := Clubs.lie_factor(lie, club)
 	var ft := int(Clubs.PUTT_RANGES[putt_range] * 3.281)
-	hud.set_club(c, ShotMaker.carry_yards(club, lie), lie, int(round(float(lf["power"]) * 100.0)), spin_mode, ft)
+	hud.set_club(c, ShotMaker.carry_yards(club, lie), lie, int(round(float(lf["power"]) * 100.0)), spin_mode, ft, shape_mode, ShotMaker.slope_words(lie_slope))
 	golfer.set_club(club)
 
 
@@ -535,7 +546,7 @@ func _update_hint() -> void:
 	if club == Clubs.PUTTER:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   H controls")
 	else:
-		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   C landing view")
+		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   C landing view")
 
 
 func _aim_update(dt: float) -> void:
@@ -544,6 +555,11 @@ func _aim_update(dt: float) -> void:
 		var rate := 0.22 if club == Clubs.PUTTER else 0.45
 		aim_dir = aim_dir.rotated(turn * rate * dt)
 		preview_dirty = true
+		pin_power = -1.0
+		var was := ShotMaker.slope_words(lie_slope)
+		_refresh_slope()
+		if ShotMaker.slope_words(lie_slope) != was:
+			_update_club_hud()
 		_place_golfer()
 	if Input.is_action_just_pressed("club_prev"):
 		_change_club(-1)
@@ -557,6 +573,14 @@ func _aim_update(dt: float) -> void:
 		_update_club_hud()
 	if Input.is_action_just_pressed("spin_down") and club != Clubs.PUTTER:
 		spin_mode = clampi(spin_mode + 1, -1, 1)
+		sfx.play("ui_move", -6)
+		preview_dirty = true
+		pin_power = -1.0
+		_update_club_hud()
+	# Round 18: shape the shot. Press again to hit it straight.
+	if club != Clubs.PUTTER and (Input.is_action_just_pressed("shape_draw") or Input.is_action_just_pressed("shape_fade")):
+		var want := -1 if Input.is_action_just_pressed("shape_draw") else 1
+		shape_mode = 0 if shape_mode == want else want
 		sfx.play("ui_move", -6)
 		preview_dirty = true
 		pin_power = -1.0
@@ -586,6 +610,8 @@ func _change_club(step: int) -> void:
 		club = c
 		if club == Clubs.PUTTER:
 			putt_range = Clubs.best_putt_range(_dist_to_pin())
+			shape_mode = 0
+		_refresh_slope()
 		_place_golfer()
 	sfx.play("ui_move", -6)
 	preview_dirty = true
@@ -601,25 +627,20 @@ func _change_club(step: int) -> void:
 func _update_preview() -> void:
 	preview_dirty = false
 	preview_t = 0.08
-	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range)
+	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range, shape_mode, lie_slope)
 	var dist := _dist_to_pin()
 	if pin_power < 0.0:
-		pin_power = ShotMaker.power_for(world, ball_pos, aim_dir, club, lie, spin_mode, dist, putt_range)
+		pin_power = ShotMaker.power_for(world, ball_pos, aim_dir, club, lie, spin_mode, dist, putt_range, shape_mode, lie_slope)
 	hud.meter.pin_power = pin_power
 	hud.meter.putter = club == Clubs.PUTTER
 	if club == Clubs.PUTTER:
 		vis.set_arc(PackedVector3Array(), ball_pos, 1.0, false)
-		var pts := PackedVector3Array()
-		var reach: float = minf(Clubs.PUTT_RANGES[putt_range], dist * 1.15 + 1.0)
-		var n := int(reach / 0.4)
-		for i in n + 1:
-			var p := Vector2(ball_pos.x, ball_pos.z) + aim_dir * (0.3 + i * 0.4)
-			pts.append(Vector3(p.x, world.terrain.height(p.x, p.y) + 0.02, p.y))
-		vis.set_putt_line(pts)
+		vis.set_putt_line(_putt_read(dist))
 		hud.minimap.show_land = false
 		return
 	vis.show_putt = false
-	var r := BallPhysics.predict(world, ball_pos, aim_dir, sp["speed"], sp["launch"], sp["spin"], 0.0, Vector3.ZERO, 0.0)
+	# Round 18: the arc shows the shaped flight (start line and curve).
+	var r := BallPhysics.predict(world, ball_pos, ShotMaker.rotate_dir(aim_dir, sp["dir_deg"]), sp["speed"], sp["launch"], sp["spin"], sp["side"], Vector3.ZERO, 0.0)
 	var pts: PackedVector3Array = r["points"]
 	var land: Vector3 = r["carry"]
 	# Dots every few metres along the arc.
@@ -638,6 +659,12 @@ func _update_preview() -> void:
 	hud.minimap.ball = Vector2(ball_pos.x, ball_pos.z)
 	hud.minimap.show_land = true
 	hud.minimap.queue_redraw()
+
+
+## Round 18: the putt line follows the green (see ShotMaker.putt_read).
+func _putt_read(_dist: float) -> PackedVector3Array:
+	var pw := clampf(pin_power if pin_power >= 0.0 else 0.6, 0.05, 1.0)
+	return ShotMaker.putt_read(world, ball_pos, aim_dir, lie, putt_range, pw)
 
 
 # ---------------------------------------------------------------------------
@@ -746,7 +773,7 @@ func _begin_downswing() -> void:
 func _on_impact() -> void:
 	if state != S.SWING:
 		return
-	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range)
+	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range, shape_mode, lie_slope)
 	var dir := ShotMaker.rotate_dir(aim_dir, sp["dir_deg"])
 	shot_from = ball_pos
 	shot_dist0 = _dist_to_pin()
@@ -1816,7 +1843,7 @@ const CLUB_WORDS := ["driver", "3-wood", "5-wood", "4-iron", "5-iron", "6-iron",
 ## Carry in metres with this club and power toward dir, with the wind and
 ## the real ground (an uphill green catches the ball earlier).
 func _carry_with_wind(c: int, power: float, dir: Vector2) -> Vector3:
-	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0)
+	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0, 0, ShotMaker.slope_at(world, ball_pos, dir))
 	return ShotMaker.carry_point(world, ball_pos, dir, sp, wind)
 
 
