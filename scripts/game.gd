@@ -61,6 +61,8 @@ var putt_range := 2
 var spin_mode := 0
 var shape_mode := 0          # round 18: -1 draw, 0 straight, +1 fade
 var lie_slope := Vector2.ZERO  # round 18: ground at the ball (see ShotMaker.slope_at)
+var lie_mod := ""              # round 19: "", "flier" or "buried" (see ShotMaker.lie_mod_at)
+var plays_yds := -1           # round 19: "plays like" distance for the pin label, or -1
 var aim_dir := Vector2(0, 1)
 var power := 0.0
 var power_dir := 1.0          # +1 while the power marker climbs, -1 while it falls
@@ -127,7 +129,7 @@ func setup(p_course: int, mode: int, p_quality: int, p_light: int = 0) -> void:
 	light = p_light
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
-	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
+	CourseCatalog.apply_conditions(theme)
 	holes.clear()
 	var first := 0
 	var count := 18
@@ -149,7 +151,7 @@ func setup_championship(c: Championship, p_quality: int, p_light: int = 0) -> vo
 	light = p_light
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
-	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
+	CourseCatalog.apply_conditions(theme)
 	holes = champ.round_holes()
 	round_title = "%s  ·  %s" % [champ.event["name"], champ.round_title()]
 
@@ -240,11 +242,11 @@ func load_hole() -> void:
 		var top := "%s  ·  %s" % [String(champ.event["name"]).to_upper(), champ.round_label()]
 		if hole_k == 0:
 			var t := "Sudden-death playoff" if champ.in_playoff else champ.round_title()
-			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards" % [h + 1, spec["n"], spec["p"], spec["y"]])
+			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards  ·  %s" % [h + 1, spec["n"], spec["p"], spec["y"], CourseCatalog.conditions_text(theme)])
 		else:
 			hud.show_loading(top, "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], course["name"]])
 	else:
-		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards" % [spec["p"], spec["y"]])
+		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], CourseCatalog.conditions_text(theme)])
 	vis.hide_aim()
 	vis.clear_tracer()
 	vis.tracer_alpha = 0.0
@@ -388,7 +390,8 @@ func _new_shot() -> void:
 		lie = HoleLayout.Surf.ROUGH
 	var dist := _dist_to_pin()
 	var near_green := layout.green_sdf(Vector2(ball_pos.x, ball_pos.z)) < 6.0
-	club = ShotMaker.auto_club(dist, lie, near_green)
+	lie_mod = ShotMaker.lie_mod_at(lie, ball_pos, ball != null and ball.plugged and ball.pos.distance_to(ball_pos) < 0.05)
+	club = ShotMaker.auto_club(dist, lie, near_green, lie_mod)
 	putt_range = Clubs.best_putt_range(dist)
 	spin_mode = 0
 	shape_mode = 0
@@ -425,7 +428,7 @@ func _default_aim() -> void:
 	var from := Vector2(ball_pos.x, ball_pos.z)
 	var target := layout.pin
 	if club != Clubs.PUTTER:
-		var carry_m := ShotMaker.carry_yards(club, lie) / ShotMaker.YD
+		var carry_m := ShotMaker.carry_yards(club, lie, lie_mod) / ShotMaker.YD
 		target = layout.aim_point(from, carry_m)
 	aim_dir = (target - from).normalized()
 
@@ -447,9 +450,14 @@ func _place_golfer() -> void:
 
 func _update_club_hud() -> void:
 	var c := Clubs.get_club(club)
-	var lf := Clubs.lie_factor(lie, club)
+	var lf := ShotMaker.lie_factor(lie, club, lie_mod)
 	var ft := int(Clubs.PUTT_RANGES[putt_range] * 3.281)
-	hud.set_club(c, ShotMaker.carry_yards(club, lie), lie, int(round(float(lf["power"]) * 100.0)), spin_mode, ft, shape_mode, ShotMaker.slope_words(lie_slope))
+	var note := ShotMaker.slope_words(lie_slope)
+	# Round 19: a flier or buried lie is named with the slope.
+	if lie_mod != "" and club != Clubs.PUTTER:
+		var lm := "FLIER LIE" if lie_mod == "flier" else "BURIED LIE"
+		note = lm if note == "" else lm + " · " + note
+	hud.set_club(c, ShotMaker.carry_yards(club, lie, lie_mod), lie, int(round(float(lf["power"]) * 100.0)), spin_mode, ft, shape_mode, note)
 	golfer.set_club(club)
 
 
@@ -627,10 +635,14 @@ func _change_club(step: int) -> void:
 func _update_preview() -> void:
 	preview_dirty = false
 	preview_t = 0.08
-	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range, shape_mode, lie_slope)
+	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range, shape_mode, lie_slope, lie_mod)
 	var dist := _dist_to_pin()
+	# Round 19: the aim arc, its landing ring and the flag on the power bar
+	# all allow for today's wind.
+	var w_now := wind if club != Clubs.PUTTER else Vector3.ZERO
 	if pin_power < 0.0:
-		pin_power = ShotMaker.power_for(world, ball_pos, aim_dir, club, lie, spin_mode, dist, putt_range, shape_mode, lie_slope)
+		pin_power = ShotMaker.power_for(world, ball_pos, aim_dir, club, lie, spin_mode, dist, putt_range, shape_mode, lie_slope, lie_mod, w_now)
+		_update_plays_like(sp, dist)
 	hud.meter.pin_power = pin_power
 	hud.meter.putter = club == Clubs.PUTTER
 	if club == Clubs.PUTTER:
@@ -640,7 +652,7 @@ func _update_preview() -> void:
 		return
 	vis.show_putt = false
 	# Round 18: the arc shows the shaped flight (start line and curve).
-	var r := BallPhysics.predict(world, ball_pos, ShotMaker.rotate_dir(aim_dir, sp["dir_deg"]), sp["speed"], sp["launch"], sp["spin"], sp["side"], Vector3.ZERO, 0.0)
+	var r := BallPhysics.predict(world, ball_pos, ShotMaker.rotate_dir(aim_dir, sp["dir_deg"]), sp["speed"], sp["launch"], sp["spin"], sp["side"], w_now, 0.0)
 	var pts: PackedVector3Array = r["points"]
 	var land: Vector3 = r["carry"]
 	# Dots every few metres along the arc.
@@ -659,6 +671,24 @@ func _update_preview() -> void:
 	hud.minimap.ball = Vector2(ball_pos.x, ball_pos.z)
 	hud.minimap.show_land = true
 	hud.minimap.queue_redraw()
+
+
+## Round 19: how long the shot plays. The wind's effect on this club's full
+## carry (with and without it) scales the distance, and each metre the pin
+## sits above or below the ball adds or takes off a metre.
+func _update_plays_like(sp: Dictionary, dist: float) -> void:
+	plays_yds = -1
+	if club == Clubs.PUTTER or lie == HoleLayout.Surf.GREEN or dist < 30.0:
+		return
+	var calm := ShotMaker.carry_point(world, ball_pos, aim_dir, sp)
+	var windy := ShotMaker.carry_point(world, ball_pos, aim_dir, sp, wind)
+	var dc := Vector2(calm.x - ball_pos.x, calm.z - ball_pos.z).length()
+	var dw := Vector2(windy.x - ball_pos.x, windy.z - ball_pos.z).length()
+	if dw < 5.0:
+		return
+	var pin_h := world.terrain.height(layout.pin.x, layout.pin.y)
+	var rise := pin_h - (ball_pos.y - BallPhysics.RADIUS)
+	plays_yds = roundi((dist * dc / dw + rise) * ShotMaker.YD)
 
 
 ## Round 18: the putt line follows the green (see ShotMaker.putt_read).
@@ -773,7 +803,7 @@ func _begin_downswing() -> void:
 func _on_impact() -> void:
 	if state != S.SWING:
 		return
-	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range, shape_mode, lie_slope)
+	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range, shape_mode, lie_slope, lie_mod)
 	var dir := ShotMaker.rotate_dir(aim_dir, sp["dir_deg"])
 	shot_from = ball_pos
 	shot_dist0 = _dist_to_pin()
@@ -1091,6 +1121,9 @@ func _update_pin_label() -> void:
 	var on := not cam.is_position_behind(top) and state in [S.AIM, S.BACKSWING, S.RETURN]
 	var d := _dist_to_pin()
 	var txt := "%d ft" % roundi(d * 3.281) if d < 30.0 else "%d yds" % roundi(d * ShotMaker.YD)
+	# Round 19: and how long it plays, when wind or height change it.
+	if plays_yds > 0 and d >= 30.0 and absi(plays_yds - roundi(d * ShotMaker.YD)) >= 3:
+		txt += "  ·  plays %d" % plays_yds
 	hud.set_pin_label(cam.unproject_position(top), on, txt)
 
 
@@ -1843,7 +1876,7 @@ const CLUB_WORDS := ["driver", "3-wood", "5-wood", "4-iron", "5-iron", "6-iron",
 ## Carry in metres with this club and power toward dir, with the wind and
 ## the real ground (an uphill green catches the ball earlier).
 func _carry_with_wind(c: int, power: float, dir: Vector2) -> Vector3:
-	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0, 0, ShotMaker.slope_at(world, ball_pos, dir))
+	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0, 0, ShotMaker.slope_at(world, ball_pos, dir), lie_mod)
 	return ShotMaker.carry_point(world, ball_pos, dir, sp, wind)
 
 
@@ -1902,10 +1935,12 @@ func _caddy_advice() -> String:
 			pick_carry = c
 			break
 	var lie_note := ""
-	if lie == HoleLayout.Surf.ROUGH:
+	if lie_mod == "flier":
+		lie_note = " from a flier lie"
+	elif lie == HoleLayout.Surf.ROUGH:
 		lie_note = " from the rough"
 	elif lie == HoleLayout.Surf.SAND:
-		lie_note = " from the sand"
+		lie_note = " plugged in the sand" if lie_mod == "buried" else " from the sand"
 	elif lie == HoleLayout.Surf.WASTE:
 		lie_note = " off the hardpan"
 	if pick < 0:
@@ -1930,7 +1965,7 @@ func _caddy_advice() -> String:
 			if water2 == "front" or water2 == "creek":
 				plan = "lay up short of the water"
 		return "%d to the pin%s%s. %s, %s." % [yds, lie_note, w, _cap(c_name), plan]
-	var listed := float(ShotMaker.carry_yards(pick, lie)) / ShotMaker.YD
+	var listed := float(ShotMaker.carry_yards(pick, lie, lie_mod)) / ShotMaker.YD
 	var plays := roundi(yds * listed / maxf(pick_carry, 1.0))
 	# Power that carries the pin with the wind, found the same way the
 	# game finds the flag on the power bar (halving the gap 7 times).

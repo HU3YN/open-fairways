@@ -380,7 +380,7 @@ func _build_help() -> void:
 		k.custom_minimum_size = Vector2(520, 0)
 		grid.add_child(k)
 		grid.add_child(label(r[2], f_reg, 20, DIM))
-	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin with no wind. If you miss your power, wait: the marker comes round again. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. The putt line shows the first two thirds of the roll at the flag power.", f_reg, 19, DIM)
+	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin, allowing for the wind, and the aim arc shows where it lands in today's wind. If you miss your power, wait: the marker comes round again. From the rough a flier lie flies further and runs; a ball buried in a bunker comes out short. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. The putt line shows the first two thirds of the roll at the flag power.", f_reg, 19, DIM)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size = Vector2(900, 0)
 	v.add_child(tip)
