@@ -233,6 +233,34 @@ def ambience_desert(sec):
     return wind + whistle + insects
 
 
+def roll_texture(sec):
+    """Round 22: a ball rolling on short grass: a soft low rumble with a fine
+    grain of blade ticks, slowly wavering as the ball turns over."""
+    t = t_axis(sec)
+    rumble = lowpass(noise(sec), 260, 2) * 0.9
+    grain = bandpass(noise(sec), 900, 3200, 2) * 0.22
+    ticks = np.zeros(len(t))
+    for _ in range(int(sec * 55)):
+        i0 = int(rng.uniform(0, len(t) - 400))
+        ticks[i0:i0 + 300] += bandpass(noise(300 / SR), 1500, 6000, 2) * env(300 / SR, 0.0004, 0.002) * rng.uniform(0.1, 0.35)
+    waver = 0.8 + 0.2 * np.sin(2 * np.pi * 3.1 * t) * np.sin(2 * np.pi * 0.7 * t)
+    return (rumble + grain + ticks) * waver
+
+
+def lip(sec=0.7):
+    """Round 22: the ball catching the rim of the cup and spinning out: a
+    bright plastic knock, a second lighter one and a short scrape."""
+    out = np.zeros(int(sec * SR))
+    for st, a, f in [(0.0, 1.0, 1350), (0.055, 0.45, 1180), (0.1, 0.18, 1400)]:
+        i0 = int(st * SR)
+        k = tone(0.2, f + rng.uniform(-40, 40), 0.018) * 0.7 * a
+        k += bandpass(noise(0.2), 1200, 7000) * env(0.2, 0.0004, 0.006) * a
+        k += thud(0.2, 430, 0.02, 0.4, 700, 3000) * 0.4 * a
+        out[i0:i0 + len(k)] += k[: len(out) - i0]
+    scrape = bandpass(noise(sec), 2500, 8000, 2) * env(sec, 0.02, 0.09) * 0.12
+    return out + scrape
+
+
 def main():
     save("hit_driver", club_hit(0.5, 2500, 9000, 180, 2900, 0.12, 0.9))
     save("hit_iron", club_hit(0.45, 2000, 8000, 240, 3600, 0.18, 0.7))
@@ -256,6 +284,10 @@ def main():
     for name, fn in [("amb_coast", ambience_coast), ("amb_forest", ambience_forest), ("amb_desert", ambience_desert)]:
         x = loop_noise(24.0, fn)
         save(name, x, 0.5)
+    # Round 22 (added at the end, so every sound above stays the same).
+    save("roll", loop_noise(3.0, roll_texture), 0.5)
+    save("lip", lip(), 0.8)
+    save("land_hard", thud(0.22, 380, 0.012, 1.0, 1500, 7000) + tone(0.22, 2100, 0.01) * 0.3, 0.6)
     print("sounds written to", os.path.abspath(OUT))
 
 
