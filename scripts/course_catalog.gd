@@ -53,7 +53,7 @@ static func _halcyon() -> Dictionary:
 		"seed": 1201,
 		"theme": {
 			"pots": true, "rough_sev": 1.1, "kind": "coastal", "mow": "stripes",
-			"green_speed": 1.08, "firm": 1.3,
+			"green_speed": 1.05, "firm": 1.25,
 			"base_h": 22.0, "amp": 2.0, "amp2": 0.6, "freq": 0.011, "valley": 2.0,
 			"hw": 17.0, "oob": 95.0, "waste": false,
 			"tree_types": ["cypress", "cypress", "shrub"], "tree_density": 0.22,
@@ -103,7 +103,7 @@ static func _cedar() -> Dictionary:
 		"seed": 3407,
 		"theme": {
 			"green_tilt": 1.35, "kind": "parkland", "mow": "checker",
-			"green_speed": 1.12, "firm": 0.85,
+			"green_speed": 1.08, "firm": 0.85,
 			"base_h": 30.0, "amp": 3.2, "amp2": 0.5, "freq": 0.007, "valley": 7.0,
 			"hw": 14.0, "oob": 70.0, "waste": false,
 			"tree_types": ["pine", "oak", "pine", "shrub"], "tree_density": 0.9,
@@ -203,7 +203,7 @@ static func _ironwood() -> Dictionary:
 		"seed": 7741,
 		"theme": {
 			"rough_sev": 1.2, "kind": "parkland", "peaks": true, "mow": "chevron",
-			"green_speed": 1.2, "firm": 1.0,
+			"green_speed": 1.08, "firm": 1.0,
 			"base_h": 34.0, "amp": 4.2, "amp2": 0.7, "freq": 0.0075, "valley": 10.0,
 			"hw": 15.0, "oob": 72.0, "waste": false,
 			"tree_types": ["pine", "pine", "oak", "pine", "shrub"], "tree_density": 0.95,

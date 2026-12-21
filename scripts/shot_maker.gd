@@ -116,12 +116,14 @@ static func lie_factor(lie: int, club_i: int, lie_mod := "") -> Dictionary:
 	if lie_mod == "flier" and Clubs.get_club(club_i)["kind"] != "wood":
 		# The grass takes the spin off but hardly any speed: the ball
 		# comes out hot and runs. A flier goes further than you'd expect.
-		f["power"] = maxf(float(f["power"]), 0.97)
-		f["spin"] = float(f["spin"]) * 0.45
+		# (Round 19 tune: milder, so a flier is a surprise to plan for
+		# rather than a stroke lost every time.)
+		f["power"] = maxf(float(f["power"]), 0.93)
+		f["spin"] = float(f["spin"]) * 0.7
 	elif lie_mod == "buried":
-		f["power"] = float(f["power"]) * 0.62
-		f["spin"] = float(f["spin"]) * 0.25
-		f["error"] = float(f["error"]) * 1.35
+		f["power"] = float(f["power"]) * 0.72
+		f["spin"] = float(f["spin"]) * 0.3
+		f["error"] = float(f["error"]) * 1.25
 	return f
 
 
@@ -133,14 +135,14 @@ static func spot_chance(x: float, z: float, salt: int) -> float:
 
 
 ## Round 19: is this a flier or a buried lie? Fliers come from the first cut
-## (about 1 in 3) and the rough (about 1 in 5); a ball that buried itself
+## (about 1 in 7) and the rough (about 1 in 10); a ball that buried itself
 ## on landing (BallPhysics.plugged) is a buried lie.
 static func lie_mod_at(lie: int, at: Vector3, plugged: bool) -> String:
 	if lie == HoleLayout.Surf.SAND and plugged:
 		return "buried"
-	if lie == HoleLayout.Surf.FIRST_CUT and spot_chance(at.x, at.z, 5) < 0.33:
+	if lie == HoleLayout.Surf.FIRST_CUT and spot_chance(at.x, at.z, 5) < 0.15:
 		return "flier"
-	if lie == HoleLayout.Surf.ROUGH and spot_chance(at.x, at.z, 5) < 0.2:
+	if lie == HoleLayout.Surf.ROUGH and spot_chance(at.x, at.z, 5) < 0.1:
 		return "flier"
 	return ""
 
