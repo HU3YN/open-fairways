@@ -241,7 +241,7 @@ void fragment() {
 	vec3 fcol = fairway_col * (0.948 + 0.074 * n_mid + 0.08 * (n_fine - 0.5) + 0.06 * (n_tiny - 0.5));
 	// Mown turf is a touch less saturated than the raw paint colour.
 	fcol = mix(vec3(dot(fcol, vec3(0.3, 0.59, 0.11))), fcol, 0.93) * 0.96;
-	fcol *= 1.0 + 0.096 * stripe * (0.5 + 0.5 * vlook) * stripe_fade;
+	fcol *= 1.0 + 0.101 * stripe * (0.5 + 0.5 * vlook) * stripe_fade;
 	// Slightly darker, longer grass along the fairway edge.
 	fcol *= mix(0.9, 1.0, smoothstep(0.0, 1.6, -fw));
 	// Fairways get the same broad watering patches, more gently.
@@ -348,10 +348,10 @@ void fragment() {
 	// Colour comes from the cut and the cultivar. Keep the local course
 	// variation, but separate shaded long grass from the clipped surfaces.
 	float turf = aw[0] + aw[1] + aw[2] + aw[3];
-	vec3 dye = aw[0] * vec3(0.736, 0.835, 1.19)
-		+ aw[1] * vec3(0.619, 0.688, 1.19)
+	vec3 dye = aw[0] * vec3(0.803, 0.792, 1.24)
+		+ aw[1] * vec3(0.651, 0.64, 1.261)
 		+ aw[2] * vec3(0.57, 0.68, 1.06)
-		+ aw[3] * vec3(0.577, 0.632, 1.13);
+		+ aw[3] * vec3(0.568, 0.58, 1.17);
 	dye += aw[4] * vec3(1.08, 1.065, 1.01) + vec3(aw[5] + aw[6]);
 	// In Forward+ the surface colour is linear, so apply the equivalent
 	// reflectance ratio there. Preserve the course's sand and rock masks.
@@ -374,7 +374,7 @@ void fragment() {
 	vec2 cut = smoothstep(-3.0 * footprint, 3.0 * footprint, blade) * 2.0 - 1.0;
 	cut *= 1.0 - smoothstep(vec2(0.22), vec2(0.80), footprint);
 	float lap = smoothstep(0.34, 0.41, -td);
-	float weave = dot(cut, vec2(0.058, 0.019));
+	float weave = dot(cut, vec2(0.073, 0.026));
 	float roller = 1.0 - smoothstep(0.008, 0.022 + footprint.x, abs(fract(pitch.x) - 0.5));
 	roller *= 1.0 - smoothstep(0.025, 0.13, footprint.x);
 	float cut_lay = tm * mix(-0.105, weave - roller * 0.052, lap);
@@ -386,6 +386,22 @@ void fragment() {
 	float nap = (n_tiny - 0.5) * 0.22 + (n_fine - 0.5) * 0.17 + (tuss - 0.5) * 0.19;
 	float variation = mix(0.30, 0.66, rough_amt) * (1.0 - 0.55 * gm);
 	col *= 1.0 + turf * (cut_lay + nap * variation) * (OUTPUT_IS_SRGB ? 1.0 : 1.65);
+
+	// Reel tracks follow individual passes. Thin overlaps at each side
+	// and slightly different lay along each pass keep the cut directional.
+	float tracks = row.x * 0.676 + 0.008 * n_mid;
+	float tracks_px = fwidth(tracks);
+	float seam = abs(fract(tracks) - 0.5);
+	float pass_edge = 1.0 - smoothstep(0.01, 0.028 + tracks_px, seam);
+	float tread = 1.0 - smoothstep(0.006, 0.018 + tracks_px, abs(seam - 0.094));
+	float track_vis = 1.0 - smoothstep(0.02, 0.13, tracks_px);
+	col *= 1.0 - tm * lap * track_vis * (pass_edge * 0.084 + tread * 0.042);
+
+	// Distinct cool and dry areas across larger slopes, still using the
+	// course's surface weights so the palette stops at paths and hazards.
+	float moisture = smoothstep(0.28, 0.68, n_big * 0.63 + n_huge * 0.37);
+	vec3 growth = mix(vec3(0.89, 0.964, 1.04), vec3(1.09, 1.027, 0.90), moisture);
+	col *= mix(vec3(1.0), OUTPUT_IS_SRGB ? growth : growth * growth, turf);
 
 	// Art textures: each ground type's own grass blades, sand grains or
 	// stone, as a brightness pattern around its average colour, so the
@@ -403,7 +419,7 @@ void fragment() {
 			if (aw[i] < 0.02) continue;
 			// Stretch the turf's native microtexture to keep blade clusters
 			// visible at address. Offset the repeat with broad ground noise.
-			float tile = art_scale[i] * (i < 4 ? 0.89 : 1.0);
+			float tile = art_scale[i] * (i < 4 ? 0.82 : 1.0);
 			vec2 uv = (p + vec2(n_mid, n_big) * 0.34) * tile;
 			vec2 ux = dpx * tile;
 			vec2 uy = dpy * tile;
@@ -414,6 +430,17 @@ void fragment() {
 				uy = dFdy(uv);
 			}
 			vec3 t = textureGrad(art_albedo, vec3(uv, float(i)), ux, uy).rgb;
+			// The blade-scale mip loses contrast at shallow camera angles.
+			// Layer a rotated broader sample with matching UV derivatives
+			// through that transition. Keep the close normals at native scale.
+			if (i < 4 && dist_cam > 1.6) {
+				mat2 shift = mat2(vec2(0.168, 0.126), vec2(-0.126, 0.168));
+				vec2 patch_uv = shift * uv + vec2(n_mid, n_big) * 0.37;
+				vec3 patch_rgb = textureGrad(art_albedo, vec3(patch_uv, float(i)),
+					shift * ux, shift * uy).rgb;
+				float blend = smoothstep(1.6, 11.0, dist_cam) * 0.45;
+				t = mix(t, patch_rgb, blend);
+			}
 			// The texture's average is its smallest mip level, read here so
 			// it is in the same colour space as t on every renderer (the
 			// laptop renderer may hand back sRGB values for this array).
@@ -430,7 +457,7 @@ void fragment() {
 			}
 			vec3 ratio = t / max(tavg, vec3(0.01));
 			float lr = dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(tavg, vec3(0.3, 0.59, 0.11)), 0.01);
-			det += aw[i] * mix(vec3(1.0), clamp(mix(vec3(lr), ratio, 0.3), vec3(0.35), vec3(2.0)), art_strength[i] * (i < 4 ? 0.89 : 1.0));
+			det += aw[i] * mix(vec3(1.0), clamp(mix(vec3(lr), ratio, 0.3), vec3(0.35), vec3(2.0)), art_strength[i] * (i < 4 ? 0.99 : 1.0));
 			if (!art_lite) {
 				nsum += aw[i] * textureGrad(art_normal, vec3(uv, float(i)), ux, uy).rgb;
 				rsum += aw[i] * textureGrad(art_rough, vec3(uv, float(i)), ux, uy).r;
