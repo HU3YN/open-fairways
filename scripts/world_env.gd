@@ -43,9 +43,9 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 	t["cloud_shade"] = Color(0.62, 0.68, 0.76)
 	t["glow_col"] = Color(1.0, 0.45, 0.15)
 	t["glow"] = 0.0
-	t["ambient"] = 0.9
+	t["ambient"] = 1.06
 	t["haze"] = 0.0
-	t["gradient_pow"] = 0.5
+	t["gradient_pow"] = 0.60
 	t["mid"] = Color(0.8, 0.8, 0.7)
 	t["mid_amount"] = 0.0
 	match p_light:
@@ -88,6 +88,8 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 			t["mid_amount"] = 0.75
 			t["ambient"] = 0.8
 			t["haze"] = 1.0
+	# Scale once for the sun, cloud and water materials together.
+	t["sun_energy"] = float(t["sun_energy"]) * 0.87
 	return t
 
 
@@ -129,7 +131,9 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 1.0
+	# A diffuse fill keeps faces and shaded façades readable under the eaves.
+	env.ambient_light_color = Color(0.72, 0.76, 0.81).lerp(t["sun_col"], 0.16)
+	env.ambient_light_sky_contribution = 0.76
 	env.ambient_light_energy = float(t["ambient"])
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
@@ -139,8 +143,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	# under trees). Ultra adds indirect light bounce (SSIL): green light
 	# bouncing off the turf onto the golfer and tree trunks.
 	env.ssao_enabled = quality >= 1
-	env.ssao_radius = 1.2
-	env.ssao_intensity = 1.6
+	env.ssao_radius = 0.74
+	env.ssao_intensity = 1.32
 	env.ssao_power = 1.4
 	env.ssao_detail = 0.6
 	env.ssil_enabled = quality >= 2
@@ -158,18 +162,18 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	var fc: Color = t["fog"]
 	env.fog_light_color = fc
-	env.fog_light_energy = 1.0
+	env.fog_light_energy = 0.87
 	env.fog_sun_scatter = 0.25
-	env.fog_density = float(t["fog_density"])
+	env.fog_density = float(t["fog_density"]) * 0.84
 	# Aerial perspective: far hills and tree lines take on the sky colour,
 	# which is what makes distance read as distance.
 	env.fog_aerial_perspective = 0.8
 	env.fog_sky_affect = 0.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 0.98
-	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 0.91
+	env.adjustment_contrast = 1.025
 	if light == 2:
-		env.adjustment_saturation = 1.12
+		env.adjustment_saturation = 1.01
 		env.glow_intensity = 0.45
 	_build_haze(t)
 
@@ -195,9 +199,9 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		sun.directional_shadow_max_distance = 150.0
 		sun.directional_shadow_split_1 = 0.1
-	sun.shadow_blur = 1.2
+	sun.shadow_blur = 1.65
 	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.2
+	sun.shadow_normal_bias = 0.84
 	sun.light_angular_distance = 0.5
 	if float(t["sun_elev"]) < 15.0:
 		# A low sun grazes the ground: a touch more bias keeps the long

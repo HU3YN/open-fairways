@@ -29,6 +29,78 @@ uniform float gradient_pow = 0.5;
 uniform vec3 mid_col : source_color = vec3(0.8, 0.8, 0.7);
 uniform float mid_amount = 0.0;
 
+// A distant watershed beyond the course's two geometric hill rings.
+// Follow a circle through the noise field to avoid a seam at north.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+const bool SRGB_SKY = true;
+#else
+const bool SRGB_SKY = false;
+#endif
+
+float relief(vec2 p) {
+	return textureLod(cloud_noise, p, 0.0).r - 0.5;
+}
+
+vec3 mountains(vec3 ray, vec3 sky_col, vec3 sun) {
+	vec2 az = normalize(ray.xz);
+	vec2 east = vec2(-az.y, az.x);
+	float h = ray.y;
+	float side = dot(east, sun.xz);
+	// The existing terrain palette is constant across weather and time of day.
+	vec3 grass = SRGB_SKY ? ground_col : 1.055 * pow(ground_col, vec3(1.0 / 2.4)) - vec3(0.055);
+	float ratio = grass.r / max(grass.g, 0.001);
+	float arid = smoothstep(0.79, 0.85, ratio);
+	float alpine = 1.0 - smoothstep(0.571, 0.60, ratio);
+	float coast = smoothstep(0.66, 0.70, ratio) * (1.0 - arid);
+	if (coast > 0.99) { return sky_col; }
+	float height_scale = 1.0 + 0.32 * arid + 0.24 * alpine - 0.94 * coast;
+	// Wide saddles interrupt the ridgeline between groups of peaks.
+	float saddle = dot(az, vec2(0.87, 0.49));
+	float basin = sin(7.0 * saddle + 1.3) * sin(4.2 * az.y + az.x);
+	height_scale *= 0.83 + 0.31 * basin;
+	float y = h / height_scale;
+	if (y > 0.29 || y <= 0.018) { return sky_col; }
+	vec3 haze = mix(horizon_col, sky_col, 0.45);
+	vec3 rock = mix(vec3(0.22, 0.32, 0.43), vec3(0.52, 0.32, 0.26), arid);
+	if (!SRGB_SKY) {
+		rock = pow(rock, vec3(2.2));
+	}
+	for (int i = 0; i < 3; i++) {
+		float layer = float(i);
+		vec2 p = az * (0.205 + 0.079 * layer) + vec2(0.21, 0.59) * layer;
+		p += vec2(0.46, 0.31) * arid + vec2(0.19, 0.84) * alpine;
+		float bulk = relief(p);
+		float ridge = 0.146 - 0.042 * layer + bulk * 0.138;
+		ridge += (0.14 - abs(relief(p * 3.13))) * 0.077 + relief(p * 9.7) * 0.022;
+		// Broad table tops and broken sandstone shoulders in dry country.
+		float shelf = floor(ridge * 29.0);
+		float ledge = (shelf + smoothstep(0.24, 0.76, fract(ridge * 29.0))) / 29.0;
+		ridge = mix(ridge, ledge, 0.78 * arid);
+		ridge += 0.009 * relief(az * 14.0 + layer);
+		float depth = ridge - y;
+		if (depth < -0.002) { continue; }
+		// Offset the rock strata down the face to draw branching gullies.
+		vec2 q = az * 2.9 + layer + east * (y * (0.6 + 2.3 * bulk) + bulk * 0.19) + az * y * 1.7;
+		float slope = relief(q);
+		float crags = relief(q * 3.9 + slope * 0.31);
+		float grain = relief(q * 12.8 + crags * 0.5);
+		float facing = (relief(q + east * 0.031) - slope) * side;
+		float light = smoothstep(-0.072, 0.08, facing + crags * 0.12);
+		vec3 base = mix(rock, rock * vec3(0.67, 0.98, 0.79),
+			(1.0 - arid) * (1.0 - smoothstep(0.077, 0.141, y + slope * 0.04)));
+		vec3 face = base * (0.72 + slope * 0.38 + crags * 0.54 + grain * 0.25);
+		face += cloud_tint * vec3(0.19, 0.16, 0.135) * light;
+		float snow = smoothstep(0.145, 0.172, y + 0.055 * crags + 0.035 * grain);
+		face = mix(face, cloud_tint * (0.67 + light * 0.32), snow * alpine);
+		float bench = relief(vec2(y * 13.8 + slope * 0.045, 0.48));
+		face *= 1.0 + arid * bench * 0.32;
+		float opacity = (0.335 + layer * 0.115) * smoothstep(0.018, 0.092, y);
+		vec3 range_col = mix(haze, face, opacity);
+		sky_col = mix(sky_col, range_col, smoothstep(-0.0014, 0.0014, depth));
+	}
+	return sky_col;
+}
+
 void sky() {
 	vec3 d = normalize(EYEDIR);
 	float h = d.y;
@@ -71,6 +143,12 @@ void sky() {
 	if (LIGHT0_ENABLED && !AT_CUBEMAP_PASS) {
 		float disk = smoothstep(0.99985, 0.99995, sd);
 		col += LIGHT0_COLOR * disk * 40.0;
+	}
+	// Keep the scene's ambient radiance unchanged.
+	if (!AT_CUBEMAP_PASS && h > 0.0 && h < 0.43) {
+		vec3 sun = vec3(0.4, 0.8, 0.4);
+		if (LIGHT0_ENABLED) { sun = LIGHT0_DIRECTION; }
+		col = mountains(d, col, sun);
 	}
 	COLOR = col * exposure;
 }

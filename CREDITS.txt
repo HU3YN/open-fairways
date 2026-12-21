@@ -94,3 +94,44 @@ and ground textures. No additional third-party artwork.
 Matte finishes — original Open Fairways material work in Blender 4.3.2.
 Short-range vertex shading was baked from the existing meshes. The golfer
 uses the same credited character base. No new external assets were used.
+
+Course naturalism — original RidgeOak and Myrtle geometry, secondary
+branches and leaf sprays. Vertex occlusion baked in Blender 4.3.2.
+Uses the existing Open Fairways procedural leaf and terrain textures.
+Turf, bunker and foliage shader changes are original project work.
+
+Highlands — original procedural ridgelines, strata, cloud shading,
+turf depth and grass fans by Open Fairways. Uses the project's existing
+generated Perlin noise and turf maps. No external artwork added.
+
+Field Study
+Four original 1024 px turf materials with albedo, normal and roughness
+maps. The blade and thatch generator uses FastNoise Lite (MIT, Auburn,
+Jordan Peck and contributors) offline for periodic growth fields.
+https://github.com/Auburn/FastNoiseLite/tree/785f37a9ad76e283586a379675085f2063ae03f7
+
+Terrain3D by Cory Petkovsek, Roope Palmroos and contributors (MIT)
+was a reference for dual scaling and broad colour variation. The game
+uses its own shader implementation and its own course geometry.
+https://github.com/TokisanGames/Terrain3D/tree/ea9067bfcecf8f91d2db0cf96697b4ff7010f5a7/src/shaders
+
+Original oak and myrtle shoots and root growth. Blender baked vertex
+shading. Far geometry simplification, cache and vertex fetch optimization
+used meshoptimizer by Arseny Kapoulkine and contributors (MIT) offline.
+https://github.com/zeux/meshoptimizer/tree/67a14bf4845963b35b67f857234ab3baf62260d9
+No third-party code or additional runtime dependencies are distributed.
+The stone-colour twill tailoring, cap and footwear refinements are original
+Open Fairways work on the credited MakeHuman-based golfer.
+
+Tournament Grounds — original clubhouse porticos, mullions, terraces,
+dormers, planting, grandstand roof bays and golfer anatomy refinements.
+Visual swing study only, no footage, motion data or code imported
+McNally et al., GolfDB, CVPR Workshops 2019
+https://github.com/wmcnally/golfdb/blob/a63b4ce8c0900d09abbe92519223efe16810f5f4/test_video.mp4
+
+Tournament Grounds materials — original 512 px masonry, cedar, shake
+and patinated metal colour, normal and packed surface maps generated
+offline with FastNoise Lite, credited above. Material Maker's brick node
+informed the mortar spacing, bevels and staggered courses. No code or
+texture data imported. Rodolphe Suescun and contributors, MIT
+https://github.com/RodZill4/material-maker/blob/8ab66fa760e241a125cfcacf54a204778d349f51/addons/material_maker/nodes/bricks.mmg
