@@ -124,8 +124,12 @@ var shot_speed := 0.0         # ball speed at impact, m/s
 var shot_apex := 0.0          # highest point above where it was hit, m
 
 
+var _mode := 0
+
+
 func setup(p_course: int, mode: int, p_quality: int, p_light: int = 0) -> void:
 	course_i = p_course
+	_mode = mode
 	quality = p_quality
 	light = p_light
 	course = CourseCatalog.get_course(course_i)
@@ -224,8 +228,54 @@ func start_round() -> void:
 	hole_k = 0
 	round_stats.reset()
 	_round_recorded = false
+	_apply_resume()
 	hud.show_end(false)
 	load_hole()
+
+
+## Round 23: carry on a saved round (see saved_round.gd). main.gd sets
+## resume_state before the game starts; it is used once, by the first round.
+var resume_state := {}
+var save_progress := true      # main.gd turns this off for test runs that play themselves
+
+
+func _apply_resume() -> void:
+	if resume_state.is_empty():
+		return
+	var d := resume_state
+	resume_state = {}
+	var saved: Array = d["holes"]
+	if saved.size() != holes.size():
+		return
+	for i in holes.size():
+		if int(saved[i]) != holes[i]:
+			return
+	hole_k = int(d["hole_k"])
+	scores = (d["scores"] as Array).duplicate()
+	round_stats.shots = (d["stats_shots"] as Array).duplicate(true)
+	round_stats.holes = (d["stats_holes"] as Dictionary).duplicate(true)
+
+
+## Saves the round so it can be resumed from hole next_k.
+func _save_resume(next_k: int) -> void:
+	if not save_progress:
+		return
+	var d := {
+		"holes": Array(holes), "hole_k": next_k, "scores": scores.duplicate(),
+		"stats_shots": round_stats.shots.duplicate(true), "stats_holes": round_stats.holes.duplicate(true),
+	}
+	if champ:
+		d["kind"] = "champ"
+		d["event"] = champ.event_i
+		d["length"] = champ.length_i
+		d["level"] = champ.level_i
+		d["champ"] = champ.to_save()
+	else:
+		d["kind"] = "play"
+		d["course"] = course_i
+		d["mode"] = _mode
+		d["light"] = light
+	SavedRound.save(d)
 
 
 # ---------------------------------------------------------------------------
@@ -1081,6 +1131,9 @@ func _hole_finished(picked_up: bool) -> void:
 	hud.hint("Press Space to continue")
 	if champ:
 		_champ_after_hole()
+	# Round 23: keep the round so far, ready to carry on from the next hole.
+	if hole_k + 1 < holes.size() and not (champ and champ.in_playoff):
+		_save_resume(hole_k + 1)
 	if not autoplay:
 		await get_tree().create_timer(1.6).timeout
 		if state == S.HOLE_DONE:
@@ -1101,6 +1154,8 @@ func _next_hole() -> void:
 
 func _round_done() -> void:
 	_set_state(S.ROUND_DONE)
+	if save_progress:
+		SavedRound.clear("champ" if champ else "play")
 	hud.hint("")
 	var data := _score_data()
 	data["stats"] = round_stats.summary()
@@ -1662,6 +1717,15 @@ func _show_round_summary() -> void:
 	hud.show_play(false)
 	_end_camera()
 	waiting_next_round = true
+	# Round 23: the next round can be started later from the menu.
+	if save_progress:
+		var next_holes := champ.round_holes()
+		var empty: Array = []
+		for i in next_holes.size():
+			empty.append(null)
+		SavedRound.save({"kind": "champ", "event": champ.event_i, "length": champ.length_i, "level": champ.level_i,
+			"champ": champ.to_save(), "holes": Array(next_holes), "hole_k": 0, "scores": empty,
+			"stats_shots": [], "stats_holes": {}})
 	var done_round := champ.round_no - 1
 	var p := champ.player()
 	var sub := "You are %s at %s after %d holes." % [Championship.position_words(int(p["pos"]), p["pos_text"]), Hud.to_par_text(p["total"]), done_round * 18]
@@ -1688,6 +1752,8 @@ func _player_row() -> Dictionary:
 ## The event is over: save the result, show the standings and the trophy.
 func _event_done() -> void:
 	_set_state(S.ROUND_DONE)
+	if save_progress:
+		SavedRound.clear("champ" if champ else "play")
 	waiting_next_round = false
 	hud.hint("")
 	hud.show_play(false)

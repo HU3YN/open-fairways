@@ -11,6 +11,7 @@ extends Node3D
 
 signal play(course: int, mode: int, quality: int, light: int)
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
+signal resume(kind: String, quality: int)   # round 23: carry on the saved round
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
@@ -38,6 +39,9 @@ var course_title: Label
 var course_tag: Label
 var course_info: Label
 var records_label: Label   # round 20: personal bests and career line
+var resume_label: Label    # round 23: the round in progress, if there is one
+var resume_btn: Button
+var _saved := {}           # round 23: "play" / "champ" -> the saved round
 var _records := {}
 var play_btn: Button
 var cam: CameraRig
@@ -116,6 +120,10 @@ func _build_ui() -> void:
 	records_label.custom_minimum_size = Vector2(740, 0)
 	v.add_child(records_label)
 	_records = Records.load_all()
+	resume_label = hud.label("", hud.f_cond_semi, 23, Hud.GOOD)
+	v.add_child(resume_label)
+	for k in ["play", "champ"]:
+		_saved[k] = SavedRound.load_round(k)
 	detail = hud.label("", hud.f_reg, 20, Hud.DIM)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(740, 0)
@@ -142,6 +150,8 @@ func _build_ui() -> void:
 	v.add_child(hb)
 	play_btn = hud.button("Play", "play", hb, true)
 	play_btn.custom_minimum_size = Vector2(280, 62)
+	resume_btn = hud.button("Resume", "resume", hb)
+	resume_btn.custom_minimum_size = Vector2(200, 62)
 	quit_btn = hud.button("Quit", "quit", hb)
 	quit_btn.custom_minimum_size = Vector2(160, 62)
 	hud.menu_action.connect(_on_action)
@@ -202,7 +212,22 @@ func _update_focus() -> void:
 	play_btn.focus_neighbor_top = play_btn.get_path_to(vis[-1])
 	quit_btn.focus_neighbor_top = quit_btn.get_path_to(vis[-1])
 	play_btn.focus_neighbor_bottom = play_btn.get_path_to(vis[0])
+	resume_btn.focus_neighbor_top = resume_btn.get_path_to(vis[-1])
+	resume_btn.focus_neighbor_bottom = resume_btn.get_path_to(vis[0])
 	crowns_panel.visible = menu_mode == 1
+	_refresh_resume()
+
+
+## Round 23: a Resume button and a line about the round when one is saved
+## for this page (free play or championship).
+func _refresh_resume() -> void:
+	var d: Dictionary = _saved.get("champ" if menu_mode == 1 else "play", {})
+	resume_btn.visible = not d.is_empty()
+	resume_label.visible = not d.is_empty()
+	if not d.is_empty():
+		resume_label.text = ("In progress: " + SavedRound.summary(d)).to_upper()
+	if not resume_btn.visible and resume_btn.has_focus():
+		play_btn.grab_focus()
 
 
 ## The course shown behind the menu.
@@ -329,6 +354,9 @@ func _on_action(id: String) -> void:
 			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
 		else:
 			play.emit(course_i, mode, quality, light)
+	elif id == "resume":
+		sfx.play("ui_select", -4)
+		resume.emit("champ" if menu_mode == 1 else "play", quality)
 	elif id == "quit":
 		get_tree().quit()
 
