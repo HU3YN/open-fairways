@@ -135,7 +135,7 @@ func _build_fescue_and_flowers() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = layout.rng.seed + 911
 	var b := layout.bbox
-	var step := 1.9
+	var step: float = 1.90 if Perf.laptop else [1.77, 1.59, 1.46][quality]
 	var z := b.position.y
 	while z < b.end.y:
 		var x := b.position.x
@@ -459,6 +459,12 @@ func _build_edge_shrubs() -> void:
 # Distant hills
 # ---------------------------------------------------------------------------
 
+# Match the active morning or evening haze after the environment enters the tree.
+func _match_hill_haze(mat: ShaderMaterial) -> void:
+	if is_inside_tree() and get_world_3d().environment:
+		mat.set_shader_parameter("haze", get_world_3d().environment.fog_light_color)
+
+
 ## Two rings of hills far beyond the course, so the horizon is never a flat
 ## line. The fog's aerial perspective turns them hazy and blue with
 ## distance, which is what sells the depth.
@@ -482,11 +488,13 @@ func _build_far_hills() -> void:
 			near_col = leaf * 0.9
 			far_col = leaf.lerp(Color(0.35, 0.42, 0.5), 0.45)
 			tall = 1.15
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/foothills.gdshader")
+	mat.set_shader_parameter("land_noise", Textures.noise_tex)
+	mat.set_shader_parameter("haze", theme["fog"])
+	mat.set_shader_parameter("dry", kind == "desert")
 	var mi := MeshInstance3D.new()
+	mi.tree_entered.connect(_match_hill_haze.bind(mat), CONNECT_DEFERRED)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_hill_ring(st, centre, 2350.0, 90.0 * tall, near_col, 41)

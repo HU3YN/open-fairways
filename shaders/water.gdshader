@@ -172,15 +172,15 @@ void fragment() {
 		float foot = length(fwidth(wpos.xz));
 		float sharp = 1.0 - smoothstep(0.08, 0.5, foot);
 		float sp = (pow(rs, 700.0) * 6.0 + pow(rs, 120.0) * mask * 1.6) * sharp + pow(rs, 24.0) * mask * 0.22;
-		sp = min(sp, 3.0);
+		sp = 1.65 * sp / (1.65 + sp);
 		glint = sun_light * sp * (1.0 - foam) * cloud_light(wpos);
 	}
 
 	ALBEDO = col;
 	EMISSION = glint;
-	ROUGHNESS = mix(0.06, 0.6, foam);
+	ROUGHNESS = mix(0.105 + wind * 0.092, 0.72, foam);
 	METALLIC = 0.0;
-	SPECULAR = 0.6;
+	SPECULAR = 0.32;
 	// Fresnel: looking across the water at a low angle it turns into a
 	// mirror of the sky, looking straight down you see into it.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);

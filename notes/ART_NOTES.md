@@ -79,8 +79,6 @@ Still open for art:
 
 The existing oak and shrub paths load the revised near and far models. Keep the same foliage material and leaf texture. The shader bends the upper crown slightly per instance. Ground positions and collision shapes stay unchanged.
 
-Godot 4.7.2 Compatibility at quality 0 showed a flat, pale skyline on Sunstone Canyon hole 1. Claude can assign a dedicated material in `scripts/landscape.gd` at `_build_far_hills()`. The two hill rings currently use a vertex-colour StandardMaterial3D, so the terrain shader cannot add relief there. Preserve the existing distance fog and use the ring vertex colours as the base for darker eroded gullies and warmer exposed ridges.
-
 ## Highlands
 
 The sky draws three distant ridges behind the existing hill meshes. Only the visible sky changes. The ambient cubemap stays as before. On the four current courses the rough colour ratio distinguishes the cool alpine, parkland, coastal and dry palettes. This is independent of the time of day. If those colours change or another course is added, Claude should pass the course kind to the sky shader explicitly from WorldEnv. The generated ranges have no collision or near-field parallax.
@@ -89,24 +87,34 @@ The near grass fan uses HoleWorld._grass_clump's unindexed nine-corner layout an
 
 Check hardware frame times and the Forward+ colour response before release. Compatibility captures here use software rendering.
 
-### Nearer hill material for Claude
-
-The pale band below the new skyline comes from the existing hill rings. For the optional second step, replace the StandardMaterial3D setup in `Landscape._build_far_hills()` with the following. Keep the current mesh, material_override assignment and shadow flags. The shader includes distance haze so it disables the second fog pass on these two rings only.
-
-```gdscript
-var mat := ShaderMaterial.new()
-mat.shader = load("res://shaders/foothills.gdshader")
-mat.set_shader_parameter("land_noise", Textures.noise_tex)
-mat.set_shader_parameter("haze", theme["fog"])
-mat.set_shader_parameter("dry", kind == "desert")
-```
-
-Update the haze colour when switching time of day if the active fog colour differs from the theme default. The coastal sky skips the extra mountain layer to preserve the open sea.
-
 ## Field Study
 
 The existing SurfaceArt array loads the new 1K green, fairway, fringe and rough textures. Keep the current layer order and mipmaps. A second rotated albedo sample blends in between 1.6 m and 11 m for grass layers only, ending with the normal art distance fade. This adds texture bandwidth. Check laptop GPU timings before release. No Terrain3D plugin or external library is needed at runtime.
 
 The oak and myrtle have higher detail nearby. The far versions retain the leaf cards while simplifying the solid parts. Keep existing switch distances. The golfer now wears stone twill so folds remain visible when the trousers are in shadow. The rig, material order, indices, joint weights and UVs are unchanged.
 
-Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. The cart path is still bright and nearly featureless. Claude can expose its path material for a textured aggregate surface. The foothill handoff above remains separate.
+Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. The cart path is still bright and nearly featureless. Claude can expose its path material for a textured aggregate surface.
+
+## Tournament Grounds
+
+[Compare the previous and updated clubhouse and tee in Godot](tournament-grounds.jpg)
+
+Keep the external 512 px maps in assets/architecture alongside life.glb. Their import settings provide mipmaps for the roof and façade at distance. Use the existing Godot mesh LOD imports. The golfer retains all 163 joints, skin weights and ten surfaces.
+
+The visual changes in scripts/world_env.gd balance sunlight, ambient fill, contact shading, shadow softness, colour and fog. scripts/landscape.gd now assigns shaders/foothills.gdshader to the hill rings and reads the active haze when the mesh enters the tree. Rebuild the landscape if switching environments in place. shaders/water.gdshader softens glints. scripts/hole_world.gd and scripts/landscape.gd increase grass, fescue and flower density outside laptop mode. Check Forward+ and laptop frame times on hardware.
+
+### Swing handoff for Claude
+
+In scripts/golfer.gd check _apply_pose() and _solve() during the follow-through, held finish and start of _relax_k(). Keep forearms and hands clear of the head and cap. Preserve grip, impact and swing timing. Test full power with clubs 0 and 6 and keep 13 as a control. Add head and cap checks alongside the trunk measurement in tools/swing_metrics.gd.
+
+With swing commit a04f3e4 and the updated golfer, the driver touches the cap at frame 477 and the iron at 475. Both gloves intersect the head at 478 and arm skin at 479. The last detected head contacts are at 612 and 615 respectively. No putter or shirt contacts were detected. The downswing starts at frame 444 at 60 Hz.
+
+Run from the imported project root with Godot 4 and Blender 4.3. The two diagnostic files are excluded from project import.
+
+```sh
+export POSE_DIR="$(mktemp -d)"
+godot --headless --script notes/clearance/capture.gd &&
+blender -b --python-exit-code 1 -P notes/clearance/overlap.py
+```
+
+Each club should print 361 samples and an empty dictionary. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The test skins the current base mesh using captured Godot poses. It checks selected head and cap triangles against arm skin, glove and shirt shoulders. It cannot rule out contact between samples or on different LODs. Recheck the rest-pose selections if replacing the golfer.

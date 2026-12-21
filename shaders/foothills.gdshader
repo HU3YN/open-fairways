@@ -23,5 +23,7 @@ void fragment() {
 	vec3 tint = dry ? vec3(1.0, 0.78, 0.64) : vec3(0.68, 0.90, 0.97);
 	vec3 base = COLOR.rgb * tint * (0.62 + 0.6 * face);
 	float valley = 1.0 - smoothstep(0.0, 134.0, point.y + 33.0 * (fold - 0.5));
-	ALBEDO = mix(base, haze, 0.40 + 0.24 * valley);
+	float warmth = smoothstep(0.0, 0.25, haze.r - haze.b);
+	base = mix(base, base * vec3(1.23, 0.88, 0.71), warmth);
+	ALBEDO = mix(base, haze, 0.50 + 0.20 * valley);
 }

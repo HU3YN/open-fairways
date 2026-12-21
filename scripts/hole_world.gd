@@ -489,7 +489,7 @@ func _build_grass() -> void:
 	grass_mat.set_shader_parameter("fade_end", [85.0, 130.0, 190.0][clampi(quality, 0, 2)])
 	var density: float = theme["grass"]
 	var q := clampi(quality, 0, 2)
-	var spacing: float = [1.6, 1.05, 0.8][q]
+	var spacing: float = [1.6, 1.05, 0.8][q] if Perf.laptop else [1.43, 0.93, 0.72][q]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = layout.rng.seed + 77
 	# Grass is split into square chunks so the GPU only draws the chunks in
