@@ -26,6 +26,16 @@ func _click() -> void:
 	Input.flush_buffered_events()
 
 
+func _key(k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.pressed = down
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+		await process_frame
+
+
 func _wait(sec: float) -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < sec * 1000.0:
@@ -82,5 +92,25 @@ func _run(main: Node) -> void:
 		_click()
 		await _wait(0.3)
 		_check(game.state == Game.S.AIM, "click with help open doesn't swing")
+		if game.help_open:
+			game._toggle_help(false)
+		# 4. Round 21: the caddie's card shows in free play, and T hides and
+		# shows it again (twice, so the saved choice ends where it started).
+		var was: bool = game.caddie_tips
+		if not was:
+			await _key(KEY_T)
+			await _wait(0.2)
+		await _wait(2.0)
+		var p: Control = game.hud.caddie_panel
+		_check(p != null and p.visible and game.hud.caddie_label.text != "", "caddie card shows in free play: %s" % (game.hud.caddie_label.text if p else "none"))
+		await _key(KEY_T)
+		await _wait(0.3)
+		_check(not game.caddie_tips and not p.visible, "T hides the caddie card")
+		await _key(KEY_T)
+		await _wait(2.0)
+		_check(game.caddie_tips and p.visible, "T shows it again")
+		if not was:
+			await _key(KEY_T)
+			await _wait(0.2)
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

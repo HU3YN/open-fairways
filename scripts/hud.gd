@@ -323,6 +323,55 @@ func _build_toast() -> void:
 	toast_box.modulate.a = 0.0
 
 
+## Round 21: the caddie's line in free play. The championship has its own
+## (broadcast_hud.gd); this is the same card, built only for free play.
+var caddie_panel: PanelContainer
+var caddie_label: Label
+
+
+func build_caddie_note() -> void:
+	if caddie_panel:
+		return
+	caddie_panel = panel(PANEL_SOFT, 6, 14)
+	caddie_panel.anchor_top = 1.0
+	caddie_panel.anchor_bottom = 1.0
+	caddie_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	caddie_panel.offset_left = 40
+	caddie_panel.offset_right = 40 + 560
+	caddie_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	play_ui.add_child(caddie_panel)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	caddie_panel.add_child(h)
+	var tag := label("CADDY", f_cond, 22, ACCENT)
+	tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	h.add_child(tag)
+	caddie_label = label("", f_med, 20, TEXT)
+	caddie_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	caddie_label.custom_minimum_size = Vector2(470, 0)
+	h.add_child(caddie_label)
+	caddie_panel.visible = false
+	add_focus_item("info", caddie_panel)
+
+
+func set_caddie_note(text: String) -> void:
+	if caddie_panel == null:
+		return
+	caddie_label.text = text
+	caddie_panel.visible = text != ""
+	if caddie_panel.visible:
+		_place_caddie_note()
+
+
+## Sits just above the club card (its height depends on the font).
+func _place_caddie_note() -> void:
+	var club_card := club_name.get_parent().get_parent() as Control
+	if club_card == null:
+		return
+	caddie_panel.offset_bottom = -(get_viewport().get_visible_rect().size.y - club_card.get_global_rect().position.y) - 12.0
+	caddie_panel.offset_top = caddie_panel.offset_bottom - caddie_panel.get_combined_minimum_size().y
+
+
 func _build_hint() -> void:
 	hint_label = outlined(label("", f_med, 21, Color(0.92, 0.93, 0.9)), 6)
 	hint_label.anchor_left = 0.5
@@ -367,6 +416,7 @@ func _build_help() -> void:
 		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
 		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
 		["Landing view", "C", "Y"],
+		["Caddie tips", "T  (free play)", "Right stick click"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -732,6 +782,8 @@ func _update_focus(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	_update_focus(dt)
+	if caddie_panel and caddie_panel.visible:
+		_place_caddie_note()
 	if toast_t > 0.0:
 		toast_t -= dt
 		if toast_t < 0.6:

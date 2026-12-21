@@ -201,6 +201,10 @@ func _ready() -> void:
 		hud.root.add_child(results)
 		(hud.pause_box.get_child(4) as Button).text = "RESTART EVENT"
 		_sfx_call("set_crowd_ambience", [0.7])
+	else:
+		# Round 21: the caddie reads each shot in free play too (T hides it).
+		hud.build_caddie_note()
+		caddie_tips = _load_tips()
 	start_round()
 
 
@@ -413,6 +417,8 @@ func _new_shot() -> void:
 			_crowd_new_shot()
 		_crowd_prepped = false
 		_caddy_later()
+	elif caddie_tips:
+		_caddy_later()
 
 
 ## Round 18: the slope under the ball for the current aim.
@@ -595,6 +601,8 @@ func _aim_update(dt: float) -> void:
 		preview_dirty = true
 		pin_power = -1.0
 		_update_club_hud()
+	if champ == null and Input.is_action_just_pressed("caddie_tips"):
+		_toggle_tips()
 	if Input.is_action_just_pressed("landing_view") and club != Clubs.PUTTER:
 		landing_view = not landing_view
 		cam.mode = CameraRig.Mode.LANDING if landing_view else CameraRig.Mode.AIM
@@ -816,9 +824,9 @@ func _on_impact() -> void:
 	round_stats.shot_start(hole_k, layout.par, strokes, shot_dist0, lie, lie == HoleLayout.Surf.TEE)
 	hud.intro_card.dismiss()
 	hud.hide_shot_stats()
+	_caddy_token += 1
+	_show_caddy("")
 	if champ:
-		_caddy_token += 1
-		bcast.set_caddy("")
 		bcast.hide_lower_third()
 		if strokes == 1 and lie == HoleLayout.Surf.TEE:
 			_react("tee_off")
@@ -1912,10 +1920,48 @@ var _work_us := 0
 func _caddy_later() -> void:
 	_caddy_token += 1
 	var tok := _caddy_token
-	bcast.set_caddy("")
+	_show_caddy("")
 	var txt: String = await _caddy_advice()
-	if tok == _caddy_token and bcast and is_instance_valid(bcast) and state <= S.BACKSWING:
+	if tok == _caddy_token and is_instance_valid(self) and state <= S.BACKSWING:
+		_show_caddy(txt)
+
+
+## The caddie's card: the broadcast one in a championship, the HUD's in free play.
+func _show_caddy(txt: String) -> void:
+	if bcast and is_instance_valid(bcast):
 		bcast.set_caddy(txt)
+	elif hud:
+		hud.set_caddie_note(txt)
+
+
+## Round 21: free play remembers whether you want the caddie's tips.
+var caddie_tips := true
+
+
+func _load_tips() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return true
+	return bool(cfg.get_value("play", "tips", true))
+
+
+func _toggle_tips() -> void:
+	caddie_tips = not caddie_tips
+	sfx.play("ui_move", -6)
+	if caddie_tips:
+		hud.hint("Caddie tips on  (T to hide)")
+		if state == S.AIM:
+			_caddy_later()
+	else:
+		_caddy_token += 1
+		_show_caddy("")
+		hud.hint("Caddie tips off  (T to show)")
+	if autoplay:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "tips", caddie_tips)
+	cfg.save(Championship.SETTINGS)
 
 
 ## Lets a frame go by once this bit of work has taken about 4 ms.
@@ -1968,17 +2014,27 @@ func _caddy_advice() -> String:
 		var c_name: String = CLUB_WORDS[club]
 		var plan := ""
 		if lie == HoleLayout.Surf.TEE and layout.par >= 4:
-			var dog: float = layout.spec.get("d", 0.0)
+			# Round 21: read the bend from the hole itself, the same way
+			# the hole card does, so the two never disagree.
+			var shape := HoleIntroCard.shape_text(layout)
 			var water: String = layout.spec.get("w", "")
-			if dog < -0.15:
+			if shape == "DOGLEG LEFT":
 				plan = "the fairway bends left"
-			elif dog > 0.15:
+			elif shape == "DOGLEG RIGHT":
 				plan = "the fairway bends right"
+			elif shape == "DOUBLE DOGLEG":
+				plan = "it snakes both ways, keep it in the fairway"
 			else:
 				plan = "straight away, just find the fairway"
 			if water == "side_l" or water == "side_r":
 				plan += ", water down the %s" % ("left" if water == "side_l" else "right")
+		elif lie == HoleLayout.Surf.SAND:
+			# Round 21: no fairway wood out of a bunker. Name a sensible club.
+			c_name = "sand wedge" if lie_mod == "buried" else "7-iron"
+			plan = "just get it out" if lie_mod == "buried" else "pick it clean and get it back in play"
 		else:
+			if longest >= 0:
+				c_name = CLUB_WORDS[longest]
 			plan = "lay it up somewhere flat"
 			var water2: String = layout.spec.get("w", "")
 			if water2 == "front" or water2 == "creek":
