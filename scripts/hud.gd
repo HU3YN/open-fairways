@@ -365,6 +365,7 @@ func _build_help() -> void:
 		["Aim", "A / D or arrow keys, or drag with right mouse", "Left stick / D-pad"],
 		["Club", "Q / E or mouse wheel", "LB / RB"],
 		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
+		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
 		["Landing view", "C", "Y"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
@@ -379,7 +380,7 @@ func _build_help() -> void:
 		k.custom_minimum_size = Vector2(520, 0)
 		grid.add_child(k)
 		grid.add_child(label(r[2], f_reg, 20, DIM))
-	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin with no wind. If you miss your power, wait: the marker comes round again.", f_reg, 19, DIM)
+	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin with no wind. If you miss your power, wait: the marker comes round again. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. The putt line shows the first two thirds of the roll at the flag power.", f_reg, 19, DIM)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size = Vector2(900, 0)
 	v.add_child(tip)
@@ -518,17 +519,28 @@ static func to_par_text(v: int) -> String:
 	return ("+%d" % v) if v > 0 else str(v)
 
 
-func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0) -> void:
+func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0, shape_mode := 0, slope_text := "") -> void:
 	club_name.text = String(club["name"]).to_upper()
 	if club["kind"] == "putter":
 		club_sub.text = "UP TO %d FT" % putt_range_ft
 		spin_label.text = ""
 	else:
 		club_sub.text = "CARRY %d YDS" % carry_yds
-		spin_label.text = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
+		# Round 18: the shot shape shows next to the spin.
+		var bits: Array = []
+		var sp: String = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
+		if sp != "":
+			bits.append(sp)
+		if shape_mode != 0:
+			bits.append("DRAW" if shape_mode < 0 else "FADE")
+		spin_label.text = " · ".join(bits)
 	var lname: String = HoleLayout.SURF_NAMES[lie]
 	lie_label.text = "%s  %d%%" % [lname.to_upper(), lie_pct]
-	lie_label.add_theme_color_override("font_color", DIM if lie_pct >= 95 else Color(0.95, 0.78, 0.5))
+	# Round 18: a sloping lie is named under the lie.
+	if slope_text != "":
+		lie_label.text += "\n" + slope_text
+	var warm := lie_pct < 95 or slope_text != ""
+	lie_label.add_theme_color_override("font_color", Color(0.95, 0.78, 0.5) if warm else DIM)
 
 
 func set_pin_label(screen: Vector2, on: bool, text: String) -> void:

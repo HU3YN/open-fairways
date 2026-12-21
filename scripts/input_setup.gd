@@ -12,6 +12,8 @@ static func setup() -> void:
 	_action("spin_up", [_key(KEY_W), _key(KEY_UP), _pad(JOY_BUTTON_DPAD_UP)])
 	_action("spin_down", [_key(KEY_S), _key(KEY_DOWN), _pad(JOY_BUTTON_DPAD_DOWN)])
 	_action("landing_view", [_key(KEY_C), _pad(JOY_BUTTON_Y)])
+	_action("shape_draw", [_key(KEY_Z), _axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
+	_action("shape_fade", [_key(KEY_X), _axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
 	_action("scorecard", [_key(KEY_TAB), _pad(JOY_BUTTON_BACK)])
 	_action("help", [_key(KEY_H), _key(KEY_F1), _pad(JOY_BUTTON_X)])
 	_action("pause", [_key(KEY_ESCAPE), _key(KEY_P), _pad(JOY_BUTTON_START)])
