@@ -219,11 +219,11 @@ func _land() -> void:
 	if vn >= 0.0:
 		return
 	# Round 19: a high, fast shot that drops steeply into a bunker can bury
-	# itself where it lands (a "fried egg"). Roughly every other one of
-	# those does; which ones is decided by the spot, so a replay matches.
+	# itself where it lands (a "fried egg"). About one in three of those
+	# does; which ones is decided by the spot, so a replay matches.
 	if s == HoleLayout.Surf.SAND and not plugged:
 		var steep0 := clampf(-vn / maxf(vel.length(), 0.1), 0.0, 1.0)
-		if steep0 > 0.62 and -vn > 11.0 and ShotMaker.spot_chance(pos.x, pos.z, 17) < 0.5:
+		if steep0 > 0.62 and -vn > 11.0 and ShotMaker.spot_chance(pos.x, pos.z, 17) < 0.35:
 			plugged = true
 			pos.y = ground(pos) - RADIUS * 0.55
 			vel = Vector3.ZERO
@@ -282,12 +282,19 @@ func _roll(h: float) -> void:
 	v = vel - n * vel.dot(n)
 	var speed := v.length()
 	var mu: float = p["roll"]
+	# Round 19: on a fast green the extra speed shows in putts and slow,
+	# settling rolls; a ball still running hard from a pitch slows as it
+	# always did (otherwise a well-struck wedge onto a fast green could run
+	# 30 m off the back).
+	if s == HoleLayout.Surf.GREEN and p.has("hold"):
+		mu = lerpf(mu, float(p["hold"]), smoothstep(1.2, 3.0, speed))
 	if speed > 0.001:
 		acc -= v / speed * mu * G * n.y
 	# Any leftover spin fades fast on the ground.
 	spin *= exp(-h * 6.0)
 	v += acc * h
-	if speed > 0.001 and v.dot(vel) < 0.0 and g_t.length() * (5.0 / 7.0) < mu * G:
+	var mu_hold: float = p.get("hold", mu)
+	if speed > 0.001 and v.dot(vel) < 0.0 and g_t.length() * (5.0 / 7.0) < mu_hold * G:
 		v = Vector3.ZERO
 	vel = v
 	pos += vel * h
@@ -301,7 +308,7 @@ func _roll(h: float) -> void:
 	if state != State.ROLLING:
 		return
 	var slope_pull := g_t.length() * (5.0 / 7.0)
-	if vel.length() < 0.035 and slope_pull < mu * G * 1.05:
+	if vel.length() < 0.035 and slope_pull < mu_hold * G * 1.05:
 		vel = Vector3.ZERO
 		state = State.STOPPED
 		events.append({"type": "stop", "pos": pos, "surface": s})
@@ -321,12 +328,17 @@ func _surf(s: int) -> Dictionary:
 	if s in [HoleLayout.Surf.FAIRWAY, HoleLayout.Surf.TEE, HoleLayout.Surf.FIRST_CUT, HoleLayout.Surf.COLLECTION, HoleLayout.Surf.FRINGE]:
 		var q := p.duplicate()
 		q["roll"] = float(p["roll"]) / firmness
+		q["hold"] = float(p["roll"])
 		q["fric"] = float(p["fric"]) / sqrt(firmness)
 		q["rest"] = minf(float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.5), 0.5)
 		return q
 	if s == HoleLayout.Surf.GREEN:
 		var g := p.duplicate()
 		g["roll"] = float(p["roll"]) / green_speed
+		# A faster green rolls further, but where a ball could come to
+		# rest before it still can: without this, on the steepest parts
+		# of a fast green a slowing ball never settled and ran off.
+		g["hold"] = float(p["roll"])
 		g["rest"] = minf(float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.3), 0.45)
 		return g
 	return p
