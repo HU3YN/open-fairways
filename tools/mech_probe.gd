@@ -26,6 +26,36 @@ func _init() -> void:
 			var c := ShotMaker.carry_point(w, from, dir, sp)
 			var v := Vector2(c.x - from.x, c.z - from.z)
 			print("%-3s %-16s carry %5.1f yd  lateral %+5.1f yd  launch %4.1f" % [Clubs.get_club(club)["short"], cs[0], v.dot(dir) * ShotMaker.YD, v.dot(right) * ShotMaker.YD, sp["launch"]])
+	# Round 19: flier and buried lies, and course conditions.
+	for cs2 in [["7i rough", 6, HoleLayout.Surf.ROUGH, ""], ["7i rough flier", 6, HoleLayout.Surf.ROUGH, "flier"],
+			["SW sand", 11, HoleLayout.Surf.SAND, ""], ["SW sand buried", 11, HoleLayout.Surf.SAND, "buried"]]:
+		var spx := ShotMaker.params(cs2[1], 1.0, cs2[2], 0, 0.0, 0, 0, Vector2.ZERO, cs2[3])
+		var bx := BallPhysics.new(w)
+		bx.use_trees = false
+		bx.launch(from, dir, spx["speed"], spx["launch"], spx["spin"], spx["side"])
+		var tt := 0.0
+		while bx.is_moving() and tt < 30.0:
+			bx.step(1.0 / 30.0)
+			tt += 1.0 / 30.0
+		var vc := Vector2(bx.carry_point.x - from.x, bx.carry_point.z - from.z).dot(dir) * ShotMaker.YD
+		var vt := Vector2(bx.pos.x - from.x, bx.pos.z - from.z).dot(dir) * ShotMaker.YD
+		print("%-16s carry %5.1f yd  total %5.1f yd  listed %d" % [cs2[0], vc, vt, ShotMaker.carry_yards(cs2[1], cs2[2], cs2[3])])
+	for ci2 in CourseCatalog.course_count():
+		CourseCatalog.apply_conditions(CourseCatalog.get_course(ci2)["theme"])
+		var spd := ShotMaker.params(6, 1.0, HoleLayout.Surf.FAIRWAY, 0, 0.0, 0)
+		var bd := BallPhysics.new(w)
+		bd.use_trees = false
+		# A 7 iron into the middle of the fairway (aimed where the hole
+		# wants a shot of that length).
+		var tgt := lay.aim_point(lay.tee_pos, 150.0)
+		bd.launch(from, (tgt - lay.tee_pos).normalized(), spd["speed"], spd["launch"], spd["spin"], spd["side"])
+		var td := 0.0
+		while bd.is_moving() and td < 30.0:
+			bd.step(1.0 / 30.0)
+			td += 1.0 / 30.0
+		var roll := Vector2(bd.pos.x - bd.carry_point.x, bd.pos.z - bd.carry_point.z).length() * ShotMaker.YD
+		print("%s conditions (%s): 7 iron rolls %.1f yd after landing on %s" % [CourseCatalog.get_course(ci2)["name"], CourseCatalog.conditions_text(CourseCatalog.get_course(ci2)["theme"]), roll, HoleLayout.SURF_NAMES[bd.surface]])
+	CourseCatalog.apply_conditions({})
 	# Real slopes on every course: how often a fairway lie is worth naming.
 	for ci in CourseCatalog.course_count():
 		var named := 0
@@ -68,5 +98,13 @@ func _init() -> void:
 		var lat1 := Vector2(e1.x - from3.x, e1.z - from3.z).dot(r3)
 		var lat2 := Vector2(e2.x - from3.x, e2.z - from3.z).dot(r3)
 		var len1 := Vector2(e1.x - from3.x, e1.z - from3.z).dot(d3)
+		BallPhysics.green_speed = 1.2
+		var fast := ShotMaker.putt_read(w3, from3, d3, HoleLayout.Surf.GREEN, rng2, clampf(pw, 0.05, 1.0), 1.0)
+		BallPhysics.green_speed = 1.0
+		var e3 := fast[fast.size() - 1]
+		var lat3 := Vector2(e3.x - from3.x, e3.z - from3.z).dot(r3)
+		var len3 := Vector2(e3.x - from3.x, e3.z - from3.z).dot(d3)
+		var len2 := Vector2(e2.x - from3.x, e2.z - from3.z).dot(d3)
+		print("    same putt length on a green 20%% faster (softer stroke): rolls %.1f m (was %.1f), bends %+.2f m (was %+.2f)" % [len3, len2, lat3, lat2])
 		print("green %2d: line %d pts, shows %.1f m, bent %+.2f m; full roll bends %+.2f m; %.1f ms" % [h + 1, shown.size(), len1, lat1, lat2, us / 1000.0])
 	quit()

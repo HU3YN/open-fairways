@@ -17,15 +17,21 @@ const PUTT_DECEL := 0.065 * 9.81  # how fast a putt slows on a flat green
 ##  slope    round 18: the ground at the ball, in radians: x = uphill
 ##           toward the target (+) or downhill (-), y = ball above the
 ##           feet (+) or below them (-). See slope_at().
-static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy: float, putt_range: int, shape := 0, slope := Vector2.ZERO) -> Dictionary:
+##  lie_mod  round 19: "" normal, "flier" (grass between ball and face in
+##           the rough: less spin, little loss of distance, it flies and
+##           runs), "buried" (plugged in a bunker: much shorter, no spin).
+static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy: float, putt_range: int, shape := 0, slope := Vector2.ZERO, lie_mod := "") -> Dictionary:
 	var c: Dictionary = Clubs.get_club(club_i)
 	var p := clampf(power, 0.0, 1.0)
 	if c["kind"] == "putter":
 		var reach: float = Clubs.PUTT_RANGES[putt_range] * p
 		var lie_k := 1.0 if lie == HoleLayout.Surf.GREEN else (0.8 if lie == HoleLayout.Surf.FRINGE else 0.55)
-		var speed := sqrt(2.0 * PUTT_DECEL * reach) / sqrt(lie_k)
+		# Round 19: on a faster green the ball rolls further for the same
+		# hit, so the same putt length needs a softer stroke.
+		var decel := PUTT_DECEL / BallPhysics.green_speed if lie == HoleLayout.Surf.GREEN else PUTT_DECEL
+		var speed := sqrt(2.0 * decel * reach) / sqrt(lie_k)
 		return {"speed": speed, "launch": 0.0, "spin": 0.0, "side": 0.0, "dir_deg": accuracy * 5.0}
-	var f := Clubs.lie_factor(lie, club_i)
+	var f := lie_factor(lie, club_i, lie_mod)
 	var speed := float(c["speed"]) * float(f["power"]) * (0.14 + 0.86 * p)
 	var launch := float(c["launch"]) * (0.88 + 0.12 * p) + spin_mode * 1.6
 	var spin_k: float = [0.45, 1.0, 1.35][spin_mode + 1]
@@ -98,21 +104,56 @@ static func slope_words(slope: Vector2) -> String:
 	return " · ".join(bits)
 
 
-static func carry_yards(club_i: int, lie: int) -> int:
+static func carry_yards(club_i: int, lie: int, lie_mod := "") -> int:
 	var c: Dictionary = Clubs.get_club(club_i)
-	var f := Clubs.lie_factor(lie, club_i)
+	var f := lie_factor(lie, club_i, lie_mod)
 	return int(float(c["carry"]) * pow(float(f["power"]), 1.25))
 
 
+## Round 19: the lie's power, spin and error with a flier or buried ball.
+static func lie_factor(lie: int, club_i: int, lie_mod := "") -> Dictionary:
+	var f := Clubs.lie_factor(lie, club_i)
+	if lie_mod == "flier" and Clubs.get_club(club_i)["kind"] != "wood":
+		# The grass takes the spin off but hardly any speed: the ball
+		# comes out hot and runs. A flier goes further than you'd expect.
+		f["power"] = maxf(float(f["power"]), 0.97)
+		f["spin"] = float(f["spin"]) * 0.45
+	elif lie_mod == "buried":
+		f["power"] = float(f["power"]) * 0.62
+		f["spin"] = float(f["spin"]) * 0.25
+		f["error"] = float(f["error"]) * 1.35
+	return f
+
+
+## Round 19: a repeatable 0..1 number for a spot on the course (so the same
+## lie always plays the same way, and a replay or test matches).
+static func spot_chance(x: float, z: float, salt: int) -> float:
+	var v := sin(x * 12.9898 + z * 78.233 + float(salt) * 37.719) * 43758.5453
+	return v - floorf(v)
+
+
+## Round 19: is this a flier or a buried lie? Fliers come from the first cut
+## (about 1 in 3) and the rough (about 1 in 5); a ball that buried itself
+## on landing (BallPhysics.plugged) is a buried lie.
+static func lie_mod_at(lie: int, at: Vector3, plugged: bool) -> String:
+	if lie == HoleLayout.Surf.SAND and plugged:
+		return "buried"
+	if lie == HoleLayout.Surf.FIRST_CUT and spot_chance(at.x, at.z, 5) < 0.33:
+		return "flier"
+	if lie == HoleLayout.Surf.ROUGH and spot_chance(at.x, at.z, 5) < 0.2:
+		return "flier"
+	return ""
+
+
 ## A sensible club for this distance and lie.
-static func auto_club(dist_m: float, lie: int, on_or_near_green: bool) -> int:
+static func auto_club(dist_m: float, lie: int, on_or_near_green: bool, lie_mod := "") -> int:
 	if lie == HoleLayout.Surf.GREEN or (on_or_near_green and dist_m < 22.0 and lie == HoleLayout.Surf.FRINGE):
 		return Clubs.PUTTER
 	var yds := dist_m * YD
 	for i in range(Clubs.PUTTER - 1, -1, -1):
 		if not Clubs.allowed(lie, i):
 			continue
-		if carry_yards(i, lie) >= yds * 0.97:
+		if carry_yards(i, lie, lie_mod) >= yds * 0.97:
 			return i
 	for i in Clubs.PUTTER:
 		if Clubs.allowed(lie, i):
@@ -143,12 +184,12 @@ static func carry_point(world: HoleWorld, from: Vector3, dir: Vector2, sp: Dicti
 
 ## Power (0..1) that carries the ball `dist` metres (flat-ish), or > 1 if
 ## even a full swing comes up short. Found by bisection on the real flight.
-static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int, lie: int, spin_mode: int, dist: float, putt_range: int, shape := 0, slope := Vector2.ZERO) -> float:
+static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int, lie: int, spin_mode: int, dist: float, putt_range: int, shape := 0, slope := Vector2.ZERO, lie_mod := "", wind := Vector3.ZERO) -> float:
 	var c: Dictionary = Clubs.get_club(club_i)
 	if c["kind"] == "putter":
 		var reach: float = Clubs.PUTT_RANGES[putt_range]
 		return dist / reach
-	var full := carry_point(world, from, dir, params(club_i, 1.0, lie, spin_mode, 0.0, 0, shape, slope))
+	var full := carry_point(world, from, dir, params(club_i, 1.0, lie, spin_mode, 0.0, 0, shape, slope, lie_mod), wind)
 	var full_d := Vector2(full.x - from.x, full.z - from.z).length()
 	if full_d < dist:
 		return 1.0 + (dist - full_d) / maxf(full_d, 1.0)
@@ -156,7 +197,7 @@ static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int
 	var hi := 1.0
 	for i in 7:
 		var mid := (lo + hi) * 0.5
-		var cp := carry_point(world, from, dir, params(club_i, mid, lie, spin_mode, 0.0, 0, shape, slope))
+		var cp := carry_point(world, from, dir, params(club_i, mid, lie, spin_mode, 0.0, 0, shape, slope, lie_mod), wind)
 		var d := Vector2(cp.x - from.x, cp.z - from.z).length()
 		if d < dist:
 			lo = mid

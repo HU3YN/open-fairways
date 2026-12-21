@@ -39,6 +39,13 @@ const SURF := {
 	HoleLayout.Surf.COLLECTION: {"rest": 0.33, "fric": 0.38, "roll": 0.17},
 }
 
+## Round 19: course conditions, set per course before play (see
+## CourseCatalog.apply_conditions). green_speed > 1 means faster greens
+## (less rolling resistance, so slopes break more); firmness > 1 means
+## firmer fairways (more bounce and run), < 1 softer.
+static var green_speed := 1.0
+static var firmness := 1.0
+
 var world: HoleWorld
 var layout: HoleLayout
 var terrain: Terrain
@@ -61,6 +68,7 @@ var use_trees := true
 var _dry_k := 0
 var step_dt := DT                  # previews may use a coarser step
 var events: Array = []            # [{type, pos, surface}] for sounds and messages
+var plugged := false              # round 19: came to rest buried in a bunker
 var _surf_cache_pos := Vector2(1e9, 1e9)
 
 
@@ -99,6 +107,7 @@ func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backsp
 	flight_time = 0.0
 	max_height = from.y
 	landed = false
+	plugged = false
 	carry_point = from
 	last_safe = from
 	last_dry = from
@@ -205,10 +214,24 @@ func _land() -> void:
 		events.append({"type": "oob", "pos": pos})
 		return
 	var n := terrain.normal(pos.x, pos.z)
-	var p: Dictionary = SURF.get(s, SURF[HoleLayout.Surf.ROUGH])
+	var p: Dictionary = _surf(s)
 	var vn := vel.dot(n)
 	if vn >= 0.0:
 		return
+	# Round 19: a high, fast shot that drops steeply into a bunker can bury
+	# itself where it lands (a "fried egg"). Roughly every other one of
+	# those does; which ones is decided by the spot, so a replay matches.
+	if s == HoleLayout.Surf.SAND and not plugged:
+		var steep0 := clampf(-vn / maxf(vel.length(), 0.1), 0.0, 1.0)
+		if steep0 > 0.62 and -vn > 11.0 and ShotMaker.spot_chance(pos.x, pos.z, 17) < 0.5:
+			plugged = true
+			pos.y = ground(pos) - RADIUS * 0.55
+			vel = Vector3.ZERO
+			spin = Vector3.ZERO
+			state = State.STOPPED
+			events.append({"type": "bounce", "pos": pos, "surface": s, "speed": -vn})
+			events.append({"type": "stop", "pos": pos, "surface": s})
+			return
 	var vt := vel - n * vn
 	# Backspin bites on landing: the spin pulls against the direction of
 	# travel. Steep, spinning wedge shots stop quickly or even spin back.
@@ -250,7 +273,7 @@ func _roll(h: float) -> void:
 	last_safe = Vector3(pos.x, g_here + RADIUS, pos.z)
 	last_dry = last_safe
 	var n := terrain.normal(pos.x, pos.z)
-	var p: Dictionary = SURF.get(s, SURF[HoleLayout.Surf.ROUGH])
+	var p: Dictionary = _surf(s)
 	# Gravity along the slope (a rolling sphere gets 5/7 of it).
 	var g_t := Vector3(0.0, -G, 0.0) - n * (-G * n.y)
 	var acc := g_t * (5.0 / 7.0)
@@ -285,6 +308,28 @@ func _roll(h: float) -> void:
 	elif time_in_state > 40.0:
 		vel = Vector3.ZERO
 		state = State.STOPPED
+
+
+## Round 19: the surface numbers with this course's conditions. Fairway-cut
+## grass gets the firmness (less grab and rolling resistance, more bounce
+## when firm); greens get the green speed, and a little of the firmness
+## for how they take a landing ball.
+func _surf(s: int) -> Dictionary:
+	var p: Dictionary = SURF.get(s, SURF[HoleLayout.Surf.ROUGH])
+	if green_speed == 1.0 and firmness == 1.0:
+		return p
+	if s in [HoleLayout.Surf.FAIRWAY, HoleLayout.Surf.TEE, HoleLayout.Surf.FIRST_CUT, HoleLayout.Surf.COLLECTION, HoleLayout.Surf.FRINGE]:
+		var q := p.duplicate()
+		q["roll"] = float(p["roll"]) / firmness
+		q["fric"] = float(p["fric"]) / sqrt(firmness)
+		q["rest"] = minf(float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.5), 0.5)
+		return q
+	if s == HoleLayout.Surf.GREEN:
+		var g := p.duplicate()
+		g["roll"] = float(p["roll"]) / green_speed
+		g["rest"] = minf(float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.3), 0.45)
+		return g
+	return p
 
 
 func _check_cup() -> void:

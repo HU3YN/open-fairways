@@ -53,6 +53,7 @@ static func _halcyon() -> Dictionary:
 		"seed": 1201,
 		"theme": {
 			"pots": true, "rough_sev": 1.1, "kind": "coastal", "mow": "stripes",
+			"green_speed": 1.08, "firm": 1.3,
 			"base_h": 22.0, "amp": 2.0, "amp2": 0.6, "freq": 0.011, "valley": 2.0,
 			"hw": 17.0, "oob": 95.0, "waste": false,
 			"tree_types": ["cypress", "cypress", "shrub"], "tree_density": 0.22,
@@ -102,6 +103,7 @@ static func _cedar() -> Dictionary:
 		"seed": 3407,
 		"theme": {
 			"green_tilt": 1.35, "kind": "parkland", "mow": "checker",
+			"green_speed": 1.12, "firm": 0.85,
 			"base_h": 30.0, "amp": 3.2, "amp2": 0.5, "freq": 0.007, "valley": 7.0,
 			"hw": 14.0, "oob": 70.0, "waste": false,
 			"tree_types": ["pine", "oak", "pine", "shrub"], "tree_density": 0.9,
@@ -151,6 +153,7 @@ static func _sunstone() -> Dictionary:
 		"seed": 5813,
 		"theme": {
 			"rough_sev": 1.45, "kind": "desert", "mow": "diagonal",
+			"green_speed": 1.0, "firm": 1.15,
 			"base_h": 25.0, "amp": 2.4, "amp2": 0.7, "freq": 0.009, "valley": 3.0,
 			"hw": 12.5, "oob": 75.0, "waste": true,
 			"tree_types": ["desert_tree", "cactus", "dry_shrub", "dry_shrub"], "tree_density": 0.35,
@@ -200,6 +203,7 @@ static func _ironwood() -> Dictionary:
 		"seed": 7741,
 		"theme": {
 			"rough_sev": 1.2, "kind": "parkland", "peaks": true, "mow": "chevron",
+			"green_speed": 1.2, "firm": 1.0,
 			"base_h": 34.0, "amp": 4.2, "amp2": 0.7, "freq": 0.0075, "valley": 10.0,
 			"hw": 15.0, "oob": 72.0, "waste": false,
 			"tree_types": ["pine", "pine", "oak", "pine", "shrub"], "tree_density": 0.95,
@@ -237,3 +241,19 @@ static func _ironwood() -> Dictionary:
 			{"n": "Summit Home", "p": 4, "y": 490, "d": 0.25, "w": "front", "s": "", "e": 6.0},
 		],
 	}
+
+
+## Round 19: sets the course's playing conditions (rough, green speed,
+## fairway firmness) for the shot maths and the ball physics.
+static func apply_conditions(theme: Dictionary) -> void:
+	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
+	BallPhysics.green_speed = float(theme.get("green_speed", 1.0))
+	BallPhysics.firmness = float(theme.get("firm", 1.0))
+
+
+## Words for the conditions, for the loading screen ("Greens 11 · firm").
+static func conditions_text(theme: Dictionary) -> String:
+	var stimp := roundi(10.0 * float(theme.get("green_speed", 1.0)))
+	var f := float(theme.get("firm", 1.0))
+	var firm := "firm and running" if f >= 1.2 else ("firm" if f >= 1.08 else ("soft" if f <= 0.9 else "medium"))
+	return "Greens %d  ·  Fairways %s" % [stimp, firm]
