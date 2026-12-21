@@ -63,6 +63,7 @@ var shape_mode := 0          # round 18: -1 draw, 0 straight, +1 fade
 var lie_slope := Vector2.ZERO  # round 18: ground at the ball (see ShotMaker.slope_at)
 var lie_mod := ""              # round 19: "", "flier" or "buried" (see ShotMaker.lie_mod_at)
 var plays_yds := -1           # round 19: "plays like" distance for the pin label, or -1
+var _round_recorded := false  # round 20: this round's records are saved
 var aim_dir := Vector2(0, 1)
 var power := 0.0
 var power_dir := 1.0          # +1 while the power marker climbs, -1 while it falls
@@ -218,6 +219,7 @@ func start_round() -> void:
 		scores.append(null)
 	hole_k = 0
 	round_stats.reset()
+	_round_recorded = false
 	hud.show_end(false)
 	load_hole()
 
@@ -1057,11 +1059,21 @@ func _round_done() -> void:
 	hud.hint("")
 	var data := _score_data()
 	data["stats"] = round_stats.summary()
+	data["records"] = _record_round(course_i)
 	hud.show_end(true, data)
 	cam.mode = CameraRig.Mode.ORBIT
 	cam.orbit_center = _v3(layout.pin)
 	cam.orbit_r = 45.0
 	cam.orbit_h = 16.0
+
+
+## Round 20: saves the round to the personal records (not when the game is
+## playing itself) and returns the lines about anything new.
+func _record_round(course_for_best: int) -> Array:
+	if autoplay or _round_recorded:
+		return []
+	_round_recorded = true
+	return Records.record_round(course_for_best, round_stats.holes, round_stats.summary(), round_stats.shots)
 
 
 func _to_par() -> int:
@@ -1548,6 +1560,13 @@ func _show_tee_caption() -> void:
 
 ## All holes of a round (or a playoff hole) are done.
 func _champ_round_done() -> void:
+	# Round 20: a championship round counts toward the career records (not
+	# the course bests, which are for free play).
+	var news: Array = []
+	if not champ.in_playoff and round_stats.holes.size() >= 9:
+		news = _record_round(-1)
+	if not news.is_empty():
+		hud.toast("New record", "  ·  ".join(news), Hud.GOOD, 5.0)
 	if champ.finished:
 		_event_done()
 		return

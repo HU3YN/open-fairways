@@ -37,6 +37,8 @@ var rows: Array[MenuRow] = []
 var course_title: Label
 var course_tag: Label
 var course_info: Label
+var records_label: Label   # round 20: personal bests and career line
+var _records := {}
 var play_btn: Button
 var cam: CameraRig
 var world: HoleWorld
@@ -109,6 +111,11 @@ func _build_ui() -> void:
 	v.add_child(course_tag)
 	course_info = hud.label("", hud.f_cond_semi, 23, Hud.ACCENT)
 	v.add_child(course_info)
+	records_label = hud.label("", hud.f_med, 20, Hud.DIM)
+	records_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	records_label.custom_minimum_size = Vector2(740, 0)
+	v.add_child(records_label)
+	_records = Records.load_all()
 	detail = hud.label("", hud.f_reg, 20, Hud.DIM)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(740, 0)
@@ -223,6 +230,15 @@ func _refresh() -> void:
 		par += int(hs[i]["p"])
 		yds += int(hs[i]["y"])
 	course_info.text = ("PAR %d  ·  %s YARDS  ·  %s" % [par, _thousands(yds), MODES[mode]]).to_upper()
+	var lines: Array = []
+	var cl: String = Records.course_line(_records, course_i)
+	if cl != "":
+		lines.append(cl)
+	var career: String = Records.career_line(_records)
+	if career != "":
+		lines.append("Career: " + career)
+	records_label.text = "\n".join(lines)
+	records_label.visible = not lines.is_empty()
 	for r in rows:
 		r.queue_redraw()
 
@@ -238,6 +254,9 @@ func _refresh_championship() -> void:
 		par += int(h["p"])
 		yds += int(h["y"])
 	course_info.text = ("%s  ·  PAR %d  ·  %s YARDS" % [c["name"], par, _thousands(yds)]).to_upper()
+	var career2: String = Records.career_line(_records)
+	records_label.text = "Career: " + career2 if career2 != "" else ""
+	records_label.visible = career2 != ""
 	detail.visible = true
 	detail.text = "%s %s" % [Championship.LENGTH_INFO[champ_length], Championship.LEVEL_INFO[champ_level]]
 	for r in rows:

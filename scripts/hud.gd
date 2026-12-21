@@ -615,6 +615,10 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 		var to_par: int = data.get("to_par", 0)
 		end_title.text = "ROUND COMPLETE"
 		end_sub.text = "%s  ·  %d strokes  ·  %s" % [data.get("title", ""), total, to_par_text(to_par)]
+		# Round 20: new personal records, one to a line.
+		var news: Array = data.get("records", [])
+		if not news.is_empty():
+			end_sub.text += "\n" + "\n".join(news)
 		end_card.data = data
 		end_card.update_size()
 		end_card.queue_redraw()
