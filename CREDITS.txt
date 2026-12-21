@@ -128,3 +128,10 @@ dormers, planting, grandstand roof bays and golfer anatomy refinements.
 Visual swing study only, no footage, motion data or code imported
 McNally et al., GolfDB, CVPR Workshops 2019
 https://github.com/wmcnally/golfdb/blob/a63b4ce8c0900d09abbe92519223efe16810f5f4/test_video.mp4
+
+Tournament Grounds materials — original 512 px masonry, cedar, shake
+and patinated metal colour, normal and packed surface maps generated
+offline with FastNoise Lite, credited above. Material Maker's brick node
+informed the mortar spacing, bevels and staggered courses. No code or
+texture data imported. Rodolphe Suescun and contributors, MIT
+https://github.com/RodZill4/material-maker/blob/8ab66fa760e241a125cfcacf54a204778d349f51/addons/material_maker/nodes/bricks.mmg
