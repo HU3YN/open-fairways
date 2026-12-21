@@ -122,3 +122,9 @@ https://github.com/zeux/meshoptimizer/tree/67a14bf4845963b35b67f857234ab3baf6226
 No third-party code or additional runtime dependencies are distributed.
 The stone-colour twill tailoring, cap and footwear refinements are original
 Open Fairways work on the credited MakeHuman-based golfer.
+
+Tournament Grounds — original clubhouse porticos, mullions, terraces,
+dormers, planting, grandstand roof bays and golfer anatomy refinements.
+Visual swing study only, no footage, motion data or code imported
+McNally et al., GolfDB, CVPR Workshops 2019
+https://github.com/wmcnally/golfdb/blob/a63b4ce8c0900d09abbe92519223efe16810f5f4/test_video.mp4
