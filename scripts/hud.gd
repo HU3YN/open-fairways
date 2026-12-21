@@ -43,6 +43,7 @@ var toast_title: Label
 var toast_sub: Label
 var toast_t := 0.0
 var hint_label: Label
+var mulligan_btn: Button
 var loading: ColorRect
 var loading_title: Label
 var loading_sub: Label
@@ -417,6 +418,7 @@ func _build_help() -> void:
 		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
 		["Landing view", "C", "Y"],
 		["Caddie tips", "T  (free play)", "Right stick click"],
+		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -478,6 +480,7 @@ func _build_pause() -> void:
 	button("Restart hole", "restart_hole", pause_box)
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
+	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
 	pause_panel.visible = false
