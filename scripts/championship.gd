@@ -132,6 +132,45 @@ func reset() -> void:
 	begin_round()
 
 
+## Round 23: everything needed to carry on the event later (see saved_round.gd).
+func to_save() -> Dictionary:
+	return {
+		"entries": entries.duplicate(true), "round_no": round_no, "last_round": last_round,
+		"finished": finished, "in_playoff": in_playoff, "rng_seed": rng.seed, "rng_state": rng.state,
+	}
+
+
+## Puts back an event saved by to_save(). Returns false (and leaves a fresh
+## event) if the save doesn't fit this event.
+func load_save(d: Dictionary) -> bool:
+	var es = d.get("entries", [])
+	if not (es is Array) or es.size() != FIELD.size() + 1:
+		return false
+	var n_player := 0
+	for e in es:
+		if not (e is Dictionary):
+			return false
+		for k in ["name", "full", "cc", "skill", "form", "player", "total", "today", "thru", "rounds", "cut", "pos", "pos_text"]:
+			if not e.has(k):
+				return false
+		if e["player"]:
+			n_player += 1
+	if n_player != 1 or bool(d.get("finished", false)) or bool(d.get("in_playoff", false)):
+		return false
+	entries = es.duplicate(true)
+	round_no = clampi(int(d.get("round_no", 1)), 1, 4)
+	last_round = clampi(int(d.get("last_round", 4)), 1, 4)
+	finished = false
+	in_playoff = false
+	playoff_ids.clear()
+	playoff_holes = 0
+	winner = null
+	rng.seed = int(d.get("rng_seed", 1))
+	rng.state = int(d.get("rng_state", 0))
+	_rank()
+	return true
+
+
 func course_index() -> int:
 	return int(event["course"])
 

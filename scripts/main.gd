@@ -28,6 +28,8 @@ extends Node3D
 ##   --laptop             laptop mode even on the full renderer
 ##   --desktop            no laptop mode, even on the lighter renderer
 ##   --no-auto-renderer   don't switch renderer by itself on laptop chips
+##   --resume K           carry on the saved round: play or champ (skips the menu)
+##   --save-resume        with --autoplay: still save the round in progress (tests)
 
 const SETTINGS := Championship.SETTINGS   # user://settings.cfg
 
@@ -57,7 +59,9 @@ func _ready() -> void:
 	if opts.has("shots"):
 		DirAccess.make_dir_recursive_absolute(opts["shots"])
 	var cfg := _load_settings()
-	if opts.has("championship"):
+	if opts.has("resume"):
+		resume_game(str(opts["resume"]), int(opts.get("quality", cfg["quality"])))
+	elif opts.has("championship"):
 		start_championship(int(opts["championship"]), int(opts.get("length", cfg["length"])), int(opts.get("field", cfg["level"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("quick") or opts.has("autoplay"):
 		start_game(int(opts.get("course", cfg["course"])), int(opts.get("holes", cfg["mode"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
@@ -142,6 +146,7 @@ func show_menu() -> void:
 	add_child(menu)
 	menu.play.connect(start_game)
 	menu.play_championship.connect(start_championship)
+	menu.resume.connect(resume_game)
 	if opts.has("menu-shot"):
 		await get_tree().create_timer(6.0).timeout
 		_save_shot(opts["menu-shot"], "menu")
@@ -154,6 +159,7 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
 	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
 	_save_settings(c, m, q, l)
+	SavedRound.clear("play")     # a new round replaces the one in progress
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -162,6 +168,40 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
+	game.save_progress = not game.autoplay or opts.has("save-resume")
+	add_child(game)
+	_add_audit()
+	game.exit_to_menu.connect(show_menu)
+
+
+## Round 23: carries on the saved round of this kind ("play" or "champ").
+func resume_game(kind: String, q: int) -> void:
+	var d := SavedRound.load_round(kind)
+	if d.is_empty():
+		show_menu()
+		return
+	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	if menu:
+		menu.queue_free()
+		menu = null
+	game = Game.new()
+	if kind == "champ":
+		var c := Championship.new(int(d["event"]), int(d["length"]), int(d["level"]))
+		if not c.load_save(d["champ"]):
+			SavedRound.clear("champ")
+			game.free()
+			game = null
+			show_menu()
+			return
+		var cfg := _load_settings()
+		game.setup_championship(c, q, cfg["light"])
+	else:
+		game.setup(int(d["course"]), int(d["mode"]), q, clampi(int(d.get("light", 0)), 0, StartMenu.LIGHT.size() - 1))
+	game.resume_state = d
+	game.autoplay = opts.has("autoplay")
+	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
+	game.save_progress = not game.autoplay or opts.has("save-resume")
 	add_child(game)
 	_add_audit()
 	game.exit_to_menu.connect(show_menu)
@@ -175,6 +215,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
 	_save_values("play", {"quality": q, "light": l, "menu_mode": 1})
 	_save_values("championship", {"event": ev, "length": length, "level": level})
+	SavedRound.clear("champ")    # a new event replaces the one in progress
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -183,6 +224,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
+	game.save_progress = not game.autoplay or opts.has("save-resume")
 	add_child(game)
 	_add_audit()
 	game.exit_to_menu.connect(show_menu)
