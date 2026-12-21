@@ -204,6 +204,7 @@ func _ready() -> void:
 		results.setup(hud)
 		hud.root.add_child(results)
 		(hud.pause_box.get_child(4) as Button).text = "RESTART EVENT"
+		hud.mulligan_btn.visible = false
 		_sfx_call("set_crowd_ambience", [0.7])
 	else:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
@@ -228,6 +229,8 @@ func start_round() -> void:
 	hole_k = 0
 	round_stats.reset()
 	_round_recorded = false
+	mulligans = 0
+	_mull = {}
 	_apply_resume()
 	hud.show_end(false)
 	load_hole()
@@ -254,6 +257,7 @@ func _apply_resume() -> void:
 	scores = (d["scores"] as Array).duplicate()
 	round_stats.shots = (d["stats_shots"] as Array).duplicate(true)
 	round_stats.holes = (d["stats_holes"] as Dictionary).duplicate(true)
+	mulligans = int(d.get("mulligans", 0))
 
 
 ## Saves the round so it can be resumed from hole next_k.
@@ -263,6 +267,7 @@ func _save_resume(next_k: int) -> void:
 	var d := {
 		"holes": Array(holes), "hole_k": next_k, "scores": scores.duplicate(),
 		"stats_shots": round_stats.shots.duplicate(true), "stats_holes": round_stats.holes.duplicate(true),
+		"mulligans": mulligans,
 	}
 	if champ:
 		d["kind"] = "champ"
@@ -284,6 +289,7 @@ func _save_resume(next_k: int) -> void:
 
 func load_hole() -> void:
 	_set_state(S.LOADING)
+	_mull = {}
 	var h: int = holes[hole_k]
 	var spec: Dictionary = course["holes"][h]
 	round_stats.drop_hole(hole_k)
@@ -655,6 +661,8 @@ func _aim_update(dt: float) -> void:
 		_update_club_hud()
 	if champ == null and Input.is_action_just_pressed("caddie_tips"):
 		_toggle_tips()
+	if champ == null and Input.is_action_just_pressed("mulligan"):
+		_take_mulligan()
 	if Input.is_action_just_pressed("landing_view") and club != Clubs.PUTTER:
 		landing_view = not landing_view
 		cam.mode = CameraRig.Mode.LANDING if landing_view else CameraRig.Mode.AIM
@@ -867,6 +875,10 @@ func _on_impact() -> void:
 		return
 	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range, shape_mode, lie_slope, lie_mod)
 	var dir := ShotMaker.rotate_dir(aim_dir, sp["dir_deg"])
+	# Round 24: free play keeps the spot, so the shot can be taken again.
+	if champ == null:
+		_mull = {"pos": ball_pos, "lie": lie, "lie_mod": lie_mod, "strokes": strokes, "n_shots": round_stats.shots.size(),
+			"aim": aim_dir, "club": club, "spin": spin_mode, "shape": shape_mode, "plugged": ball.plugged, "hole": hole_k}
 	shot_from = ball_pos
 	shot_dist0 = _dist_to_pin()
 	min_pin_d = 1e9
@@ -1060,6 +1072,56 @@ func _on_ball_stopped() -> void:
 		result_wait = 0.4
 
 
+## Round 24: mulligans (free play only). Take the last shot again from
+## the same spot, with the same club and aim; the stroke and any penalty
+## come off. A round with a mulligan isn't saved to the records.
+var _mull := {}
+var mulligans := 0
+
+
+func _can_mulligan() -> bool:
+	return champ == null and not _mull.is_empty() and state == S.AIM and int(_mull["hole"]) == hole_k
+
+
+func _take_mulligan() -> void:
+	if not _can_mulligan():
+		hud.hint("No shot to take again yet" if champ == null else "No mulligans in a championship")
+		return
+	var m := _mull
+	_mull = {}
+	mulligans += 1
+	_set_state(S.RESULT)        # nothing moves while the screen dips
+	result_wait = 1e9
+	hud.dip_to(1.0, 0.18)
+	await get_tree().create_timer(0.2).timeout
+	strokes = int(m["strokes"])
+	round_stats.shots.resize(int(m["n_shots"]))
+	round_stats._cur = {}
+	ball_pos = m["pos"]
+	ball.plugged = bool(m["plugged"])
+	_new_shot()
+	lie = m["lie"]
+	lie_mod = m["lie_mod"]
+	club = m["club"]
+	putt_range = Clubs.best_putt_range(_dist_to_pin())
+	aim_dir = m["aim"]
+	spin_mode = m["spin"]
+	shape_mode = m["shape"]
+	_refresh_slope()
+	_place_golfer()
+	_update_club_hud()
+	vis.clear_tracer()
+	flight_track = PackedVector2Array([Vector2(ball_pos.x, ball_pos.z)])
+	hud.minimap.flight = flight_track
+	hud.minimap.ball = Vector2(ball_pos.x, ball_pos.z)
+	hud.minimap.queue_redraw()
+	_update_score_label()
+	_enter_aim()
+	cam.snap()
+	hud.dip_to(0.0, 0.3)
+	hud.toast("Mulligan", "Take that one again. The stroke comes off.", Hud.DIM, 2.0)
+
+
 func _after_result() -> void:
 	_new_shot()
 	_enter_aim()
@@ -1173,6 +1235,8 @@ func _record_round(course_for_best: int) -> Array:
 	if autoplay or _round_recorded:
 		return []
 	_round_recorded = true
+	if mulligans > 0:
+		return ["%s, so this round isn't saved to your records" % ("One mulligan" if mulligans == 1 else "%d mulligans" % mulligans)]
 	return Records.record_round(course_for_best, round_stats.holes, round_stats.summary(), round_stats.shots)
 
 
@@ -1376,6 +1440,9 @@ func _on_menu(id: String) -> void:
 		"controls":
 			_set_paused(false)
 			_toggle_help(true)
+		"mulligan":
+			_set_paused(false)
+			_take_mulligan()
 		"menu":
 			_set_paused(false)
 			exit_to_menu.emit()

@@ -112,5 +112,17 @@ func _run(main: Node) -> void:
 		if not was:
 			await _key(KEY_T)
 			await _wait(0.2)
+		# 5. Round 24: M takes the last shot again (free play): the stroke
+		# comes off and the ball is back where it was struck from.
+		var st_before: int = game.strokes
+		var from: Vector3 = game.shot_from
+		await _wait(0.4)
+		await _key(KEY_M)
+		await _wait(1.2)
+		_check(game.state == Game.S.AIM and game.strokes == st_before - 1 and game.ball_pos.distance_to(from) < 0.01 and game.mulligans == 1,
+			"M takes a mulligan (strokes %d -> %d, ball back %.3f m off, state %s)" % [st_before, game.strokes, game.ball_pos.distance_to(from), Game.S.keys()[game.state]])
+		await _key(KEY_M)
+		await _wait(0.5)
+		_check(game.strokes == st_before - 1 and game.mulligans == 1, "a second M does nothing before the next shot")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
