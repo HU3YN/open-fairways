@@ -737,7 +737,7 @@ func _impact_body(pw: float) -> Dictionary:
 		"shift": 0.085 * pw,     # pelvis bumped toward the target
 		"side": -0.02 * pw,
 		"stand": 0.0,
-		"heel": 0.18 * pw,       # trail heel just starting to peel off the ground
+		"heel": 0.3 * pw,        # trail heel peeling off the ground (round 17: a bit more)
 		"post": 0.02 * pw,       # lead leg straightening
 		"knee_in": 0.0,
 		"lean": (0.05 if club_index == 0 else 0.11) * pw,  # hands ahead of the ball
@@ -786,8 +786,12 @@ func _update_body() -> void:
 			var d := _mix(_top, imp, e_arms)
 			# The hips and the slide toward the target start first and get
 			# there early; the chest only follows the arms.
-			var e_hips := 1.0 - pow(1.0 - k, 2.5)
-			var e_bump := 1.0 - pow(1.0 - k, 3.2)
+			# Round 17: start from rest at the top (s eases in), then lead
+			# the arms as before; the old curve started at full speed, a
+			# visible jolt of the hips at the change of direction.
+			var s := k * k * (2.0 - k)
+			var e_hips := 1.0 - pow(1.0 - s, 2.5)
+			var e_bump := 1.0 - pow(1.0 - s, 3.2)
 			d["hip"] = lerpf(_top["hip"], imp["hip"], e_hips)
 			d["shift"] = lerpf(_top["shift"], imp["shift"], e_bump)
 			d["post"] = imp["post"] * smoothstep(0.5, 1.0, k)
@@ -844,7 +848,10 @@ func _posture() -> void:
 	var x_hat := Vector3(1, 0, 0)
 	var stand := smoothstep(0.35, 1.0, b_stand)
 	# Bend from the hips at address, stand tall in the finish.
-	var hinge := 0.36 if not is_putter else 0.46
+	# Round 17: more hip hinge and less knee bend at address, closer to a
+	# real set-up seen down the line (spine about 35 degrees from upright,
+	# knees only softly flexed, seat out over the heels).
+	var hinge := 0.45 if not is_putter else 0.5
 	var chest_bend := 0.16 if not is_putter else 0.22
 	hinge = lerpf(hinge, 0.04, stand)
 	chest_bend = lerpf(chest_bend, -0.06, stand)
@@ -852,9 +859,21 @@ func _posture() -> void:
 	chest_bend -= 0.012 * b_breath
 	_r_pelvis = Basis(x_hat, hinge) * Basis(Vector3.UP, b_hip)
 	_r_chest = Basis(x_hat, hinge + chest_bend) * Basis(Vector3.UP, b_chest) * Basis(Vector3(0, 0, 1), b_side)
-	var knee_drop := 0.05 if not is_putter else 0.04
-	knee_drop = lerpf(knee_drop, 0.015, stand) - b_post
-	_pelvis_pos = rest_global[0].origin + Vector3(b_shift, -knee_drop, -0.07 * (1.0 - stand) - 0.02)
+	var knee_drop := 0.004 if not is_putter else 0.004
+	knee_drop = lerpf(knee_drop, 0.012, stand) - b_post
+	_pelvis_pos = rest_global[0].origin + Vector3(b_shift, -knee_drop, -0.085 * (1.0 - stand) - 0.02)
+	# Round 17: in the backswing the pelvis turns about the trail hip joint
+	# rather than its middle, so the trail hip doesn't swing back off the
+	# trail foot and straighten that knee. Zero at address and from the
+	# moment the hips pass square on the way down, so nothing jumps.
+	if b_hip < 0.0 and not _calibrating and bi.has("upperleg01.R"):
+		var turned := _r_pelvis
+		var now := _trunk_point(bi["upperleg01.R"])
+		_r_pelvis = Basis(x_hat, hinge)
+		var square := _trunk_point(bi["upperleg01.R"])
+		_r_pelvis = turned
+		var fix := square - now
+		_pelvis_pos += Vector3(fix.x * 0.6, fix.y, fix.z * 0.6)
 	# Keep the head still: tilt the upper body sideways (in the world's
 	# front-on plane) so the neck stays where it was at address, minus the
 	# small drift allowed by b_head_back. Two quick secant steps solve it.
@@ -910,6 +929,25 @@ func _posture() -> void:
 				bend.call(k1)
 				e1 = _trunk_point(sh).distance_to(_reach_target) - arm
 			bend.call(k1 * _reach_fix_w)
+
+
+## Round 17: never let the pelvis rise so far that the lead leg can't reach
+## its planted foot (the foot slid up to 2 cm in the finish).
+func _keep_lead_leg() -> void:
+	if _calibrating or not bi.has("upperleg01.L"):
+		return
+	var stance := 0.17 if is_putter else 0.23
+	var foot := Vector3(stance, ankle_h, -0.02)
+	var limit := len_thigh + len_shin - 0.004
+	for _i in 3:
+		var hip := _trunk_point(bi["upperleg01.L"])
+		var over := hip.distance_to(foot) - limit
+		if over <= 0.0:
+			return
+		var v := (hip - foot)
+		# Lower the pelvis by the vertical drop that removes the overreach.
+		var want_y := foot.y + sqrt(maxf(limit * limit - v.x * v.x - v.z * v.z, 0.0))
+		_pelvis_pos.y -= (hip.y - want_y) + 0.0005
 
 
 ## Where the neck (bottom of the head) is for the current pelvis and chest
@@ -984,6 +1022,10 @@ func _apply_pose() -> void:
 	var a_club := alpha + beta + lean_club
 	# Lengthen the reach very slightly so the head is not short of the ball.
 	var reach := arm_reach
+	# Round 17: the hands stay a little wider at the top, so the lead arm
+	# stays nearly straight instead of folding about 35 degrees.
+	if not is_putter and alpha > 0.0:
+		reach += 0.03 * smoothstep(0.35, 1.0, alpha / top_alpha())
 	if b_lean > 0.0:
 		reach = (arm_reach + club_len - club_len * cos(lean_club)) / cos(b_lean)
 	_hands = pivot + reach * (cos(a_arms) * d - sin(a_arms) * x_hat)
@@ -996,6 +1038,7 @@ func _apply_pose() -> void:
 	# see a centimetre, so the fix fades out as the arms swing up.
 	_reach_fix_w = (1.0 - _relax_k()) * (1.0 - smoothstep(0.2, 0.7, absf(alpha)))
 	_posture()
+	_keep_lead_leg()
 
 	# Relax after the finish: the hands come down in front of the belt and
 	# the club hangs down toward the ground, held loosely. The hands travel
@@ -1103,8 +1146,15 @@ func _solve() -> void:
 					out = Transform3D(_face_basis(_look) * rest_global[i].basis, carried.origin)
 				"upperarm01.L":
 					debug_reach = carried.origin.distance_to(_wrist_l_target) - (len_upper_arm + len_forearm)
-					lead_elbow = _ik(carried.origin, _wrist_l_target, len_upper_arm, len_forearm,
-						Vector3.DOWN * 0.6 + _r_chest * Vector3(0.5, 0.0, -0.4))
+					# Round 17: through the follow-through the lead elbow folds
+					# pointing toward the target and down; the old hint passed
+					# across the arm there and the elbow flipped over in a frame.
+					var hint_l := Vector3.DOWN * 0.6 + _r_chest * Vector3(0.5, 0.0, -0.4)
+					var fw := smoothstep(0.2, 1.4, -alpha) if not is_putter else 0.0
+					hint_l = hint_l.lerp(Vector3(1.0, -0.45, 0.15), fw)
+					# Relaxing after the finish, the elbow hangs down again.
+					hint_l = hint_l.lerp(Vector3.DOWN + _r_chest * Vector3(0.4, 0.0, -0.1), _relax_k())
+					lead_elbow = _ik(carried.origin, _wrist_l_target, len_upper_arm, len_forearm, hint_l)
 					out = _aim(carried, lead_elbow)
 				"upperarm02.L":
 					out = _aim(carried, lead_elbow)
@@ -1120,8 +1170,17 @@ func _solve() -> void:
 					club_dir = _cdir
 					_wrist_r_target = grip_point + _cdir * 0.055 - _hand_dir(_fore_r, _cdir) * 0.07
 				"upperarm01.R":
-					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm,
-						Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35))
+					# Round 17: relaxing after the finish the trail elbow hangs
+					# out to his side instead of back into his chest.
+					# In the follow-through it folds pointing down and out in
+					# front of the chest (the old hint lined up with the arm as
+					# the hands went over the shoulder, and the elbow swung
+					# across in a few frames).
+					var hint_r := Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35)
+					var fw_r := smoothstep(0.2, 1.4, -alpha) if not is_putter else 0.0
+					hint_r = hint_r.lerp(Vector3.DOWN * 0.6 + _r_chest * Vector3(0.0, 0.0, 0.8), fw_r)
+					hint_r = hint_r.lerp(Vector3.DOWN + _r_chest * Vector3(-0.45, 0.0, 0.0), _relax_k())
+					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm, hint_r)
 					out = _aim(carried, trail_elbow)
 				"upperarm02.R":
 					out = _aim(carried, trail_elbow)
@@ -1187,7 +1246,7 @@ func _trail_yaw(hk: float) -> float:
 ## Rotation of the trail foot: rolled forward onto its toes, then turned.
 func _trail_foot_basis() -> Basis:
 	var hk := _heel_k()
-	return Basis(Vector3.UP, _trail_yaw(hk)) * Basis(Vector3(1, 0, 0), 1.05 * hk)
+	return Basis(Vector3.UP, _trail_yaw(hk)) * Basis(Vector3(1, 0, 0), 1.15 * hk)
 
 
 ## Basis for the head looking along `f`: +Z forward, +X to his left.
