@@ -438,6 +438,7 @@ func _build_help() -> void:
 		["Caddie tips", "T  (free play)", "Right stick click"],
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Replay", "R  (the last shot, also after holing out)", "B"],
+		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],

@@ -622,7 +622,9 @@ func _enter_aim() -> void:
 
 
 func _update_hint() -> void:
-	if club == Clubs.PUTTER:
+	if _can_gimme():
+		hud.hint("Inside 2 feet: G to tap it in (one stroke)   ·   or putt it: click to start, click to set power, click on the line")
+	elif club == Clubs.PUTTER:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   H controls")
 	else:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   C landing view")
@@ -668,6 +670,11 @@ func _aim_update(dt: float) -> void:
 		_toggle_tips()
 	if champ == null and Input.is_action_just_pressed("mulligan"):
 		_take_mulligan()
+	if Input.is_action_just_pressed("gimme"):
+		if _can_gimme():
+			_take_gimme()
+			return
+		hud.hint("Gimmes are for putts inside 2 feet in free play")
 	if Input.is_action_just_pressed("replay"):
 		if _replay_ready():
 			_start_replay()
@@ -1109,6 +1116,35 @@ func _on_ball_stopped() -> void:
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
 	if autoplay and not human_pace:
 		result_wait = 0.4
+
+
+## Round 28: gimmes (free play only). A putt inside 2 feet can be tapped
+## in with G for one stroke, as friends do. It counts as a holed putt.
+const GIMME_M := 0.61
+
+
+func _can_gimme() -> bool:
+	return champ == null and state == S.AIM and lie == HoleLayout.Surf.GREEN and _dist_to_pin() <= GIMME_M
+
+
+func _take_gimme() -> void:
+	var d := _dist_to_pin()
+	var pin3 := _v3(layout.pin)
+	strokes += 1
+	round_stats.shot_start(hole_k, layout.par, strokes, d, lie, false)
+	round_stats.shot_end(0.0, HoleLayout.Surf.GREEN, d, 0, true)
+	_hole_shots.append({"n": strokes, "club": "Gimme", "club_short": "PT",
+		"track": PackedVector2Array([Vector2(ball_pos.x, ball_pos.z), layout.pin]),
+		"dist": "%d ft" % maxi(1, roundi(d * 3.281)), "res": "Tapped in", "pen": 0, "hole": hole_k})
+	_mull = {}
+	_replay = {}
+	sfx.play("cup", -8)
+	vis.hide_aim()
+	world.set_grid(false, Vector2.ZERO)
+	cam.shot_start = ball_pos
+	ball_pos = pin3 + Vector3(0, -0.07, 0)
+	hud.hint("")
+	_hole_finished(false)
 
 
 ## Round 27: the shots of the hole being played, for the shot tracker
