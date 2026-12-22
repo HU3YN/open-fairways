@@ -188,6 +188,10 @@ func _ready() -> void:
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if quality >= 2 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Sharper sun shadows on Ultra (bigger shadow map).
 	RenderingServer.directional_shadow_atlas_set_size(8192 if quality >= 2 else 4096, true)
+	# Round 29: Ultra filters the sun's shadow edges more finely (softer,
+	# cleaner penumbras); the other levels keep the project's setting.
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_HIGH if quality >= 2 and not Perf.laptop else RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 	if Perf.laptop:
 		# Laptop mode: 2x edge smoothing (4x costs a built-in chip a lot of
 		# memory traffic at full HD) and a 4096 shadow map, which is plenty
