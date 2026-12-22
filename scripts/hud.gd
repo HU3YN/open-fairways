@@ -43,6 +43,7 @@ var toast_title: Label
 var toast_sub: Label
 var toast_t := 0.0
 var hint_label: Label
+var replay_badge: Label
 var mulligan_btn: Button
 var loading: ColorRect
 var loading_title: Label
@@ -387,6 +388,23 @@ func _build_hint() -> void:
 	hint_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
 	hint_label.add_theme_constant_override("shadow_outline_size", 4)
 	play_ui.add_child(hint_label)
+	# Round 26: a broadcast-style tag while a shot replays.
+	replay_badge = outlined(label("REPLAY", f_cond, 32, BAD), 7)
+	replay_badge.anchor_left = 0.5
+	replay_badge.anchor_right = 0.5
+	replay_badge.offset_left = -200
+	replay_badge.offset_right = 200
+	replay_badge.offset_top = 26
+	replay_badge.offset_bottom = 66
+	replay_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	replay_badge.visible = false
+	play_ui.add_child(replay_badge)
+
+
+func show_replay(on: bool) -> void:
+	if replay_badge:
+		replay_badge.visible = on
+		replay_badge.modulate.a = 1.0
 
 
 func _build_help() -> void:
@@ -419,6 +437,7 @@ func _build_help() -> void:
 		["Landing view", "C", "Y"],
 		["Caddie tips", "T  (free play)", "Right stick click"],
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
+		["Replay", "R  (the last shot, also after holing out)", "B"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -787,6 +806,8 @@ func _process(dt: float) -> void:
 	_update_focus(dt)
 	if caddie_panel and caddie_panel.visible:
 		_place_caddie_note()
+	if replay_badge and replay_badge.visible:
+		replay_badge.modulate.a = 0.78 + 0.22 * sin(Time.get_ticks_msec() * 0.005)
 	if toast_t > 0.0:
 		toast_t -= dt
 		if toast_t < 0.6:

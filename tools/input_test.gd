@@ -112,6 +112,31 @@ func _run(main: Node) -> void:
 		if not was:
 			await _key(KEY_T)
 			await _wait(0.2)
+		# 4b. Round 26: R replays the last shot and changes nothing.
+		var st0: int = game.strokes
+		var bp0: Vector3 = game.ball_pos
+		await _key(KEY_R)
+		await _wait(0.6)
+		_check(game.state == Game.S.REPLAY and game.hud.replay_badge.visible and not game.golfer.visible and game.cam.mode == CameraRig.Mode.REPLAY,
+			"R starts the replay (state %s)" % Game.S.keys()[game.state])
+		var moved := false
+		var p0: Vector3 = game._rp_pos
+		for i in 6000:
+			await process_frame
+			if game._rp_pos.distance_to(p0) > 1.0:
+				moved = true
+			if game.state == Game.S.AIM:
+				break
+		await _wait(0.6)
+		_check(moved, "the replay ball moves")
+		_check(game.state == Game.S.AIM and game.strokes == st0 and game.ball_pos.distance_to(bp0) < 0.001 and game.golfer.visible
+			and not game.hud.replay_badge.visible and game.cam.mode == CameraRig.Mode.AIM,
+			"replay ends back at the shot, nothing changed (strokes %d -> %d, state %s)" % [st0, game.strokes, Game.S.keys()[game.state]])
+		await _key(KEY_R)
+		await _wait(1.0)
+		await _key(KEY_R)
+		await _wait(0.8)
+		_check(game.state == Game.S.AIM and game.strokes == st0 and game.golfer.visible, "R again skips the replay (state %s)" % Game.S.keys()[game.state])
 		# 5. Round 24: M takes the last shot again (free play): the stroke
 		# comes off and the ball is back where it was struck from.
 		var st_before: int = game.strokes
@@ -124,5 +149,8 @@ func _run(main: Node) -> void:
 		await _key(KEY_M)
 		await _wait(0.5)
 		_check(game.strokes == st_before - 1 and game.mulligans == 1, "a second M does nothing before the next shot")
+		await _key(KEY_R)
+		await _wait(0.4)
+		_check(game.state == Game.S.AIM, "no replay of a shot taken back")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
