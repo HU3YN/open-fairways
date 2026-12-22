@@ -17,7 +17,7 @@ extends Node3D
 
 signal exit_to_menu
 
-enum S { LOADING, FLYOVER, AIM, BACKSWING, RETURN, SWING, FLIGHT, RESULT, HOLE_DONE, ROUND_DONE }
+enum S { LOADING, FLYOVER, AIM, BACKSWING, RETURN, SWING, FLIGHT, RESULT, HOLE_DONE, ROUND_DONE, REPLAY }
 
 const MAX_STROKES := 10
 const FILL_TIME := 1.65     # seconds for the power marker to climb the whole bar (round 8: slower)
@@ -565,6 +565,8 @@ func _process(dt: float) -> void:
 			pass
 		S.FLIGHT:
 			_flight_update(dt)
+		S.REPLAY:
+			_replay_update(dt)
 		S.RESULT:
 			result_wait -= dt
 			vis.fade_tracer(dt)
@@ -574,7 +576,9 @@ func _process(dt: float) -> void:
 			if result_wait <= 0.0:
 				_after_result()
 		S.HOLE_DONE:
-			if state_t > 4.0 or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
+			if not autoplay and Input.is_action_just_pressed("replay") and _replay_ready():
+				_start_replay()
+			elif state_t > 4.0 or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
 				_next_hole()
 		S.ROUND_DONE:
 			if autoplay and waiting_next_round and state_t > 2.0:
@@ -591,7 +595,7 @@ func _process(dt: float) -> void:
 			t.rotate_y(dt * 0.55)
 	_update_pin_label()
 	_update_wind_widget()
-	vis.set_ball(ball_pos if state != S.FLIGHT else ball.pos)
+	vis.set_ball(_rp_pos if state == S.REPLAY else (ball_pos if state != S.FLIGHT else ball.pos))
 
 
 ## Round 8: marshals raise QUIET signs while the player sets up.
@@ -663,6 +667,11 @@ func _aim_update(dt: float) -> void:
 		_toggle_tips()
 	if champ == null and Input.is_action_just_pressed("mulligan"):
 		_take_mulligan()
+	if Input.is_action_just_pressed("replay"):
+		if _replay_ready():
+			_start_replay()
+			return
+		hud.hint("No shot to replay yet")
 	if Input.is_action_just_pressed("landing_view") and club != Clubs.PUTTER:
 		landing_view = not landing_view
 		cam.mode = CameraRig.Mode.LANDING if landing_view else CameraRig.Mode.AIM
@@ -897,6 +906,12 @@ func _on_impact() -> void:
 			_react("tee_off")
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
 	ball.launch(ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
+	_rec = {"from": ball_pos, "dir": dir, "putt": club == Clubs.PUTTER, "hole": hole_k,
+		"snd": [], "water_y": -1e6}
+	_rec_p = PackedVector3Array([ball.pos])
+	_rec_ts = PackedFloat32Array([0.0])
+	_rec_fly = PackedByteArray([1])
+	_rec_t = 0.0
 	_play_hit_sound()
 	if club != Clubs.PUTTER:
 		cam.impact_kick(locked_power * (1.0 if absf(accuracy) <= Hud.SwingMeter.ZONE else 0.6))
@@ -922,15 +937,23 @@ func _play_hit_sound() -> void:
 	var c := Clubs.get_club(club)
 	var vol := lerpf(-12.0, 0.0, locked_power)
 	if c["kind"] == "putter":
-		sfx.play("hit_putt", lerpf(-14.0, -4.0, locked_power))
+		_esfx("hit_putt", lerpf(-14.0, -4.0, locked_power))
 	elif lie == HoleLayout.Surf.SAND:
-		sfx.play("hit_sand", vol)
+		_esfx("hit_sand", vol)
 	elif c["kind"] == "wood":
-		sfx.play("hit_driver", vol, randf_range(0.97, 1.03))
+		_esfx("hit_driver", vol, randf_range(0.97, 1.03))
 	elif c["kind"] == "wedge":
-		sfx.play("hit_wedge", vol, randf_range(0.97, 1.03))
+		_esfx("hit_wedge", vol, randf_range(0.97, 1.03))
 	else:
-		sfx.play("hit_iron", vol, randf_range(0.97, 1.03))
+		_esfx("hit_iron", vol, randf_range(0.97, 1.03))
+
+
+## Round 26: plays a shot sound and keeps it for the replay.
+func _esfx(n: String, vol: float, pitch := 1.0) -> void:
+	sfx.play(n, vol, pitch)
+	if state == S.FLIGHT or state == S.SWING:
+		if not _rec.is_empty():
+			(_rec["snd"] as Array).append([_rec_t, n, vol, pitch])
 
 
 # ---------------------------------------------------------------------------
@@ -943,6 +966,11 @@ func _flight_update(dt: float) -> void:
 	if autoplay and not human_pace:
 		mult = 4.0
 	ball.step(dt * mult)
+	_rec_t += dt * mult
+	if not _rec.is_empty() and _rec_p.size() < 6000:
+		_rec_p.append(ball.pos)
+		_rec_ts.append(_rec_t)
+		_rec_fly.append(1 if ball.state == BallPhysics.State.FLYING else 0)
 	_update_roll_sound()
 	cam.ball = ball.pos
 	cam.ball_vel = ball.vel
@@ -995,30 +1023,39 @@ func _handle_events() -> void:
 					var s: int = e["surface"]
 					var v := clampf(-24.0 + sp * 1.2, -24.0, -4.0)
 					if s == HoleLayout.Surf.SAND:
-						sfx.play("land_sand", v)
+						_esfx("land_sand", v)
 					elif s == HoleLayout.Surf.WASTE:
-						sfx.play("land_hard", v + 2.0)
+						_esfx("land_hard", v + 2.0)
 					elif s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
-						sfx.play("land_green", v)
+						_esfx("land_green", v)
 					else:
-						sfx.play("land_grass", v)
+						_esfx("land_grass", v)
 			"tree":
-				sfx.play("tree_hit" if e.get("wood", false) else "leaves", -6)
+				_esfx("tree_hit" if e.get("wood", false) else "leaves", -6)
 			"water":
-				sfx.play("splash", -4)
+				_esfx("splash", -4)
 				var wp: Vector3 = e["pos"]
 				cam.water_y = wp.y
+				if not _rec.is_empty():
+					_rec["water_y"] = wp.y
 			"holed":
-				sfx.play("cup", -2)
+				_esfx("cup", -2)
 			"lip":
 				# Round 22: the rim catches it (or it hops a too-fast putt).
 				var ls: float = e["speed"]
-				sfx.play("lip", clampf(-12.0 + ls * 3.0, -12.0, -2.0), 0.95 if e.get("hop", false) else 1.0)
+				_esfx("lip", clampf(-12.0 + ls * 3.0, -12.0, -2.0), 0.95 if e.get("hop", false) else 1.0)
 				_lipped = true
 	ball.events.clear()
 
 
 func _on_ball_stopped() -> void:
+	if not _rec.is_empty():
+		_rec["holed"] = ball.state == BallPhysics.State.HOLED
+		_rec["p"] = _rec_p
+		_rec["t"] = _rec_ts
+		_rec["fly"] = _rec_fly
+		_replay = _rec
+		_rec = {}
 	var prev := ball_pos
 	match ball.state:
 		BallPhysics.State.HOLED:
@@ -1072,6 +1109,173 @@ func _on_ball_stopped() -> void:
 		result_wait = 0.4
 
 
+## Round 26: replay the last shot. R (or B) while lining up the next shot,
+## or after holing out, plays it back from broadcast-style cameras with its
+## sounds and tracer: behind the player down the line, then a cut to a
+## camera beyond where it finished, looking back as it comes in. Hold Space
+## to speed it up; R again skips. A holed shot slows down at the cup.
+## Nothing about the round changes.
+var _rec := {}
+var _rec_p := PackedVector3Array()
+var _rec_ts := PackedFloat32Array()
+var _rec_fly := PackedByteArray()
+var _rec_t := 0.0
+var _replay := {}
+var _rp_t := -1.0         # replay clock; below 0 while dipping in or out
+var _rp_i := 0
+var _rp_snd := 0
+var _rp_cams := 1
+var _rp_cut_t := 0.0
+var _rp_pos := Vector3.ZERO
+var _rp_back := S.AIM
+var _rp_golfer := true
+var _rp_chase := Vector3.FORWARD
+var _rp_shot_start := Vector3.ZERO
+const RP_HOLD := 0.9      # seconds to hold on the ball once it stops
+const RP_SLOW := 1.3      # a holed shot plays its last seconds at half speed
+
+
+func _replay_ready() -> bool:
+	if _replay.is_empty() or int(_replay["hole"]) != hole_k:
+		return false
+	return (_replay["p"] as PackedVector3Array).size() >= 2 and (state == S.AIM or state == S.HOLE_DONE)
+
+
+func _start_replay() -> void:
+	_rp_back = state
+	_rp_t = -1.0
+	_set_state(S.REPLAY)
+	if _rp_back == S.HOLE_DONE:
+		_open_scorecard(false)
+	_rp_golfer = golfer.visible
+	_rp_chase = cam.chase_dir
+	_rp_shot_start = cam.shot_start
+	sfx.set_roll(0.0)
+	hud.dip_to(1.0, 0.18)
+	await get_tree().create_timer(0.2).timeout
+	if state != S.REPLAY:
+		return
+	var pts: PackedVector3Array = _replay["p"]
+	var ts: PackedFloat32Array = _replay["t"]
+	var fly: PackedByteArray = _replay["fly"]
+	var from: Vector3 = _replay["from"]
+	var to := pts[-1]
+	# Near the hole the second camera looks past the cup, wherever the
+	# ball stopped, so a putt or chip is seen running at the hole.
+	var pin3 := _v3(layout.pin)
+	if Vector2(to.x - pin3.x, to.z - pin3.z).length() < 5.0:
+		to = pin3
+	var span := Vector2(to.x - from.x, to.z - from.z).length()
+	# The first camera (down the line) only for a shot that really flies.
+	var flies := 0
+	for f in fly:
+		flies += int(f)
+	var short: bool = bool(_replay["putt"]) or span < 40.0 or flies < 8
+	golfer.visible = false
+	vis.hide_aim()
+	world.set_grid(false, Vector2.ZERO)
+	vis.clear_tracer()
+	hud.set_focus(Hud.Focus.FLIGHT, 0.0, true)
+	hud.hide_shot_stats()
+	_caddy_token += 1
+	_show_caddy("")
+	hud.show_replay(true)
+	hud.hint("Hold Space to speed up   ·   R to skip")
+	_rp_cams = cam.start_replay(from, to, pts[-1], _replay["dir"], short)
+	cam.water_y = float(_replay["water_y"])
+	# Cut to the second camera once the ball has come down past the
+	# middle of its flight (or after it lands, if that is sooner).
+	_rp_cut_t = ts[-1]
+	if _rp_cams > 1:
+		var carry_i := fly.find(0)
+		if carry_i < 0:
+			carry_i = pts.size() - 1
+		var carry := Vector2(pts[carry_i].x - from.x, pts[carry_i].z - from.z).length()
+		_rp_cut_t = ts[carry_i]
+		for i in range(carry_i):
+			if Vector2(pts[i].x - from.x, pts[i].z - from.z).length() >= carry * 0.58:
+				_rp_cut_t = maxf(ts[i], 1.1)
+				break
+	_rp_i = 0
+	_rp_snd = 0
+	_rp_pos = pts[0]
+	cam.ball = _rp_pos
+	cam.ball_vel = Vector3.ZERO
+	cam.snap()
+	hud.dip_to(0.0, 0.3)
+	_rp_t = 0.0
+
+
+func _replay_update(dt: float) -> void:
+	if _rp_t < 0.0:
+		return
+	var pts: PackedVector3Array = _replay["p"]
+	var ts: PackedFloat32Array = _replay["t"]
+	var fly: PackedByteArray = _replay["fly"]
+	var end_t := ts[-1]
+	if Input.is_action_just_pressed("replay") and _rp_t > 0.3:
+		_end_replay()
+		return
+	var speed := 1.0
+	if bool(_replay["holed"]) and _rp_t > end_t - RP_SLOW:
+		speed = 0.5
+	if Input.is_action_pressed("swing") and _rp_t > 0.3:
+		speed = 3.0
+	_rp_t += dt * speed
+	if _rp_cams > 1 and cam._rp_cam == 0 and _rp_t >= _rp_cut_t:
+		cam.replay_cut(1)
+	while _rp_i < pts.size() - 2 and ts[_rp_i + 1] <= _rp_t:
+		_rp_i += 1
+	var a := ts[_rp_i]
+	var b := ts[_rp_i + 1] if _rp_i + 1 < ts.size() else a
+	var u := clampf((_rp_t - a) / maxf(b - a, 1e-4), 0.0, 1.0) if b > a else 1.0
+	var nxt := pts[mini(_rp_i + 1, pts.size() - 1)]
+	var p := pts[_rp_i].lerp(nxt, u)
+	cam.ball_vel = (nxt - pts[_rp_i]) / maxf(b - a, 1e-4)
+	_rp_pos = p
+	cam.ball = p
+	if fly[_rp_i] == 1:
+		vis.add_tracer_point(p)
+	var snd: Array = _replay["snd"]
+	while _rp_snd < snd.size() and float(snd[_rp_snd][0]) <= _rp_t:
+		var e: Array = snd[_rp_snd]
+		sfx.play(e[1], e[2], e[3])
+		_rp_snd += 1
+	if _rp_t >= end_t + RP_HOLD:
+		_end_replay()
+
+
+func _end_replay() -> void:
+	_rp_t = -1.0
+	hud.dip_to(1.0, 0.2)
+	await get_tree().create_timer(0.22).timeout
+	if state != S.REPLAY:
+		return
+	hud.show_replay(false)
+	vis.clear_tracer()
+	vis.tracer_alpha = 0.0
+	golfer.visible = _rp_golfer
+	cam.water_y = -1e6
+	cam.chase_dir = _rp_chase
+	cam.shot_start = _rp_shot_start
+	if _rp_back == S.HOLE_DONE:
+		_set_state(S.HOLE_DONE)
+		cam.mode = CameraRig.Mode.HOLED
+		cam.ball = ball_pos
+		cam.snap()
+		hud.hint("Press Space to continue   ·   R to watch it again")
+	else:
+		landing_view = false
+		world.set_grid(lie == HoleLayout.Surf.GREEN or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
+		_enter_aim()
+		cam.snap()
+		hud.set_focus(Hud.Focus.FULL, 0.0, true)
+		if champ or caddie_tips:
+			_caddy_later()
+	_block_input(0.3)
+	hud.dip_to(0.0, 0.35)
+
+
 ## Round 24: mulligans (free play only). Take the last shot again from
 ## the same spot, with the same club and aim; the stroke and any penalty
 ## come off. A round with a mulligan isn't saved to the records.
@@ -1089,6 +1293,7 @@ func _take_mulligan() -> void:
 		return
 	var m := _mull
 	_mull = {}
+	_replay = {}      # round 26: that shot no longer counts, so nothing to replay
 	mulligans += 1
 	_set_state(S.RESULT)        # nothing moves while the screen dips
 	result_wait = 1e9
@@ -1190,7 +1395,7 @@ func _hole_finished(picked_up: bool) -> void:
 		else:
 			sfx.play("clap_small", -12)
 	_update_score_label()
-	hud.hint("Press Space to continue")
+	hud.hint("Press Space to continue   ·   R to watch the replay" if _replay_ready() else "Press Space to continue")
 	if champ:
 		_champ_after_hole()
 	# Round 23: keep the round so far, ready to carry on from the next hole.

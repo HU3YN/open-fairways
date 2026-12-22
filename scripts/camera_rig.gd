@@ -6,8 +6,9 @@ extends Camera3D
 ##   FLIGHT  - chasing the ball through the air and along the ground
 ##   FLYOVER - a quick tour of the hole before you tee off
 ##   ORBIT   - slow circle used behind the start menu
+##   REPLAY  - round 26: fixed broadcast-style cameras for a shot replay
 
-enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED }
+enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY }
 
 var mode := Mode.AIM
 var terrain: Terrain
@@ -182,6 +183,49 @@ func start_flight(p_ball: Vector3, dir: Vector2) -> void:
 	chase_dir = Vector3(dir.x, 0.0, dir.y)
 
 
+## Round 26: a replay is shown from fixed cameras, the way a broadcast
+## does: one behind the player down the line (long shots), then a cut to one
+## beyond where the ball ends up, looking back as it comes in. Short shots and
+## putts use only the second. Each camera stays put and turns to follow the ball.
+var _rp_cams: Array[Vector3] = []
+var _rp_cam := 0
+var _rp_fov := BASE_FOV
+
+
+## Sets up the replay cameras for a shot from `from` to `to` (where it
+## ended, or the cup when it ended near it; `end` is where it really
+## stopped), hit along `dir`. Returns how many cameras there are (1 or 2).
+func start_replay(from: Vector3, to: Vector3, end: Vector3, dir: Vector2, short: bool) -> int:
+	mode = Mode.REPLAY
+	water_y = -1e6
+	_kick = 0.0
+	var d3 := Vector3(dir.x, 0.0, dir.y).normalized()
+	var se := Vector3(to.x - from.x, 0.0, to.z - from.z)
+	var span := se.length()
+	var de := se / span if span > 0.5 else d3
+	var r3 := Vector3(-de.z, 0.0, de.x)
+	_rp_cams.clear()
+	if not short:
+		var a := from - d3 * 4.6 + Vector3(-d3.z, 0.0, d3.x) * 0.7 + Vector3.UP * 1.8
+		_rp_cams.append(_clear_of_trees(from + Vector3.UP * 1.2, a, 1.6))
+	var back := clampf(span * 0.12, 2.2, 18.0)
+	# A ball that ran on past the cup must not roll into the camera.
+	back = maxf(back, (end - to).dot(de) + 2.5)
+	var side := clampf(span * 0.08, 0.5, 12.0)
+	var up := clampf(span * 0.025, 0.7, 5.0)
+	var b := to + de * back + r3 * side + Vector3.UP * up
+	_rp_cams.append(_clear_of_trees(to + Vector3.UP * 0.6, b, 1.2))
+	_rp_cam = 0
+	return _rp_cams.size()
+
+
+## Cuts to replay camera `i` (no move between them, like a TV cut).
+func replay_cut(i: int) -> void:
+	_rp_cam = clampi(i, 0, _rp_cams.size() - 1)
+	snap()
+	_rp_fov = clampf(rad_to_deg(2.0 * atan(32.0 / maxf(global_position.distance_to(ball), 1.0))), 16.0, BASE_FOV)
+
+
 func start_flyover(points: Array[Vector3], looks: Array[Vector3], dur: float) -> void:
 	mode = Mode.FLYOVER
 	fly_points = points
@@ -202,7 +246,7 @@ func _process(dt: float) -> void:
 	# up a little every frame (a visible shudder when chasing a low ball or
 	# one going into water).
 	if terrain != null and mode != Mode.ORBIT:
-		var gmin := terrain.height(target_pos.x, target_pos.z) + (0.6 if mode == Mode.AIM else 1.6)
+		var gmin := terrain.height(target_pos.x, target_pos.z) + (0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.6)
 		target_pos.y = maxf(target_pos.y, gmin)
 		if water_y > -1e5:
 			target_pos.y = maxf(target_pos.y, water_y + 1.6)
@@ -249,12 +293,23 @@ func _process(dt: float) -> void:
 		if cp != global_position:
 			global_position = cp
 			_pos_vel *= 0.5
+	# Round 26: in a replay the fixed camera zooms in as the ball goes
+	# away from it, the way a broadcast camera does, so the ball never
+	# shrinks to a dot; it eases back out as the ball comes closer.
+	var base := BASE_FOV
+	if mode == Mode.REPLAY:
+		var d := global_position.distance_to(ball)
+		var want := clampf(rad_to_deg(2.0 * atan(32.0 / maxf(d, 1.0))), 16.0, BASE_FOV)
+		_rp_fov = lerpf(_rp_fov, want, 1.0 - exp(-h * 2.5))
+		base = _rp_fov
+	else:
+		_rp_fov = BASE_FOV
 	if _kick > 0.0005:
 		_kick *= exp(-h * 5.0)
-		fov = BASE_FOV + 2.2 * _kick
-	elif fov != BASE_FOV:
+		fov = base + 2.2 * _kick
+	elif fov != base:
 		_kick = 0.0
-		fov = BASE_FOV
+		fov = base
 	_look()
 
 
@@ -281,7 +336,7 @@ func _keep_above_ground() -> void:
 	if terrain == null:
 		return
 	var g := terrain.height(global_position.x, global_position.z)
-	var min_h := 0.6 if mode == Mode.AIM else 1.2
+	var min_h := 0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.2
 	if global_position.y < g + min_h:
 		global_position.y = g + min_h
 		_pos_vel.y = maxf(_pos_vel.y, 0.0)
@@ -343,6 +398,11 @@ func _update_targets(dt: float) -> void:
 			if near < 6.0:
 				target_pos = ball + chase_dir * 2.8 + Vector3.UP * 1.2
 				target_look = ball + Vector3.UP * 0.35
+		Mode.REPLAY:
+			if not _rp_cams.is_empty():
+				target_pos = _rp_cams[_rp_cam]
+			target_look = ball
+			follow_speed = 7.0
 		Mode.FLYOVER:
 			fly_t += dt
 			var u := clampf(fly_t / fly_len, 0.0, 1.0)
