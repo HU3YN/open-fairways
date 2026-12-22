@@ -137,6 +137,10 @@ func _run(main: Node) -> void:
 		await _key(KEY_R)
 		await _wait(0.8)
 		_check(game.state == Game.S.AIM and game.strokes == st0 and game.golfer.visible, "R again skips the replay (state %s)" % Game.S.keys()[game.state])
+		# 4c. Round 27: the shot is kept for the hole's shot tracker.
+		var hs: Array = game._hole_shots
+		_check(hs.size() == 1 and int(hs[0]["n"]) == 1 and (hs[0]["track"] as PackedVector2Array).size() >= 2,
+			"first shot kept for the tracker (%d kept)" % hs.size())
 		# 5. Round 24: M takes the last shot again (free play): the stroke
 		# comes off and the ball is back where it was struck from.
 		var st_before: int = game.strokes
@@ -152,5 +156,6 @@ func _run(main: Node) -> void:
 		await _key(KEY_R)
 		await _wait(0.4)
 		_check(game.state == Game.S.AIM, "no replay of a shot taken back")
+		_check(game._hole_shots.is_empty(), "a mulligan takes the shot off the tracker")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
