@@ -6,7 +6,8 @@ func capture():
 		push_error("Set POSE_DIR to a temporary directory")
 		quit(1)
 		return
-	for club in [0,6,13]:
+	var clubs := range(14) if OS.get_environment("ALL_CLUBS") == "1" else [0, 6, 13]
+	for club in clubs:
 		var golfer=Golfer.new()
 		root.add_child(golfer)
 		golfer.set_club(club)
