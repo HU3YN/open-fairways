@@ -157,5 +157,30 @@ func _run(main: Node) -> void:
 		await _wait(0.4)
 		_check(game.state == Game.S.AIM, "no replay of a shot taken back")
 		_check(game._hole_shots.is_empty(), "a mulligan takes the shot off the tracker")
+		# 6. Round 28: G taps in a putt inside 2 feet for one stroke (free play).
+		var pin3: Vector3 = game._v3(game.layout.pin)
+		var green_dir := Vector3(1, 0, 0)
+		game.ball_pos = pin3 + green_dir * 1.5
+		game.ball_pos.y = game.world.terrain.height(game.ball_pos.x, game.ball_pos.z)
+		game._new_shot()
+		game._enter_aim()
+		await _wait(0.4)
+		var s0: int = game.strokes
+		await _key(KEY_G)
+		await _wait(0.3)
+		_check(game.state == Game.S.AIM and game.strokes == s0, "G does nothing from 5 feet")
+		game.ball_pos = pin3 + green_dir * 0.4
+		game.ball_pos.y = game.world.terrain.height(game.ball_pos.x, game.ball_pos.z)
+		game._new_shot()
+		game._enter_aim()
+		await _wait(0.4)
+		if game.lie == HoleLayout.Surf.GREEN:
+			_check(game._can_gimme() and game.hud.hint_label.text.begins_with("Inside 2 feet"), "gimme offered inside 2 feet")
+			await _key(KEY_G)
+			await _wait(0.4)
+			_check(game.state == Game.S.HOLE_DONE and game.strokes == s0 + 1 and int(game.scores[game.hole_k]) == s0 + 1,
+				"G taps it in for one stroke (strokes %d -> %d, state %s)" % [s0, game.strokes, Game.S.keys()[game.state]])
+		else:
+			print("SKIP gimme check: test spot is not on the green")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

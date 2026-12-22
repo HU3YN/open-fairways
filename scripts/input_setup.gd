@@ -15,6 +15,7 @@ static func setup() -> void:
 	_action("caddie_tips", [_key(KEY_T), _pad(JOY_BUTTON_RIGHT_STICK)])
 	_action("mulligan", [_key(KEY_M)])
 	_action("replay", [_key(KEY_R), _pad(JOY_BUTTON_B)])
+	_action("gimme", [_key(KEY_G), _pad(JOY_BUTTON_LEFT_STICK)])
 	_action("shape_draw", [_key(KEY_Z), _axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
 	_action("shape_fade", [_key(KEY_X), _axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
 	_action("scorecard", [_key(KEY_TAB), _pad(JOY_BUTTON_BACK)])
