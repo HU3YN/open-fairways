@@ -4,6 +4,8 @@ extends SceneTree
 ## 60 Hz clock, with the clearance fix off and on, and prints:
 ##   - frames where an arm, forearm or hand comes within the head and cap
 ##     shapes (the same spheres golfer.gd keeps them out of), and the worst
+##   - round 26: frames where a forearm or hand comes inside the chest and
+##     back shapes (after the follow-through starts), and the deepest
 ##   - the biggest jump of a wrist, elbow or the head between two frames
 ##     (so pushing the hands clear never makes them pop)
 ##   - where the club head is at impact (must not change)
@@ -29,6 +31,8 @@ func _go() -> void:
 			var jump_at := ""
 			var hit_frames := 0
 			var worst := 0.0
+			var t_frames := 0
+			var t_worst := 0.0
 			var impact := Vector3.ZERO
 			var was := g.phase
 			for frame in range(720):
@@ -63,7 +67,16 @@ func _go() -> void:
 				if pen > 0.0:
 					hit_frames += 1
 					worst = maxf(worst, pen)
-			print("club %2d  clearance %-5s  frames inside the padded head shapes %3d  deepest %.3f m  biggest jump %.3f m (%s)  impact head %s" % [
-				club, "on" if on else "off", hit_frames, worst, jump, jump_at, str(impact.snapped(Vector3.ONE * 0.001))])
+				if g.phase == Golfer.Phase.FINISH or (g.phase == Golfer.Phase.FOLLOW and g.alpha < -1.3):
+					var tp := 0.0
+					for side in ["L", "R"]:
+						var el: Vector3 = g.G[g.sk.find_bone("lowerarm01." + side)].origin
+						var wb: Transform3D = g.G[g.sk.find_bone("wrist." + side)]
+						tp = maxf(tp, maxf(g._torso_pen(el.lerp(wb.origin, 0.15), wb.origin, Golfer.R_FOREARM), g._torso_pen(wb.origin, wb.origin + wb.basis.y * Golfer.HAND_LEN, Golfer.R_HAND)) - Golfer.TORSO_GAP)
+					if tp > 0.0:
+						t_frames += 1
+						t_worst = maxf(t_worst, tp)
+			print("club %2d  clearance %-5s  head %3d frames (deepest %.3f m)  chest/back %3d frames (deepest %.3f m)  biggest jump %.3f m (%s)  impact head %s" % [
+				club, "on" if on else "off", hit_frames, worst, t_frames, t_worst, jump, jump_at, str(impact.snapped(Vector3.ONE * 0.001))])
 			g.free()
 	quit()
