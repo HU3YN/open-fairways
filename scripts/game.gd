@@ -290,6 +290,7 @@ func _save_resume(next_k: int) -> void:
 func load_hole() -> void:
 	_set_state(S.LOADING)
 	_mull = {}
+	_hole_shots.clear()
 	var h: int = holes[hole_k]
 	var spec: Dictionary = course["holes"][h]
 	round_stats.drop_hole(hole_k)
@@ -578,7 +579,7 @@ func _process(dt: float) -> void:
 		S.HOLE_DONE:
 			if not autoplay and Input.is_action_just_pressed("replay") and _replay_ready():
 				_start_replay()
-			elif state_t > 4.0 or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
+			elif state_t > HOLE_DONE_WAIT or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
 				_next_hole()
 		S.ROUND_DONE:
 			if autoplay and waiting_next_round and state_t > 2.0:
@@ -1049,6 +1050,7 @@ func _handle_events() -> void:
 
 
 func _on_ball_stopped() -> void:
+	_track_shot()
 	if not _rec.is_empty():
 		_rec["holed"] = ball.state == BallPhysics.State.HOLED
 		_rec["p"] = _rec_p
@@ -1109,6 +1111,41 @@ func _on_ball_stopped() -> void:
 		result_wait = 0.4
 
 
+## Round 27: the shots of the hole being played, for the shot tracker
+## that shows when the hole is finished.
+var _hole_shots: Array = []
+
+
+func _track_shot() -> void:
+	var tr := flight_track.duplicate()
+	var end := Vector2(ball.pos.x, ball.pos.z)
+	if tr.is_empty() or tr[-1].distance_to(end) > 0.3:
+		tr.append(end)
+	var c := Clubs.get_club(club)
+	var moved := Vector2(ball.pos.x - shot_from.x, ball.pos.z - shot_from.z).length()
+	var dist := "%d yds" % roundi(moved * ShotMaker.YD)
+	if club == Clubs.PUTTER or moved < 25.0:
+		dist = "%d ft" % roundi(moved * 3.281)
+	var res := ""
+	var pen := 0
+	match ball.state:
+		BallPhysics.State.HOLED:
+			res = "Holed"
+		BallPhysics.State.WATER:
+			res = "Water"
+			pen = 1
+		BallPhysics.State.OOB:
+			res = "Out of bounds"
+			pen = 1
+		_:
+			res = HoleLayout.SURF_NAMES[ball.surface_at(ball.pos)]
+			var d := Vector2(ball.pos.x - layout.pin.x, ball.pos.z - layout.pin.y).length()
+			if d < 30.0 and club != Clubs.PUTTER:
+				res += ", %d ft" % roundi(d * 3.281)
+	_hole_shots.append({"n": strokes, "club": String(c["name"]), "club_short": String(c["short"]), "track": tr,
+		"dist": dist, "res": res, "pen": pen, "hole": hole_k})
+
+
 ## Round 26: replay the last shot. R (or B) while lining up the next shot,
 ## or after holing out, plays it back from broadcast-style cameras with its
 ## sounds and tracer: behind the player down the line, then a cut to a
@@ -1147,6 +1184,7 @@ func _start_replay() -> void:
 	_set_state(S.REPLAY)
 	if _rp_back == S.HOLE_DONE:
 		_open_scorecard(false)
+		hud.intro_card.dismiss()
 	_rp_golfer = golfer.visible
 	_rp_chase = cam.chase_dir
 	_rp_shot_start = cam.shot_start
@@ -1294,6 +1332,8 @@ func _take_mulligan() -> void:
 	var m := _mull
 	_mull = {}
 	_replay = {}      # round 26: that shot no longer counts, so nothing to replay
+	if not _hole_shots.is_empty() and int(_hole_shots[-1]["hole"]) == hole_k:
+		_hole_shots.pop_back()
 	mulligans += 1
 	_set_state(S.RESULT)        # nothing moves while the screen dips
 	result_wait = 1e9
@@ -1395,6 +1435,7 @@ func _hole_finished(picked_up: bool) -> void:
 		else:
 			sfx.play("clap_small", -12)
 	_update_score_label()
+	_show_tracker(picked_up)
 	hud.hint("Press Space to continue   ·   R to watch the replay" if _replay_ready() else "Press Space to continue")
 	if champ:
 		_champ_after_hole()
@@ -1402,13 +1443,39 @@ func _hole_finished(picked_up: bool) -> void:
 	if hole_k + 1 < holes.size() and not (champ and champ.in_playoff):
 		_save_resume(hole_k + 1)
 	if not autoplay:
-		await get_tree().create_timer(1.6).timeout
-		if state == S.HOLE_DONE:
+		# Round 27: the shot tracker first, then the scorecard in its place.
+		await get_tree().create_timer(TRACKER_TIME).timeout
+		if state == S.HOLE_DONE and hole_done_k == hole_k:
+			hud.intro_card.dismiss()
 			_open_scorecard(true)
+
+
+## Round 27: the shot tracker card for the hole just finished.
+const TRACKER_TIME := 3.2      # seconds before the scorecard takes its place
+const HOLE_DONE_WAIT := 7.0    # seconds before the next hole starts by itself
+var hole_done_k := -1
+
+
+func _show_tracker(picked_up: bool) -> void:
+	hole_done_k = hole_k
+	var shots := _hole_shots.filter(func(x): return int(x["hole"]) == hole_k)
+	if shots.is_empty():
+		return
+	var diff := strokes - layout.par
+	var names := {-3: "ALBATROSS", -2: "EAGLE", -1: "BIRDIE", 0: "PAR", 1: "BOGEY", 2: "DOUBLE BOGEY", 3: "TRIPLE BOGEY"}
+	var title: String = names.get(diff, "+%d" % diff)
+	if strokes == 1 and not picked_up:
+		title = "HOLE IN ONE"
+	if picked_up:
+		title = "PICKED UP"
+	var col := Hud.GOOD if diff < 0 else (Hud.TEXT if diff == 0 else Hud.ACCENT)
+	var line := "%s  ·  %d %s" % [title, strokes, "STROKE" if strokes == 1 else "STROKES"]
+	hud.intro_card.present_tracker(layout, world.terrain, holes[hole_k] + 1, champ != null, shots, line, col)
 
 
 func _next_hole() -> void:
 	_open_scorecard(false)
+	hud.intro_card.dismiss()
 	if hole_k + 1 >= holes.size():
 		if champ:
 			_champ_round_done()
