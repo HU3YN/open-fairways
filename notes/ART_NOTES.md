@@ -93,7 +93,7 @@ The existing SurfaceArt array loads the new 1K green, fairway, fringe and rough 
 
 The oak and myrtle have higher detail nearby. The far versions retain the leaf cards while simplifying the solid parts. Keep existing switch distances. The golfer now wears stone twill so folds remain visible when the trousers are in shadow. The rig, material order, indices, joint weights and UVs are unchanged.
 
-Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. The cart path is still bright and nearly featureless. Claude can expose its path material for a textured aggregate surface.
+Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. See the cart path update below for the new aggregate material.
 
 ## Tournament Grounds
 
@@ -129,9 +129,17 @@ A clean result prints 361 samples and an empty dictionary for each club. Each fa
 Merged art/tournament-grounds (99e82fc) into main with these code-side answers to the notes above:
 
 - Sky course kind: `scripts/world_env.gd` passes `course_kind` (arid, alpine, coast) to `shaders/sky.gdshader` from the course theme (`kind` desert or coastal, or `peaks` for alpine). The colour-ratio guess stays only as a fallback when `course_kind.x < 0`. All four courses get the same skyline as before.
-- Cart path: `_path_material()` in `scripts/course_furniture.gd` now uses `res://assets/terrain/path/albedo.png`, `normal.png` and `roughness.png` if that folder exists (same format as the other ground layers, 1.2 m repeat, tinted by the course's path colour; the normal map is skipped in laptop mode). Until there is path art, the shader adds a fine aggregate grain of light and dark stones. Astra: a `path` set in `assets/terrain/` is all that is needed.
+- Cart path: `_path_material()` in `scripts/course_furniture.gd` now uses `res://assets/terrain/path/albedo.png`, `normal.png` and `roughness.png` if that folder exists (same format as the other ground layers, 1.2 m repeat, tinted by the course's path colour; the normal map is skipped in laptop mode). The shader falls back to fine aggregate grain if the maps are absent.
 - Far-tree coloured squares on Ultra: the NaN-proof normal and colour checks from round15-art-wip are in `shaders/foliage.gdshader` (the needle texture from that branch is not).
 - Grass through the cart path: already cleared since round 16 (`HoleWorld.clear_grass_along`); a check after the denser grass finds no grass, fescue or flower on the paving at Balanced or High.
 - Caddie's raised hand: while carrying the bag his right hand now grips the strap low on the chest, and a strap is drawn from the shoulder to the hand (`scripts/caddy.gd`, `_place_strap`).
 - Swing handoff: done on main (anim/finish-clearance); `tools/head_clearance.gd` has the head and cap checks (swing_metrics.gd lives only on the unmerged anim/swing-refine branch). The notes/clearance check is empty for clubs 0, 6 and 13.
 - Not done: BentFescue and FieldDaisy are still unplaced, and bark maps still need trunk UVs or a projection.
+
+## Cart path and finish verification
+
+The 1K path maps tile every 1.2 metres. The colour map uses lossless import because the course tint amplifies small channel differences in compressed dark stones. The normal and roughness maps use VRAM compression. All three have mipmaps. Keep the existing laptop switch for the normal map.
+
+[Compare the fallback and aggregate on the parkland path](clearance/path.jpg). The shader preserves the course tint by dividing the sampled colour by its mean. This limits light and dark variation on the stones, especially at a distance.
+
+[Round 26 driver after the torso correction](clearance/driver-round26.jpg) uses the same camera angles and times as the earlier driver sheet. The upper row faces the chest and the lower row faces the back. Both the production mesh and the revised polo passed the full-power head and torso checks for clubs 0 through 13 using the Round 26 poses. The revised polo retains the same joints and weights.
