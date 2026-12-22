@@ -187,6 +187,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		env.adjustment_saturation = 1.01
 		env.glow_intensity = 0.45
 	_build_haze(t)
+	if quality >= 2 and not Perf.laptop:
+		_ultra_grade()
 
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
@@ -256,6 +258,26 @@ func _build_haze(t: Dictionary) -> void:
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	# The volumetric haze takes over part of the plain fog's job.
 	env.fog_density *= 0.8
+
+
+## Round 29: Ultra's lighting pass. The other levels keep their look.
+## A firmer filmic curve and a little more colour give the turf, shadows
+## and sky some depth; the distance haze is thinned (Ultra already has the
+## volumetric light in the air, so the plain fog was doubling up and
+## washing the far hills out); a touch less flat fill light lets the sun
+## shape the golfer, trees and slopes.
+func _ultra_grade() -> void:
+	env.tonemap_agx_contrast = ULTRA["agx_contrast"]
+	env.adjustment_contrast = ULTRA["contrast"]
+	env.adjustment_saturation = maxf(env.adjustment_saturation, ULTRA["saturation"])
+	env.fog_density *= ULTRA["fog"]
+	env.volumetric_fog_density *= ULTRA["vol_fog"]
+	env.fog_aerial_perspective = ULTRA["aerial"]
+	env.ambient_light_energy *= ULTRA["ambient"]
+	env.sky.radiance_size = Sky.RADIANCE_SIZE_512
+
+
+const ULTRA := {"agx_contrast": 1.42, "contrast": 1.03, "saturation": 0.97, "fog": 0.6, "vol_fog": 0.45, "aerial": 0.62, "ambient": 0.88}
 
 
 static func _vec(c: Color) -> Vector3:
