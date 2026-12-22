@@ -30,7 +30,7 @@ void vertex() {
 	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.95, 1.02), vec3(1.09, 1.04, 0.92), shoot), leaf);
 	// A few leaf vertices have no usable normal; lighting them gave NaN
 	// pixels that the glow blew up into small black squares.
-	if (dot(NORMAL, NORMAL) < 1e-8) {
+	if (!(dot(NORMAL, NORMAL) > 1e-8)) {
 		NORMAL = vec3(0.0, 1.0, 0.0);
 	}
 	// Break the repeated spherical crown outlines without moving wood.
@@ -41,9 +41,16 @@ void vertex() {
 			VERTEX += NORMAL * (sin(phase) * 0.22 - 0.13) * amplitude;
 		}
 		float tint = sin(dot(MODEL_MATRIX[3].xz, vec2(0.971, 0.367)));
-		COLOR.rgb *= mix(vec3(0.73, 0.93, 1.13), vec3(1.21, 1.08, 0.86), tint * 0.5 + 0.5);
+		COLOR.rgb *= mix(vec3(0.72, 0.89, 1.04), vec3(1.15, 1.02, 0.78), tint * 0.5 + 0.5);
 		COLOR.rgb *= 1.0 + 0.12 * sin(phase);
 	}
+	// Break up repeated crowns. Keep the trunk fixed and ease the
+	// displacement in above the lower limbs, matching both LODs.
+	vec2 seed = MODEL_MATRIX[3].xz;
+	vec2 lean = sin(vec2(dot(seed, vec2(0.33, 0.72)), dot(seed, vec2(0.57, -0.23))));
+	float crown_height = max(0.0, VERTEX.y - 1.6);
+	VERTEX.xz += lean * (0.084 * crown_height);
+	VERTEX.y += 0.067 * dot(lean, VERTEX.xz) * smoothstep(0.0, 2.0, crown_height);
 	float hfac = max(VERTEX.y, 0.0);
 	float ph = wp.x * 0.21 + wp.z * 0.17;
 	float sway = sin(TIME * 1.3 + ph) * 0.6 + sin(TIME * 2.7 + ph * 2.1) * 0.25;
@@ -68,7 +75,11 @@ vec3 srgb_to_linear(vec3 c) {
 void fragment() {
 	// Normals that cancel out across a leaf card (cull is off) can come out
 	// as NaN here; face the camera instead.
-	if (any(isnan(NORMAL))) {
+	// (Round 25, from the art notes: written as "not long enough" rather
+	// than isnan, since a NaN fails every comparison and some shader
+	// compilers drop isnan as never true. A NaN that got through broke the
+	// screen-space light into coloured squares in far tree lines on Ultra.)
+	if (!(dot(NORMAL, NORMAL) > 0.25)) {
 		NORMAL = VIEW;
 	}
 	// The laptop renderer works in sRGB already (OUTPUT_IS_SRGB), so the
@@ -90,7 +101,7 @@ void fragment() {
 		// skipped past core_detail.y where detail_fade is 0 and they add nothing.)
 		if (detail_fade > 0.0) {
 			vec2 crown = vec2(plant_pos.x + plant_pos.z * 0.72, plant_pos.y + plant_pos.z * 0.39);
-			float scale = 0.82;
+			float scale = 1.16;
 			vec2 uv = crown * scale;
 			vec4 leaves = textureGrad(leaf_tex, fract(uv), dFdx(uv), dFdy(uv));
 			vec2 other = vec2(crown.y - crown.x, crown.y + crown.x) * 0.36;
@@ -115,8 +126,12 @@ void fragment() {
 	a *= step(dith, fade) * step(0.5, COLOR.a) + (1.0 - step(0.5, COLOR.a));
 	ALPHA = a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	// Never hand the lighting a NaN colour (see the normal check above).
+	if (!(dot(base, base) >= 0.0)) {
+		base = vec3(0.05, 0.08, 0.04);
+	}
 	ALBEDO = base * cloud_light(fwpos);
 	ROUGHNESS = mix(0.95, 0.88, COLOR.a);
 	SPECULAR = mix(0.09, 0.14, COLOR.a);
-	BACKLIGHT = base * 0.55 * COLOR.a;
+	BACKLIGHT = base * 0.36 * COLOR.a;
 }

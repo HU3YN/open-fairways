@@ -74,3 +74,59 @@ Still open for art:
 
 - The coloured squares (red, blue, purple, black) in far tree lines on Forward+ Ultra are still there in this branch. The cause is a NaN normal reaching screen-space lighting. A candidate fix is on the unmerged branch round15-art-wip; it was not merged.
 - BentFescue and FieldDaisy are not placed yet. The procedural clumps stay in use.
+
+## Course naturalism
+
+The existing oak and shrub paths load the revised near and far models. Keep the same foliage material and leaf texture. The shader bends the upper crown slightly per instance. Ground positions and collision shapes stay unchanged.
+
+## Highlands
+
+The sky draws three distant ridges behind the existing hill meshes. Only the visible sky changes. The ambient cubemap stays as before. On the four current courses the rough colour ratio distinguishes the cool alpine, parkland, coastal and dry palettes. This is independent of the time of day. If those colours change or another course is added, Claude should pass the course kind to the sky shader explicitly from WorldEnv. The generated ranges have no collision or near-field parallax.
+
+The near grass fan uses HoleWorld._grass_clump's unindexed nine-corner layout and constant U. Keep the four-segment fescue's upward normals distinct. Revisit the width calculation if the mesh becomes indexed. The fan collapses to the existing stalk by 24 m, before the distance batches switch. The turf root sample fades away by 14 m.
+
+Check hardware frame times and the Forward+ colour response before release. Compatibility captures here use software rendering.
+
+## Field Study
+
+The existing SurfaceArt array loads the new 1K green, fairway, fringe and rough textures. Keep the current layer order and mipmaps. A second rotated albedo sample blends in between 1.6 m and 11 m for grass layers only, ending with the normal art distance fade. This adds texture bandwidth. Check laptop GPU timings before release. No Terrain3D plugin or external library is needed at runtime.
+
+The oak and myrtle have higher detail nearby. The far versions retain the leaf cards while simplifying the solid parts. Keep existing switch distances. The golfer now wears stone twill so folds remain visible when the trousers are in shadow. The rig, material order, indices, joint weights and UVs are unchanged.
+
+Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. The cart path is still bright and nearly featureless. Claude can expose its path material for a textured aggregate surface.
+
+## Tournament Grounds
+
+[Compare the previous and updated clubhouse and tee in Godot](tournament-grounds.jpg)
+
+Keep the external 512 px maps in assets/architecture alongside life.glb. Their import settings provide mipmaps for the roof and façade at distance. Use the existing Godot mesh LOD imports. The golfer retains all 163 joints, skin weights and ten surfaces.
+
+The visual changes in scripts/world_env.gd balance sunlight, ambient fill, contact shading, shadow softness, colour and fog. scripts/landscape.gd now assigns shaders/foothills.gdshader to the hill rings and reads the active haze when the mesh enters the tree. Rebuild the landscape if switching environments in place. shaders/water.gdshader softens glints. scripts/hole_world.gd and scripts/landscape.gd increase grass, fescue and flower density outside laptop mode. Check Forward+ and laptop frame times on hardware.
+
+### Swing handoff for Claude
+
+In scripts/golfer.gd check _apply_pose() and _solve() during the follow-through, held finish and start of _relax_k(). Keep forearms and hands clear of the head and cap. Preserve grip, impact and swing timing. Test full power with clubs 0 and 6 and keep 13 as a control. Add head and cap checks alongside the trunk measurement in tools/swing_metrics.gd.
+
+With swing commit a04f3e4 and the updated golfer, the driver touches the cap at frame 477 and the iron at 475. Both gloves intersect the head at 478 and arm skin at 479. The last detected head contacts are at 612 and 615 respectively. No putter or shirt contacts were detected. The downswing starts at frame 444 at 60 Hz.
+
+Run from the imported project root with Godot 4 and Blender 4.3. The two diagnostic files are excluded from project import.
+
+```sh
+export POSE_DIR="$(mktemp -d)"
+godot --headless --script notes/clearance/capture.gd &&
+blender -b --python-exit-code 1 -P notes/clearance/overlap.py
+```
+
+Each club should print 361 samples and an empty dictionary. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The test skins the current base mesh using captured Godot poses. It checks selected head and cap triangles against arm skin, glove and shirt shoulders. It cannot rule out contact between samples or on different LODs. Recheck the rest-pose selections if replacing the golfer.
+
+## Round 25 integration (Claude)
+
+Merged art/tournament-grounds (99e82fc) into main with these code-side answers to the notes above:
+
+- Sky course kind: `scripts/world_env.gd` passes `course_kind` (arid, alpine, coast) to `shaders/sky.gdshader` from the course theme (`kind` desert or coastal, or `peaks` for alpine). The colour-ratio guess stays only as a fallback when `course_kind.x < 0`. All four courses get the same skyline as before.
+- Cart path: `_path_material()` in `scripts/course_furniture.gd` now uses `res://assets/terrain/path/albedo.png`, `normal.png` and `roughness.png` if that folder exists (same format as the other ground layers, 1.2 m repeat, tinted by the course's path colour; the normal map is skipped in laptop mode). Until there is path art, the shader adds a fine aggregate grain of light and dark stones. Astra: a `path` set in `assets/terrain/` is all that is needed.
+- Far-tree coloured squares on Ultra: the NaN-proof normal and colour checks from round15-art-wip are in `shaders/foliage.gdshader` (the needle texture from that branch is not).
+- Grass through the cart path: already cleared since round 16 (`HoleWorld.clear_grass_along`); a check after the denser grass finds no grass, fescue or flower on the paving at Balanced or High.
+- Caddie's raised hand: while carrying the bag his right hand now grips the strap low on the chest, and a strap is drawn from the shoulder to the hand (`scripts/caddy.gd`, `_place_strap`).
+- Swing handoff: done on main (anim/finish-clearance); `tools/head_clearance.gd` has the head and cap checks (swing_metrics.gd lives only on the unmerged anim/swing-refine branch). The notes/clearance check is empty for clubs 0, 6 and 13.
+- Not done: BentFescue and FieldDaisy are still unplaced, and bark maps still need trunk UVs or a projection.

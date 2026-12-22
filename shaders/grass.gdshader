@@ -16,6 +16,8 @@ uniform float fade_end = 85.0;
 
 varying vec3 gwpos;
 varying float gust;
+varying float tuft;
+varying float blade_seed;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -26,6 +28,20 @@ void vertex() {
 	float h = UV.y;
 	float d = length(wp - CAMERA_POSITION_WORLD);
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
+	// HoleWorld._grass_clump emits nine unindexed corners per stalk,
+	// with a constant width UV. Spread the lower two triangles into a
+	// small fan up close. The four-segment fescue has upward normals.
+	tuft = 0.0;
+	blade_seed = 0.0;
+	if (NORMAL.y < 0.50 && UV.x == 0.5) {
+		int k = VERTEX_ID % 9;
+		float side = (k == 8) ? 0.0 : ((k == 0 || k == 3 || k == 5 || k == 6) ? -1.0 : 1.0);
+		tuft = 1.0 - smoothstep(9.0, 24.0, d);
+		blade_seed = fract(float(VERTEX_ID / 9) * 0.618 + MODEL_MATRIX[3].x * 0.41);
+		UV.x = 0.5 + side * 0.5;
+		vec2 across = normalize(vec2(NORMAL.z, -NORMAL.x));
+		VERTEX.xz += across * side * tuft * (0.105 - 0.054 * h);
+	}
 	float ph = wp.x * 0.35 + wp.z * 0.27;
 	float sway = sin(TIME * 2.1 + ph) * 0.5 + sin(TIME * 4.3 + ph * 1.7) * 0.2 + 0.5;
 	// A passing gust lays the blades over and makes them shiver.
@@ -38,7 +54,7 @@ void vertex() {
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
 	// Far away, shrink the clump and sink it under the ground so it vanishes.
 	VERTEX.xz *= mix(0.3, 1.0, keep);
-	VERTEX.y = VERTEX.y * mix(0.60, 1.0, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
+	VERTEX.y = VERTEX.y * mix(0.52, 0.81, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8));
 }
 
@@ -51,14 +67,28 @@ void fragment() {
 	// Bent-over tips catch the light: this is what makes a gust visible as
 	// a lighter band rolling through the rough.
 	c *= 1.0 + gust * 0.22 * smoothstep(0.3, 1.0, UV.y);
-	// Folded blades have width UVs. Legacy clumps use a constant 0.5.
+	// Individual blades bow across the fan. Blend out the gaps before
+	// they fall below one pixel, leaving the original distant silhouette.
+	float coverage = 1.0;
+	if (tuft > 0.0) {
+		float line = UV.x * 7.0 + (blade_seed - 0.5) * UV.y * UV.y;
+		float seed = fract((floor(line) + blade_seed) * 0.618);
+		float taper = smoothstep(0.19, 0.96, UV.y);
+		float half_width = mix(0.44, 0.035, taper);
+		float blade = half_width - abs(fract(line) - 0.5);
+		float resolved = 1.0 - smoothstep(0.35, 1.1, fwidth(line));
+		coverage = mix(1.0, step(0.0, min(blade, 0.69 + 0.34 * seed - UV.y)), resolved * tuft);
+		c *= mix(1.0, 0.77 + seed * 0.42 + blade * 0.19, tuft * resolved);
+	}
+	ALPHA = coverage;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	c *= 1.0 - 0.16 * abs(2.0 * UV.x - 1.0);
 	c *= cloud_light(gwpos);
-	ALBEDO = c * vec3(0.88, 0.86, 1.06);
+	ALBEDO = c * vec3(0.79, 0.78, 0.94);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.11;
 	// Thin blades glow when the sun is behind them.
-	BACKLIGHT = c * 0.65;
+	BACKLIGHT = c * 0.31;
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}

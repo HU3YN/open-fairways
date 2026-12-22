@@ -365,8 +365,10 @@ func _apply() -> void:
 	var head_pitch := 0.0
 	if w > 0.0:
 		# Walking: the bag is on his shoulder, the right hand holds the strap.
-		wr_r = wr_r.lerp(Vector3(-0.2, 1.38, 0.12), w)
-		el_r = el_r.lerp(Vector3(-0.3, 1.12, 0.05), w)
+		# Round 25: the hand grips the strap low on the chest (it used to sit
+		# up by the shoulder, which read as a raised fist).
+		wr_r = wr_r.lerp(Vector3(-0.15, 1.2, 0.17), w)
+		el_r = el_r.lerp(Vector3(-0.3, 1.0, 0.04), w)
 		wr_l = wr_l.lerp(Vector3(0.24, 0.94, 0.06 - 0.16 * swing), w)
 		fist_r = lerpf(fist_r, 0.9, w)
 	# Gesture blend: in over 0.25 s, out over the last 0.6 s.
@@ -448,6 +450,46 @@ func _place_bag(w: float) -> void:
 		var gp := to_global(BAG_SIDE) if is_inside_tree() else position + BAG_SIDE
 		tr.origin.y = world.terrain.height(gp.x, gp.z) - position.y
 	bag.transform = tr
+	_place_strap(w, strap)
+
+
+## Round 25 (art notes): while he carries the bag, his right hand holds the
+## strap at his chest. Without a strap that read as a fist raised for no
+## reason beside the bag, so draw the strap from the shoulder to his hand.
+var _strap: MeshInstance3D
+
+
+func _place_strap(w: float, shoulder: Vector3) -> void:
+	if not (sk and is_inside_tree() and bi.has("wrist.R")):
+		return
+	if _strap == null:
+		_strap = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.042, 1.0, 0.007)
+		_strap.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.09, 0.12, 0.19)
+		m.roughness = 0.8
+		_strap.material_override = m
+		_strap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_strap)
+	_strap.visible = w > 0.35
+	if not _strap.visible:
+		return
+	var wt := sk.get_bone_global_pose(bi["wrist.R"])
+	var hand := to_local(sk.to_global(wt.origin + wt.basis.y.normalized() * 0.05 * model.scale.x)) + Vector3(0, 0, 0.02)
+	# Over the top of the shoulder, then down the front of the chest.
+	var top := shoulder + Vector3(0.03, 0.07, 0.42)
+	var d := hand - top
+	if d.length() < 0.05:
+		_strap.visible = false
+		return
+	var y := d.normalized()
+	var x := y.cross(Vector3(0, 0, 1)).normalized()
+	if x.length() < 0.1:
+		x = Vector3(1, 0, 0)
+	var z := x.cross(y).normalized()
+	_strap.transform = Transform3D(Basis(x, y * d.length(), z), (top + hand) * 0.5)
 
 
 func _solve(pelvis: Vector3, foot_l: Vector3, foot_r: Vector3, el_l: Vector3, wr_l: Vector3, el_r: Vector3, wr_r: Vector3, look: Vector3, fist_l: float, fist_r: float, _turn: float) -> void:
