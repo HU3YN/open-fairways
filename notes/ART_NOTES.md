@@ -103,21 +103,26 @@ Keep the external 512 px maps in assets/architecture alongside life.glb. Their i
 
 The visual changes in scripts/world_env.gd balance sunlight, ambient fill, contact shading, shadow softness, colour and fog. scripts/landscape.gd now assigns shaders/foothills.gdshader to the hill rings and reads the active haze when the mesh enters the tree. Rebuild the landscape if switching environments in place. shaders/water.gdshader softens glints. scripts/hole_world.gd and scripts/landscape.gd increase grass, fescue and flower density outside laptop mode. Check Forward+ and laptop frame times on hardware.
 
-### Swing handoff for Claude
+## Finish Study
 
-In scripts/golfer.gd check _apply_pose() and _solve() during the follow-through, held finish and start of _relax_k(). Keep forearms and hands clear of the head and cap. Preserve grip, impact and swing timing. Test full power with clubs 0 and 6 and keep 13 as a control. Add head and cap checks alongside the trunk measurement in tools/swing_metrics.gd.
+Round 24 includes Claude's head correction f842ecb. This branch includes that correction and the art from Tournament Grounds. The polo has a softer dye, sculpted waist and sleeve folds, and unchanged skin weights. The existing 163 joints and ten material surfaces are intact.
 
-With swing commit a04f3e4 and the updated golfer, the driver touches the cap at frame 477 and the iron at 475. Both gloves intersect the head at 478 and arm skin at 479. The last detected head contacts are at 612 and 615 respectively. No putter or shirt contacts were detected. The downswing starts at frame 444 at 60 Hz.
+### Torso correction in Round 26
 
-Run from the imported project root with Godot 4 and Blender 4.3. The two diagnostic files are excluded from project import.
+The [old front and rear driver views](clearance/driver.jpg) document the regression before a595791. Keep the current trail arm solver when integrating the revised polo. The central chest and back tests detected contact on the old driver and 7-iron swings. With the Round 26 correction the production golfer passed head, cap, chest and back checks for all 14 clubs at full power, 361 poses per club. These are sampled at 60 Hz and cover the base mesh only.
+
+### Reproduce from the imported project root
+
+Run with Godot 4 and Blender 4.3. The default clubs are 0, 6 and 13. Set ALL_CLUBS=1 before capture to test the full bag. The first Blender command tests head and cap. The second adds front and back checks for the selected clubs.
 
 ```sh
 export POSE_DIR="$(mktemp -d)"
-godot --headless --script notes/clearance/capture.gd &&
+godot --headless --script notes/clearance/capture.gd
 blender -b --python-exit-code 1 -P notes/clearance/overlap.py
+CHECK_TORSO=1 blender -b --python-exit-code 1 -P notes/clearance/overlap.py
 ```
 
-Each club should print 361 samples and an empty dictionary. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The test skins the current base mesh using captured Godot poses. It checks selected head and cap triangles against arm skin, glove and shirt shoulders. It cannot rule out contact between samples or on different LODs. Recheck the rest-pose selections if replacing the golfer.
+A clean result prints 361 samples and an empty dictionary for each club. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The script skins the current base mesh using Godot bone poses. The torso test restricts the shirt to the central panels and the skin to the distal arms to avoid the sleeve seams. The checks cover selected triangles at sampled times. Recheck these selections after changing the rest pose or mesh.
 
 ## Round 25 integration (Claude)
 

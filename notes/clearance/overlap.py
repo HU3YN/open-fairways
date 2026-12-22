@@ -30,6 +30,7 @@ order = [names.index(g['nodes'][i]['name']) for i in g['skins'][0]['joints']]
 
 # Select triangles in the current golfer rest pose, in metres.
 pieces = {}
+check_torso = os.getenv('CHECK_TORSO') == '1'
 for p in next(meshes())[1]:
     a = p['attributes']
     v = arr(a['POSITION'])
@@ -44,7 +45,14 @@ for p in next(meshes())[1]:
     if m == 'Skin':
         piece('head', (y > 1.62) & (abs(x) < 0.105))
         piece('arms', (abs(x) > 0.23) & (y > 0.94))
+        if check_torso:
+            piece('right_arm', (x < -0.36) & (y > 0.94))
+            piece('left_arm', (x > 0.36) & (y > 0.94))
     if m == 'Shirt':
+        if check_torso:
+            # Exclude sleeves and the shoulder seam in the rest pose.
+            piece('chest', (abs(x) < 0.115) & (y < 1.53) & (z > 0.04))
+            piece('back', (abs(x) < 0.115) & (y < 1.53) & (z < 0.0))
         piece('shoulder', (abs(x) > 0.104) & (y > 1.215))
     if m == 'Glove':
         piece('glove', y > 0)
@@ -59,16 +67,24 @@ def pose(k):
 
 def tree(p, f):
     return BVHTree.FromPolygons(p.tolist(), f.tolist(), all_triangles=True)
-for club in [0, 6, 13]:
+clubs = range(14) if os.getenv('ALL_CLUBS') == '1' else [0, 6, 13]
+failed = []
+for club in clubs:
     frames = np.fromfile(folder / ('swing%d.bin' % club), dtype='<f4').reshape(-1, len(names), 4, 3)[:, order]
     results = {}
+    targets = {'head': ['arms', 'shoulder', 'glove'], 'cap': ['arms', 'shoulder', 'glove']}
+    if check_torso:
+        targets['chest'] = targets['back'] = ['right_arm', 'left_arm', 'glove']
+    parts = list(dict.fromkeys(name for group in targets.values() for name in group))
     for i, M in enumerate(frames):
-        bodies = [(k, *pose(k)) for k in ['arms', 'shoulder', 'glove']]
-        for head in ['head', 'cap']:
-            v, f = pose(head)
+        bodies = [(k, *pose(k)) for k in parts]
+        for target, checks in targets.items():
+            v, f = pose(target)
             bvh = None
             lo, hi = (v.min(0), v.max(0))
             for name, verts, idx in bodies:
+                if name not in checks:
+                    continue
                 close = ((verts >= lo - 0.045) & (verts <= hi + 0.045)).all(1)
                 if not close.any():
                     continue
@@ -77,5 +93,9 @@ for club in [0, 6, 13]:
                 other = tree(verts, idx[close[idx].any(1)])
                 hits = bvh.overlap(other)
                 if hits:
-                    results.setdefault((head, name), []).append((i + 359, len(hits)))
+                    results.setdefault((target, name), []).append((i + 359, len(hits)))
     print(club, len(frames), {str(k): (len(t), t[0], t[-1], max(t, key=lambda x: x[1])) for k, t in results.items()}, flush=True)
+    if results or len(frames) != 361:
+        failed.append(club)
+if failed:
+    raise RuntimeError(f"Contact or incomplete capture for clubs {failed}")
