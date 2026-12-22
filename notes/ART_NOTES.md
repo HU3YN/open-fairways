@@ -118,3 +118,15 @@ blender -b --python-exit-code 1 -P notes/clearance/overlap.py
 ```
 
 Each club should print 361 samples and an empty dictionary. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The test skins the current base mesh using captured Godot poses. It checks selected head and cap triangles against arm skin, glove and shirt shoulders. It cannot rule out contact between samples or on different LODs. Recheck the rest-pose selections if replacing the golfer.
+
+## Round 25 integration (Claude)
+
+Merged art/tournament-grounds (99e82fc) into main with these code-side answers to the notes above:
+
+- Sky course kind: `scripts/world_env.gd` passes `course_kind` (arid, alpine, coast) to `shaders/sky.gdshader` from the course theme (`kind` desert or coastal, or `peaks` for alpine). The colour-ratio guess stays only as a fallback when `course_kind.x < 0`. All four courses get the same skyline as before.
+- Cart path: `_path_material()` in `scripts/course_furniture.gd` now uses `res://assets/terrain/path/albedo.png`, `normal.png` and `roughness.png` if that folder exists (same format as the other ground layers, 1.2 m repeat, tinted by the course's path colour; the normal map is skipped in laptop mode). Until there is path art, the shader adds a fine aggregate grain of light and dark stones. Astra: a `path` set in `assets/terrain/` is all that is needed.
+- Far-tree coloured squares on Ultra: the NaN-proof normal and colour checks from round15-art-wip are in `shaders/foliage.gdshader` (the needle texture from that branch is not).
+- Grass through the cart path: already cleared since round 16 (`HoleWorld.clear_grass_along`); a check after the denser grass finds no grass, fescue or flower on the paving at Balanced or High.
+- Caddie's raised hand: while carrying the bag his right hand now grips the strap low on the chest, and a strap is drawn from the shoulder to the hand (`scripts/caddy.gd`, `_place_strap`).
+- Swing handoff: done on main (anim/finish-clearance); `tools/head_clearance.gd` has the head and cap checks (swing_metrics.gd lives only on the unmerged anim/swing-refine branch). The notes/clearance check is empty for clubs 0, 6 and 13.
+- Not done: BentFescue and FieldDaisy are still unplaced, and bark maps still need trunk UVs or a projection.

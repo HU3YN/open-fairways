@@ -30,7 +30,7 @@ void vertex() {
 	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.90, 0.95, 1.02), vec3(1.09, 1.04, 0.92), shoot), leaf);
 	// A few leaf vertices have no usable normal; lighting them gave NaN
 	// pixels that the glow blew up into small black squares.
-	if (dot(NORMAL, NORMAL) < 1e-8) {
+	if (!(dot(NORMAL, NORMAL) > 1e-8)) {
 		NORMAL = vec3(0.0, 1.0, 0.0);
 	}
 	// Break the repeated spherical crown outlines without moving wood.
@@ -75,7 +75,11 @@ vec3 srgb_to_linear(vec3 c) {
 void fragment() {
 	// Normals that cancel out across a leaf card (cull is off) can come out
 	// as NaN here; face the camera instead.
-	if (any(isnan(NORMAL))) {
+	// (Round 25, from the art notes: written as "not long enough" rather
+	// than isnan, since a NaN fails every comparison and some shader
+	// compilers drop isnan as never true. A NaN that got through broke the
+	// screen-space light into coloured squares in far tree lines on Ultra.)
+	if (!(dot(NORMAL, NORMAL) > 0.25)) {
 		NORMAL = VIEW;
 	}
 	// The laptop renderer works in sRGB already (OUTPUT_IS_SRGB), so the
@@ -122,6 +126,10 @@ void fragment() {
 	a *= step(dith, fade) * step(0.5, COLOR.a) + (1.0 - step(0.5, COLOR.a));
 	ALPHA = a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	// Never hand the lighting a NaN colour (see the normal check above).
+	if (!(dot(base, base) >= 0.0)) {
+		base = vec3(0.05, 0.08, 0.04);
+	}
 	ALBEDO = base * cloud_light(fwpos);
 	ROUGHNESS = mix(0.95, 0.88, COLOR.a);
 	SPECULAR = mix(0.09, 0.14, COLOR.a);

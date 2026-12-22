@@ -121,6 +121,17 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	sky_mat.set_shader_parameter("gradient_pow", float(t["gradient_pow"]))
 	sky_mat.set_shader_parameter("mid_col", t["mid"])
 	sky_mat.set_shader_parameter("mid_amount", float(t["mid_amount"]))
+	# Round 25 (art notes): the skyline kind comes from the course, not from
+	# its grass colour: dry ranges, alpine peaks, open sea or parkland hills.
+	var kind: String = t.get("kind", "")
+	var ck := Vector3.ZERO
+	if kind == "desert":
+		ck = Vector3(1, 0, 0)
+	elif kind == "coastal":
+		ck = Vector3(0, 0, 1)
+	elif t.get("peaks", false):
+		ck = Vector3(0, 1, 0)
+	sky_mat.set_shader_parameter("course_kind", ck)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat

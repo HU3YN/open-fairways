@@ -1084,7 +1084,30 @@ func _path_material() -> ShaderMaterial:
 		col = Color(0.62, 0.58, 0.51)
 	m.set_shader_parameter("base_col", col)
 	m.set_shader_parameter("noise_tex", Textures.noise_tex)
+	# Round 25 (art notes): a textured aggregate surface. If the art has a
+	# path set (res://assets/terrain/path/albedo.png, with normal.png and
+	# roughness.png like the other ground layers), the path uses it, tinted
+	# by the course's path colour; until then the shader adds a fine
+	# aggregate grain of its own so the path isn't a flat grey band.
+	if not _path_art.has("checked"):
+		_path_art["checked"] = true
+		for k in ["albedo", "normal", "roughness"]:
+			var f := "res://assets/terrain/path/%s.png" % k
+			if ResourceLoader.exists(f):
+				_path_art[k] = load(f)
+	if _path_art.has("albedo"):
+		m.set_shader_parameter("has_art", true)
+		m.set_shader_parameter("art_albedo", _path_art["albedo"])
+		if _path_art.has("normal") and not Perf.laptop:
+			m.set_shader_parameter("has_normal", true)
+			m.set_shader_parameter("art_normal", _path_art["normal"])
+		if _path_art.has("roughness"):
+			m.set_shader_parameter("has_rough", true)
+			m.set_shader_parameter("art_rough", _path_art["roughness"])
 	return m
+
+
+static var _path_art := {}
 
 
 const PATH_SHADER := """
@@ -1095,6 +1118,13 @@ render_mode diffuse_burley;
 uniform vec3 base_col : source_color = vec3(0.56);
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform float tyre_amt = 1.0;
+uniform bool has_art = false;
+uniform bool has_normal = false;
+uniform bool has_rough = false;
+uniform sampler2D art_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D art_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D art_rough : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform float art_repeat = 1.2;   // metres per tile
 varying vec3 wpos;
 
 void vertex() {
@@ -1108,13 +1138,31 @@ void fragment() {
 	float n = texture(noise_tex, wpos.xz * 0.35).r;
 	float n2 = texture(noise_tex, wpos.xz * 2.7).r;
 	vec3 c = base_col * (0.92 + 0.1 * n + 0.05 * (n2 - 0.5));
+	float rough = 0.92;
+	if (has_art) {
+		vec2 uv = wpos.xz / art_repeat;
+		vec3 a = texture(art_albedo, uv).rgb;
+		// Keep the course's path colour: the art gives the grain and stones.
+		c *= a / max(dot(a, vec3(0.333)), 0.05) * (0.92 + 0.1 * n);
+		if (has_normal) {
+			NORMAL_MAP = texture(art_normal, uv).rgb;
+		}
+		if (has_rough) {
+			rough = texture(art_rough, uv).r;
+		}
+	} else {
+		// Fine aggregate: small light and dark stones in the binder.
+		float g1 = texture(noise_tex, wpos.xz * 9.0).r;
+		float g2 = texture(noise_tex, wpos.xz * 23.0 + vec2(0.37, 0.11)).r;
+		c *= 1.0 + 0.09 * smoothstep(0.62, 0.74, g1) - 0.08 * smoothstep(0.64, 0.78, g2);
+	}
 	// Darker, worn tyre lines and a soft dark edge where it meets the grass.
 	float x = UV.x;
 	float tyre = smoothstep(0.08, 0.0, abs(abs(x - 0.5) - 0.24));
 	c *= 1.0 - 0.07 * tyre * tyre_amt;
 	c *= mix(0.82, 1.0, smoothstep(0.0, 0.06, x) * smoothstep(1.0, 0.94, x));
 	ALBEDO = c;
-	ROUGHNESS = 0.92;
+	ROUGHNESS = rough;
 }
 """
 
@@ -1550,6 +1598,7 @@ func _build_flower_bank() -> void:
 	var mat := _path_material()
 	mat.set_shader_parameter("base_col", Color(0.24, 0.16, 0.11))
 	mat.set_shader_parameter("tyre_amt", 0.0)
+	mat.set_shader_parameter("has_art", false)   # mulch, not paving
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)

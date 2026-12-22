@@ -28,6 +28,8 @@ uniform float gradient_pow = 0.5;
 // between the warm horizon and the blue, instead of a greyish blend).
 uniform vec3 mid_col : source_color = vec3(0.8, 0.8, 0.7);
 uniform float mid_amount = 0.0;
+// Round 25: (arid, alpine, coast) for the skyline; x < 0 = work it out from ground_col.
+uniform vec3 course_kind = vec3(-1.0, 0.0, 0.0);
 
 // A distant watershed beyond the course's two geometric hill rings.
 // Follow a circle through the noise field to avoid a seam at north.
@@ -52,6 +54,13 @@ vec3 mountains(vec3 ray, vec3 sky_col, vec3 sun) {
 	float arid = smoothstep(0.79, 0.85, ratio);
 	float alpine = 1.0 - smoothstep(0.571, 0.60, ratio);
 	float coast = smoothstep(0.66, 0.70, ratio) * (1.0 - arid);
+	// Round 25: WorldEnv passes the course kind, so a new course or a palette
+	// change can't pick the wrong skyline (the colour guess stays as a fallback).
+	if (course_kind.x >= 0.0) {
+		arid = course_kind.x;
+		alpine = course_kind.y;
+		coast = course_kind.z;
+	}
 	if (coast > 0.99) { return sky_col; }
 	float height_scale = 1.0 + 0.32 * arid + 0.24 * alpine - 0.94 * coast;
 	// Wide saddles interrupt the ridgeline between groups of peaks.
