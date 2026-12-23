@@ -214,6 +214,8 @@ func _ready() -> void:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
 		hud.build_caddie_note()
 		caddie_tips = _load_tips()
+	swing_level = 1 if autoplay else load_swing_level()
+	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
 
@@ -895,7 +897,7 @@ func _begin_downswing() -> void:
 func _on_impact() -> void:
 	if state != S.SWING:
 		return
-	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy, putt_range, shape_mode, lie_slope, lie_mod)
+	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy * SWING_CURVE[swing_level], putt_range, shape_mode, lie_slope, lie_mod)
 	var dir := ShotMaker.rotate_dir(aim_dir, sp["dir_deg"])
 	# Round 24: free play keeps the spot, so the shot can be taken again.
 	if champ == null:
@@ -930,8 +932,8 @@ func _on_impact() -> void:
 	_rec_t = 0.0
 	_play_hit_sound()
 	if club != Clubs.PUTTER:
-		cam.impact_kick(locked_power * (1.0 if absf(accuracy) <= Hud.SwingMeter.ZONE else 0.6))
-	if absf(accuracy) <= Hud.SwingMeter.ZONE and club != Clubs.PUTTER:
+		cam.impact_kick(locked_power * (1.0 if _in_zone() else 0.6))
+	if _in_zone() and club != Clubs.PUTTER:
 		sfx.play("perfect", -10)
 	vis.hide_aim()
 	vis.clear_tracer()
@@ -1125,6 +1127,28 @@ func _on_ball_stopped() -> void:
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
 	if autoplay and not human_pace:
 		result_wait = 0.4
+
+
+## Round 32: the swing setting (start menu, saved). Easy widens the sweet
+## spot on the meter and takes some of the curve out of a mistimed tap;
+## Tour narrows it and adds curve. Standard is the game as it was. Rounds on
+## Easy aren't saved to the records. The computer player always plays
+## Standard, so the test rounds don't change.
+const SWING_LEVELS := ["Easy", "Standard", "Tour"]
+const SWING_ZONE := [1.7, 1.0, 0.7]     # sweet spot size
+const SWING_CURVE := [0.6, 1.0, 1.25]   # how much a mistimed tap curves
+var swing_level := 1
+
+
+static func load_swing_level() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 1
+	return clampi(int(cfg.get_value("play", "swing", 1)), 0, SWING_LEVELS.size() - 1)
+
+
+func _in_zone() -> bool:
+	return absf(accuracy) <= Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
 
 
 ## Round 31: the yardage book (hold V while aiming). Worked out once each
@@ -1582,6 +1606,8 @@ func _record_round(course_for_best: int) -> Array:
 	_round_recorded = true
 	if mulligans > 0:
 		return ["%s, so this round isn't saved to your records" % ("One mulligan" if mulligans == 1 else "%d mulligans" % mulligans)]
+	if swing_level == 0:
+		return ["Easy swing, so this round isn't saved to your records"]
 	return Records.record_round(course_for_best, round_stats.holes, round_stats.summary(), round_stats.shots)
 
 

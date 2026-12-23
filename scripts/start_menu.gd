@@ -27,6 +27,7 @@ var menu_mode := 0            # 0 free play, 1 championship
 var champ_event := 0
 var champ_length := 0
 var champ_level := 1
+var swing := 1                # round 32: swing setting, see Game.SWING_LEVELS
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
@@ -55,6 +56,7 @@ var sfx: Sfx
 
 
 func _ready() -> void:
+	swing = Game.load_swing_level()
 	sfx = Sfx.new()
 	add_child(sfx)
 	hud = Hud.new()
@@ -132,7 +134,7 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
@@ -306,6 +308,8 @@ func value_text(key: String) -> String:
 			return QUALITY[quality]
 		"light":
 			return LIGHT[light]
+		"swing":
+			return Game.SWING_LEVELS[swing]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -326,6 +330,12 @@ func change(key: String, step: int) -> void:
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+		"swing":
+			swing = (swing + step + Game.SWING_LEVELS.size()) % Game.SWING_LEVELS.size()
+			var cfg := ConfigFile.new()
+			cfg.load(Championship.SETTINGS)
+			cfg.set_value("play", "swing", swing)
+			cfg.save(Championship.SETTINGS)
 		"light":
 			light = (light + step + LIGHT.size()) % LIGHT.size()
 			# The scenery behind the menu shows the chosen time of day.
