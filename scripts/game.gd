@@ -2305,7 +2305,18 @@ func _score_data() -> Dictionary:
 		rows.append({"n": holes[i] + 1, "par": spec["p"], "yards": spec["y"], "score": scores[i], "current": i == hole_k})
 		if scores[i] != null:
 			total += int(scores[i])
-	return {"holes": rows, "total": total, "to_par": _to_par(), "title": round_title}
+	var d := {"holes": rows, "total": total, "to_par": _to_par(), "title": round_title}
+	if match_level >= 0:
+		# Round 48: the rival's scores and the match score, hole by hole.
+		var up := 0
+		for i in holes.size():
+			var rv = rival_scores[i] if i < rival_scores.size() else null
+			rows[i]["rival"] = rv
+			if rv != null and scores[i] != null:
+				up += 1 if int(scores[i]) < int(rv) else (-1 if int(scores[i]) > int(rv) else 0)
+				rows[i]["match"] = "AS" if up == 0 else ("%dUP" % up if up > 0 else "%dDN" % -up)
+		d["rival_name"] = rival_name.split(" ")[-1].to_upper()
+	return d
 
 
 ## The broadcast stat line after a tee shot: carry, total, ball speed,
