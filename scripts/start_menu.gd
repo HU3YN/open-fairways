@@ -11,6 +11,7 @@ extends Node3D
 
 signal play(course: int, mode: int, quality: int, light: int)
 signal practice(course: int, quality: int, light: int)     # round 43
+signal match_play(course: int, mode: int, quality: int, light: int, rival: int)   # round 47
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 signal resume(kind: String, quality: int)   # round 23: carry on the saved round
 
@@ -18,7 +19,7 @@ const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship", "Practice"]
+const MENU_MODES := ["Free play", "Championship", "Practice", "Match play"]
 
 var course_i := 0
 var mode := 0
@@ -31,6 +32,7 @@ var champ_level := 1
 var swing := 1                # round 32: swing setting, see Game.SWING_LEVELS
 var wind := 1                 # round 36: free play wind, see Game.WIND_LEVELS
 var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
+var rival := 1                # round 47: match play rival, see Game.MATCH_RIVALS
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
@@ -139,7 +141,7 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
@@ -199,9 +201,11 @@ func _build_ui() -> void:
 func _row_visible(key: String) -> bool:
 	match key:
 		"course", "wind", "tees":
-			return menu_mode == 0 or menu_mode == 2
+			return menu_mode == 0 or menu_mode == 2 or menu_mode == 3
 		"mode":
-			return menu_mode == 0
+			return menu_mode == 0 or menu_mode == 3
+		"rival":
+			return menu_mode == 3
 		"event", "length", "level":
 			return menu_mode == 1
 	return true
@@ -230,7 +234,7 @@ func _update_focus() -> void:
 ## Round 23: a Resume button and a line about the round when one is saved
 ## for this page (free play or championship).
 func _refresh_resume() -> void:
-	var d: Dictionary = {} if menu_mode == 2 else _saved.get("champ" if menu_mode == 1 else "play", {})
+	var d: Dictionary = {} if menu_mode >= 2 else _saved.get("champ" if menu_mode == 1 else "play", {})
 	resume_btn.visible = not d.is_empty()
 	resume_label.visible = not d.is_empty()
 	if not d.is_empty():
@@ -321,6 +325,8 @@ func value_text(key: String) -> String:
 			return Game.WIND_LEVELS[wind]
 		"tees":
 			return ["Back (blue)", "Middle (white)", "Forward (red)"][tees]
+		"rival":
+			return Game.MATCH_RIVALS[rival][0]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -341,6 +347,8 @@ func change(key: String, step: int) -> void:
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+		"rival":
+			rival = (rival + step + Game.MATCH_RIVALS.size()) % Game.MATCH_RIVALS.size()
 		"tees":
 			tees = (tees + step + Game.TEE_LEVELS.size()) % Game.TEE_LEVELS.size()
 			var tcfg := ConfigFile.new()
@@ -387,6 +395,8 @@ func _on_action(id: String) -> void:
 			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
 		elif menu_mode == 2:
 			practice.emit(course_i, quality, light)
+		elif menu_mode == 3:
+			match_play.emit(course_i, mode, quality, light, rival)
 		else:
 			play.emit(course_i, mode, quality, light)
 	elif id == "resume":

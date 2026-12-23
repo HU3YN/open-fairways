@@ -218,6 +218,8 @@ func _ready() -> void:
 	if practice:
 		save_progress = false
 		hud.set_practice(true)
+	if match_level >= 0:
+		save_progress = false
 	swing_level = 1 if autoplay else load_swing_level()
 	rumble_on = load_rumble()
 	hud.set_rumble_label(rumble_on)
@@ -248,6 +250,8 @@ func start_round() -> void:
 	_mull = {}
 	_apply_resume()
 	hud.show_end(false)
+	if match_level >= 0:
+		_match_setup()
 	load_hole()
 
 
@@ -636,6 +640,9 @@ func _crowd_quiet(on: bool) -> void:
 
 
 func _enter_aim() -> void:
+	if match_level >= 0 and match_played == 0 and strokes == 0 and not _match_told:
+		_match_told = true
+		hud.toast("Match play", "vs %s (%s)" % [rival_name, String(MATCH_RIVALS[match_level][0]).to_lower()], Hud.TEXT, 3.0)
 	_set_state(S.AIM)
 	_block_input(0.2)
 	hud.set_focus(Hud.Focus.FULL)
@@ -1297,6 +1304,82 @@ static func load_swing_level() -> int:
 	if cfg.load(Championship.SETTINGS) != OK:
 		return 1
 	return clampi(int(cfg.get_value("play", "swing", 1)), 0, SWING_LEVELS.size() - 1)
+
+
+## Round 47: match play (start menu). You play each hole against a computer
+## rival, who plays the same hole off screen; the lower score wins the
+## hole. The score is holes up or down, and the match ends as soon as one
+## side is more holes up than there are holes left ("3 & 2"). Gimmes work
+## as in free play. Not saved to resume; the stroke round still counts for
+## the career totals (and a course best only if every hole was played).
+const MATCH_RIVALS := [["Weekend golfer", 0.42], ["Club champion", 0.17], ["Tour pro", -0.12]]
+var match_level := -1           # -1: not match play
+var match_up := 0               # holes up (+) or down (-)
+var match_played := 0
+var match_over := false
+var _match_told := false
+var rival_name := ""
+var rival_scores: Array = []
+var _match_rng := RandomNumberGenerator.new()
+
+
+func _match_setup() -> void:
+	_match_rng.randomize()
+	var f: Array = Championship.FIELD[_match_rng.randi() % Championship.FIELD.size()]
+	rival_name = "%s %s" % [f[0], f[1]]
+	match_up = 0
+	match_played = 0
+	match_over = false
+	rival_scores = []
+	rival_scores.resize(holes.size())
+
+
+## The rival plays the hole you just finished. Returns the line for the hole card.
+func _match_hole(picked_up: bool) -> String:
+	if match_over:
+		return ""
+	var spec: Dictionary = course["holes"][holes[hole_k]]
+	var mu := float(MATCH_RIVALS[match_level][1]) + Championship.hole_difficulty(spec, wind_mph, 0.0)
+	var x := mu + _match_rng.randfn(0.0, Championship.HOLE_SD)
+	var d := clampi(roundi(x), -2, 4)
+	if d == -2 and layout.par < 5 and _match_rng.randf() > 0.06:
+		d = -1
+	var rs := layout.par + d
+	rival_scores[hole_k] = rs
+	match_played += 1
+	var res := "Halved"
+	if picked_up or strokes > rs:
+		match_up -= 1
+		res = "Hole lost"
+	elif strokes < rs:
+		match_up += 1
+		res = "Hole won"
+	var left := holes.size() - (hole_k + 1)
+	if absi(match_up) > left or left == 0:
+		match_over = true
+	var first: String = rival_name.split(" ")[0]
+	return "%s made %d  ·  %s  ·  %s" % [first, rs, res, _match_status()]
+
+
+func _match_status() -> String:
+	var left := holes.size() - (hole_k + 1) if state == S.HOLE_DONE or match_over else holes.size() - hole_k
+	if match_over:
+		return _match_result_text().to_upper()
+	if match_up == 0:
+		return "ALL SQUARE"
+	var s := "%d UP" % absi(match_up) if match_up > 0 else "%d DOWN" % absi(match_up)
+	if absi(match_up) == left and left > 0:
+		s += " (DORMIE)"
+	return s
+
+
+func _match_result_text() -> String:
+	var left := holes.size() - match_played
+	var first: String = rival_name.split(" ")[0]
+	if match_up == 0:
+		return "Match halved with %s" % first
+	var margin := "%d & %d" % [absi(match_up), left] if left > 0 else "%d up" % absi(match_up)
+	return ("You beat %s %s" % [first, margin]) if match_up > 0 else ("%s wins %s" % [first, margin])
 
 
 ## Round 46: which tees free play and practice start from (start menu,
@@ -2003,6 +2086,7 @@ func _hole_finished(picked_up: bool) -> void:
 	scores[hole_k] = strokes
 	round_stats.hole_done(hole_k, layout.par, strokes)
 	_set_state(S.HOLE_DONE)
+	var match_line := _match_hole(picked_up) if match_level >= 0 else ""
 	cam.mode = CameraRig.Mode.HOLED
 	cam.ball = ball_pos
 	var par := layout.par
@@ -2013,7 +2097,7 @@ func _hole_finished(picked_up: bool) -> void:
 		if strokes == 1:
 			title = "Hole in one!"
 		var col := Hud.GOOD if diff < 0 else (Hud.TEXT if diff == 0 else Hud.ACCENT)
-		hud.toast(title, "%d strokes  ·  Total %s" % [strokes, Hud.to_par_text(_to_par())], col, 3.6)
+		hud.toast(title, match_line if match_line != "" else "%d strokes  ·  Total %s" % [strokes, Hud.to_par_text(_to_par())], col, 3.6)
 		if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN and shot_dist0 > 1.0:
 			var pft := roundi(shot_dist0 * 3.281)
 			var pwas := _check_long_putt(pft)
@@ -2030,6 +2114,8 @@ func _hole_finished(picked_up: bool) -> void:
 			sfx.play("clap", -6)
 		else:
 			sfx.play("clap_small", -12)
+	if picked_up and match_line != "":
+		hud.toast("Picked up", match_line, Hud.DIM, 3.6)
 	_update_score_label()
 	_show_tracker(picked_up)
 	hud.hint("Press Space to continue   ·   R to watch the replay" if _replay_ready() else "Press Space to continue")
@@ -2103,7 +2189,7 @@ func _show_tracker(picked_up: bool) -> void:
 func _next_hole() -> void:
 	_open_scorecard(false)
 	hud.intro_card.dismiss()
-	if hole_k + 1 >= holes.size():
+	if hole_k + 1 >= holes.size() or (match_level >= 0 and match_over):
 		if champ:
 			_champ_round_done()
 		else:
@@ -2121,6 +2207,9 @@ func _round_done() -> void:
 	var data := _score_data()
 	data["stats"] = round_stats.summary()
 	data["records"] = _record_round(course_i)
+	if match_level >= 0:
+		data["records"].push_front(_match_result_text())
+		hud.toast(_match_result_text(), "", Hud.GOOD if match_up > 0 else (Hud.TEXT if match_up == 0 else Hud.ACCENT), 4.0)
 	hud.show_end(true, data)
 	cam.mode = CameraRig.Mode.ORBIT
 	cam.orbit_center = _v3(layout.pin)
@@ -2243,6 +2332,8 @@ func _update_score_label() -> void:
 		tot = int(champ.player()["total"])
 		played = maxi(played, 1) if tot != 0 else played
 	hud.set_shot(strokes + 1 if state != S.HOLE_DONE else strokes, tot, played)
+	if match_level >= 0:
+		hud.score_label.text = "MATCH " + _match_status()
 
 
 # ---------------------------------------------------------------------------
