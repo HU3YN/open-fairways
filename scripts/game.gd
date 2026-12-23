@@ -2619,7 +2619,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == S.LOADING or state == S.ROUND_DONE:
 		return
-	if event.is_action_pressed("pause"):
+	if event.is_action_pressed("pause") or (paused and hud.settings_open and event.is_action_pressed("ui_cancel")):
+		if paused and hud.settings_open:
+			hud.show_settings(false)
+			get_viewport().set_input_as_handled()
+			return
 		if help_open and not paused:
 			_toggle_help(false)
 		else:
@@ -2666,6 +2670,29 @@ func _open_scorecard(on: bool) -> void:
 		hud.show_scorecard(false)
 
 
+## Round 51: "vol:<key>:<step>" from the Settings page. A click past full
+## wraps to off; the keys and the stick stop at the ends. A short sound on
+## that bus lets you hear the new level.
+func _change_volume(id: String) -> void:
+	var parts := id.split(":")
+	var key := parts[1]
+	var step := int(parts[2])
+	var v := Sfx.load_volume(key) + step
+	if step > 0 and v > 10 and not Input.is_action_pressed("ui_right"):
+		v = 0
+	v = clampi(v, 0, 10)
+	Sfx.save_volume(key, v)
+	Sfx.apply_volumes()
+	hud.set_volume_label(key, v)
+	match key:
+		"crowd":
+			sfx.crowd_react("good", 0.6)
+		"nature":
+			sfx.play_bird_now()
+		_:
+			sfx.play("ui_select", -6)
+
+
 func _set_paused(on: bool) -> void:
 	_block_input(0.3)
 	paused = on
@@ -2676,6 +2703,9 @@ func _set_paused(on: bool) -> void:
 
 
 func _on_menu(id: String) -> void:
+	if id.begins_with("vol:"):
+		_change_volume(id)
+		return
 	sfx.play("ui_select", -6)
 	match id:
 		"resume":
@@ -2714,6 +2744,10 @@ func _on_menu(id: String) -> void:
 		"unplayable":
 			_set_paused(false)
 			_take_unplayable()
+		"settings":
+			hud.show_settings(true)
+		"settings_back":
+			hud.show_settings(false)
 		"rumble":
 			rumble_on = not rumble_on
 			save_rumble(rumble_on)

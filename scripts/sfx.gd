@@ -31,17 +31,60 @@ var bird_timer: Timer
 var bird_kind := ""
 var ambience_kind := ""
 
+## Round 51: sound settings. Shot sounds, the gallery and the course's
+## nature and life each play on their own bus under Master, so each has a
+## volume in the pause menu's Settings page (saved, 0 to 10).
+const BUSES := ["Effects", "Crowd", "Nature"]
+const VOLUME_KEYS := ["master", "effects", "crowd", "nature"]
+const VOLUME_NAMES := ["Master volume", "Shot sounds", "Crowd", "Nature and course"]
+
+
+static func ensure_buses() -> void:
+	for b in BUSES:
+		if AudioServer.get_bus_index(b) < 0:
+			AudioServer.add_bus()
+			var i := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(i, b)
+			AudioServer.set_bus_send(i, "Master")
+
+
+static func load_volume(key: String) -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	return clampi(int(cfg.get_value("audio", key, 10)), 0, 10)
+
+
+static func save_volume(key: String, v: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("audio", key, clampi(v, 0, 10))
+	cfg.save(Championship.SETTINGS)
+
+
+## Sets every bus from the saved levels. Loudness follows the square of the
+## level, so 5 of 10 sounds about half as loud rather than barely quieter.
+static func apply_volumes() -> void:
+	ensure_buses()
+	for k in VOLUME_KEYS:
+		var i := 0 if k == "master" else AudioServer.get_bus_index(BUSES[VOLUME_KEYS.find(k) - 1])
+		var v := load_volume(k)
+		AudioServer.set_bus_mute(i, v == 0)
+		AudioServer.set_bus_volume_db(i, linear_to_db(pow(v / 10.0, 2.0)) if v > 0 else -80.0)
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	apply_volumes()
 	for n in NAMES:
 		streams[n] = load("res://audio/%s.wav" % n)
 	for i in 10:
 		var p := AudioStreamPlayer.new()
+		p.bus = "Effects"
 		add_child(p)
 		players.append(p)
 	ambience = AudioStreamPlayer.new()
 	ambience.volume_db = -14.0
+	ambience.bus = "Nature"
 	add_child(ambience)
 	_setup_birds()
 	_setup_roll()
@@ -76,6 +119,7 @@ func _setup_roll() -> void:
 	roll = AudioStreamPlayer.new()
 	roll.stream = s
 	roll.volume_db = -80.0
+	roll.bus = "Effects"
 	add_child(roll)
 
 
@@ -148,6 +192,7 @@ func _setup_birds() -> void:
 	## Two players, used in turn, so a new call can start while the last one's echo fades.
 	for i in 2:
 		var p := AudioStreamPlayer.new()
+		p.bus = "Nature"
 		add_child(p)
 		bird_players.append(p)
 	bird_timer = Timer.new()
@@ -192,6 +237,20 @@ func _on_bird_timer() -> void:
 	bird_timer.start(randf_range(BIRD_GAP_MIN, BIRD_GAP_MAX))
 
 
+## Round 51: one bird call now, at an audible level, so the Nature volume
+## can be heard while it is changed in the pause menu.
+func play_bird_now() -> void:
+	var choices: Array = BIRDS.get(bird_kind, BIRDS["forest"])
+	var n: String = choices.pick_random()
+	if bird_streams.has(n):
+		var p := bird_players[next_bird_player]
+		next_bird_player = (next_bird_player + 1) % bird_players.size()
+		p.stream = bird_streams[n]
+		p.volume_db = -12.0
+		p.pitch_scale = 1.0
+		p.play()
+
+
 # ---------------------------------------------------------------------------
 # Tournament crowd (WAVs made by tools/make_crowd_sounds.py). Set up the first
 # time they are used, so ordinary rounds load nothing extra.
@@ -232,9 +291,11 @@ func _ensure_crowd() -> void:
 	## Four players, so a roar and the applause after it can overlap.
 	for i in 4:
 		var p := AudioStreamPlayer.new()
+		p.bus = "Crowd"
 		add_child(p)
 		crowd_players.append(p)
 	crowd_murmur = AudioStreamPlayer.new()
+	crowd_murmur.bus = "Crowd"
 	add_child(crowd_murmur)
 
 
@@ -364,6 +425,7 @@ func _setup_life(kind: String) -> void:
 				life_shot_streams[n] = st
 		for i in 2:
 			var p := AudioStreamPlayer.new()
+			p.bus = "Nature"
 			add_child(p)
 			life_shot_players.append(p)
 
@@ -435,6 +497,7 @@ func _make_life_player(n: String) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.stream = s
 	p.volume_db = -60.0
+	p.bus = "Nature"
 	add_child(p)
 	life_players[n] = p
 	return p

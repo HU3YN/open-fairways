@@ -36,6 +36,19 @@ func _key(k: Key) -> void:
 		await process_frame
 
 
+## Round 51: Godot's own ui_left/ui_right match the logical key, so the
+## menu checks send it as well as the physical one.
+func _key_ui(k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.keycode = k
+		e.pressed = down
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+		await process_frame
+
+
 func _wait(sec: float) -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < sec * 1000.0:
@@ -494,5 +507,34 @@ func _run(main: Node) -> void:
 	var sd19: Dictionary = game._score_data()
 	_check(sd19.has("points") and int(sd19["holes"][hk19].get("points", -1)) == 0, "scorecard has a points row")
 	game.stableford = keep_sf
+	# 20. Round 51: sound settings. Esc, then Settings: left on the shot
+	# sounds row lowers that bus, Esc goes back to the pause menu.
+	var keep_fx := Sfx.load_volume("effects")
+	Sfx.save_volume("effects", 10)
+	Sfx.apply_volumes()
+	await _key(KEY_ESCAPE)
+	await _wait(0.4)
+	game._on_menu("settings")
+	await _wait(0.2)
+	var fx_btn: Button = game.hud.volume_btns["effects"]
+	fx_btn.grab_focus()
+	await _wait(0.1)
+	await _key_ui(KEY_LEFT)
+	await _key_ui(KEY_LEFT)
+	await _wait(0.2)
+	var fxi := AudioServer.get_bus_index("Effects")
+	var db20 := AudioServer.get_bus_volume_db(fxi)
+	var lv20 := Sfx.load_volume("effects")
+	var lab20 := fx_btn.text
+	await _key(KEY_ESCAPE)
+	await _wait(0.3)
+	_check(game.paused and lv20 == 8 and absf(db20 - linear_to_db(0.64)) < 0.1 and lab20.contains("80%") and game.hud.pause_box.visible and not game.hud.settings_open,
+		"Settings: left twice on shot sounds sets 80%% (bus %.1f dB, %s), Esc back to the pause menu" % [db20, lab20.strip_edges()])
+	await _key(KEY_ESCAPE)
+	await _wait(0.4)
+	Sfx.save_volume("effects", keep_fx)
+	Sfx.apply_volumes()
+	_check(not game.paused and AudioServer.get_bus_index("Crowd") >= 0 and AudioServer.get_bus_index("Nature") >= 0 and game.sfx.players[0].bus == "Effects" and game.sfx.ambience.bus == "Nature",
+		"shot sounds, crowd and nature each on their own bus; Esc resumes")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

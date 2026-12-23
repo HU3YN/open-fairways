@@ -48,6 +48,9 @@ var book_panel: PanelContainer
 var book_grid: GridContainer
 var book_sub: Label
 var mulligan_btn: Button
+var settings_box: VBoxContainer          # round 51: the pause menu's Settings page
+var volume_btns := {}                    # key -> VolumeButton
+var settings_open := false
 var rumble_btn: Button
 var unplayable_btn: Button
 var prac_spot_btn: Button
@@ -166,6 +169,13 @@ func panel(col := PANEL, radius := 6, pad := 18, stripe := false) -> PanelContai
 func button(text: String, id: String, parent: Control, primary := false) -> Button:
 	var b := Button.new()
 	b.text = text.to_upper()
+	_style_button(b, primary)
+	b.pressed.connect(func(): menu_action.emit(id))
+	parent.add_child(b)
+	return b
+
+
+func _style_button(b: Button, primary: bool) -> void:
 	b.focus_mode = Control.FOCUS_ALL
 	b.custom_minimum_size = Vector2(320, 56)
 	b.add_theme_font_override("font", f_cond_semi)
@@ -187,9 +197,6 @@ func button(text: String, id: String, parent: Control, primary := false) -> Butt
 	b.add_theme_color_override("font_hover_color", tc)
 	b.add_theme_color_override("font_focus_color", tc)
 	b.add_theme_color_override("font_pressed_color", tc)
-	b.pressed.connect(func(): menu_action.emit(id))
-	parent.add_child(b)
-	return b
 
 
 # ---------------------------------------------------------------------------
@@ -557,6 +564,10 @@ func _build_pause() -> void:
 	pause_box = VBoxContainer.new()
 	pause_box.add_theme_constant_override("separation", 12)
 	c.add_child(pause_box)
+	settings_box = VBoxContainer.new()
+	settings_box.add_theme_constant_override("separation", 12)
+	settings_box.visible = false
+	c.add_child(settings_box)
 	var t := label("PAUSED", f_cond, 64)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_box.add_child(t)
@@ -573,10 +584,75 @@ func _build_pause() -> void:
 	prac_hole_btn = button("Next hole", "prac_hole", pause_box)
 	prac_spot_btn.visible = false
 	prac_hole_btn.visible = false
-	rumble_btn = button("Rumble: on", "rumble", pause_box)     # round 38: controller rumble
+	button("Settings", "settings", pause_box)     # round 51: sound and rumble
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
+	var st := label("SETTINGS", f_cond, 64)
+	st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_box.add_child(st)
+	var sp2 := Control.new()
+	sp2.custom_minimum_size = Vector2(0, 10)
+	settings_box.add_child(sp2)
+	for i in Sfx.VOLUME_KEYS.size():
+		var vb := VolumeButton.new()
+		vb.hud = self
+		vb.key = Sfx.VOLUME_KEYS[i]
+		vb.caption = Sfx.VOLUME_NAMES[i]
+		_style_button(vb, false)
+		vb.custom_minimum_size = Vector2(420, 56)
+		settings_box.add_child(vb)
+		volume_btns[vb.key] = vb
+		set_volume_label(vb.key, Sfx.load_volume(vb.key))
+	rumble_btn = button("Rumble: on", "rumble", settings_box)     # round 38: controller rumble
+	rumble_btn.custom_minimum_size = Vector2(420, 56)
+	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_box.add_child(hint)
+	button("Back", "settings_back", settings_box, true)
 	pause_panel.visible = false
+
+
+func set_volume_label(key: String, v: int) -> void:
+	var b: Button = volume_btns.get(key)
+	if b:
+		b.text = "%s     <  %d%%  >" % [String(b.get("caption")).to_upper(), v * 10]
+
+
+func show_settings(on: bool) -> void:
+	settings_open = on
+	settings_box.visible = on
+	pause_box.visible = not on
+	if on:
+		(volume_btns["master"] as Button).grab_focus()
+	else:
+		(pause_box.get_child(pause_box.get_child_count() - 3) as Button).grab_focus()
+
+
+## Round 51: a volume level as a button: left and right (keys, pad or
+## stick) step it, a click raises it and a right-click lowers it.
+class VolumeButton extends Button:
+	var hud: Hud
+	var key := ""
+	var caption := ""
+
+	func _ready() -> void:
+		focus_mode = Control.FOCUS_ALL
+		button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
+		pressed.connect(func(): hud.menu_action.emit("vol:%s:%d" % [key, -1 if _right else 1]))
+
+	var _right := false
+
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed:
+			_right = (e as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
+		elif e is InputEventKey or e is InputEventJoypadButton:
+			_right = false
+		if e.is_action_pressed("ui_left", true):
+			hud.menu_action.emit("vol:%s:-1" % key)
+			accept_event()
+		elif e.is_action_pressed("ui_right", true):
+			hud.menu_action.emit("vol:%s:1" % key)
+			accept_event()
 
 
 ## Round 43: the pause menu in practice: spot and hole buttons instead of
@@ -767,6 +843,9 @@ func show_scorecard(on: bool, data: Dictionary = {}) -> void:
 
 func show_pause(on: bool) -> void:
 	pause_panel.visible = on
+	settings_open = false
+	settings_box.visible = false
+	pause_box.visible = true
 	if on:
 		(pause_box.get_child(2) as Button).grab_focus()
 
