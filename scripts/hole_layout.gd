@@ -307,6 +307,19 @@ func bunker_sdf(p: Vector2) -> float:
 	return _ellipse_list_sdf(p, bunker_e, bunker_a)
 
 
+## Round 52: the water surface height at p if p is in water (a pond or
+## the sea), else -INF.
+func water_level_at(p: Vector2, h: float) -> float:
+	if has_sea and h < 0.05:
+		return 0.0
+	if pond_count > 0:
+		var idv := [0]
+		var pd := pond_sdf(p, idv)
+		if pd < 0.5 and idv[0] >= 0 and h < pond_level[idv[0]] + 0.02:
+			return pond_level[idv[0]]
+	return -INF
+
+
 ## Distance to the nearest pond; also returns which pond in `out_id[0]`.
 func pond_sdf(p: Vector2, out_id: Array = []) -> float:
 	var best := 1e9

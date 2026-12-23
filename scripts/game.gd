@@ -503,6 +503,9 @@ func _new_shot() -> void:
 	preview_dirty = true
 	pin_power = -1.0
 	_update_club_hud()
+	if _stance_wet and not autoplay and strokes > 0:
+		var unpl := lie != HoleLayout.Surf.GREEN and lie != HoleLayout.Surf.TEE
+		hud.toast("Feet in the water", "U takes an unplayable drop for one stroke" if unpl else "Play it from here", Hud.DIM, 3.0)
 	var on_green := lie == HoleLayout.Surf.GREEN
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
 	if champ:
@@ -536,6 +539,10 @@ func _default_aim() -> void:
 	aim_dir = (target - from).normalized()
 
 
+const STANCE_WET_DEPTH := 0.1
+var _stance_wet := false
+
+
 func _place_golfer() -> void:
 	golfer.set_club(club)
 	golfer.address()
@@ -545,8 +552,15 @@ func _place_golfer() -> void:
 	var off := golfer.ball_offset()
 	var p := ball_pos - facing * off - target3 * golfer.ball_local.x
 	p.y = world.terrain.height(p.x, p.z)
+	# Round 52: on a pond bank the stance can be in the water. Keep the feet
+	# just under the surface (the bank shelves there), not knee or waist deep
+	# and not standing on top of the water.
+	var wl := layout.water_level_at(Vector2(p.x, p.z), p.y)
+	_stance_wet = wl > -1e9
 	# Stand level with the ball if the ground slopes a lot.
 	p.y = lerpf(p.y, ball_pos.y - BallPhysics.RADIUS, 0.5)
+	if _stance_wet:
+		p.y = clampf(p.y, wl - STANCE_WET_DEPTH, wl - 0.03)   # in the water, never on top of it
 	golfer.global_transform = Transform3D(Basis(target3, Vector3.UP, facing), p)
 	golfer.visible = true
 
