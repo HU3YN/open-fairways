@@ -779,6 +779,8 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 		var to_par: int = data.get("to_par", 0)
 		end_title.text = "ROUND COMPLETE"
 		end_sub.text = "%s  ·  %d strokes  ·  %s" % [data.get("title", ""), total, to_par_text(to_par)]
+		if data.has("others"):
+			end_sub.text = String(data.get("title", ""))     # round 50: each player's total is on the next lines
 		# Round 20: new personal records, one to a line.
 		var news: Array = data.get("records", [])
 		if not news.is_empty():
@@ -1235,6 +1237,8 @@ class ScorecardView extends Control:
 	const LW := 100.0
 
 	func _nrows() -> int:
+		if data.has("others"):
+			return 4 + (data["others"] as Array).size()   # round 50: one row per other player
 		if data.has("rival_name"):
 			return 6        # round 48: match play adds the rival and the match
 		return 5 if data.has("points") else 4     # round 49: Stableford adds points
@@ -1259,7 +1263,10 @@ class ScorecardView extends Control:
 	func _draw_half(part: Array, y0: float, sum_name: String, with_total: bool, all: Array) -> void:
 		var f: Font = hud.f_cond_semi
 		var fb: Font = hud.f_cond
-		var rows := ["HOLE", "YDS", "PAR", "SCORE"]
+		var rows := ["HOLE", "YDS", "PAR", String(data.get("me_name", "SCORE"))]
+		var others: Array = data.get("others", [])
+		for o in others:
+			rows.append(String(o["name"]))
 		if data.has("rival_name"):
 			rows.append(String(data["rival_name"]).substr(0, 9))
 			rows.append("MATCH")
@@ -1304,6 +1311,11 @@ class ScorecardView extends Control:
 				all_played = false
 				if hd.get("current", false):
 					draw_rect(Rect2(x + 4, y0 + RH * 3 + 6, CW - 8, RH - 12), Color(Hud.ACCENT, 0.25))
+			for oi in others.size():
+				var osc = others[oi]["scores"][all.find(hd)]
+				if osc != null:
+					var od := int(osc) - int(hd["par"])
+					_text(str(osc), Vector2(x, y0 + RH * (4 + oi)), CW, f, 23, Hud.GOOD if od < 0 else (Hud.DIM if od == 0 else Hud.ACCENT))
 			if data.has("points") and not data.has("rival_name") and hd.has("points"):
 				var pt := int(hd["points"])
 				_text(str(pt), Vector2(x, y0 + RH * 4), CW, f, 23, Hud.GOOD if pt >= 3 else (Hud.TEXT if pt >= 1 else Hud.BAD))
@@ -1320,6 +1332,20 @@ class ScorecardView extends Control:
 		_text(str(sum_y), Vector2(sx, y0 + RH), CW, f, 19, Hud.DIM)
 		_text(str(sum_p), Vector2(sx, y0 + RH * 2), CW, f, 23, Hud.TEXT)
 		_text(str(sum_s) if sum_s > 0 else "-", Vector2(sx, y0 + RH * 3), CW, fb, 25, Hud.TEXT)
+		for oi in others.size():
+			var osc: Array = others[oi]["scores"]
+			var so := 0
+			for hd in part:
+				var v = osc[all.find(hd)]
+				if v != null:
+					so += int(v)
+			_text(str(so) if so > 0 else "-", Vector2(sx, y0 + RH * (4 + oi)), CW, f, 23, Hud.DIM)
+			if with_total:
+				var to := 0
+				for v in osc:
+					if v != null:
+						to += int(v)
+				_text(str(to) if to > 0 else "-", Vector2(sx + CW, y0 + RH * (4 + oi)), CW, f, 23, Hud.DIM)
 		if data.has("points") and not data.has("rival_name"):
 			var sum_pt := 0
 			for hd in part:
