@@ -927,6 +927,8 @@ func _on_impact() -> void:
 	_show_caddy("")
 	_lipped = false
 	_felt_land = false
+	drama_k = 1.0
+	drama_seen = false
 	if champ:
 		bcast.hide_lower_third()
 		bcast.hide_booth()
@@ -994,6 +996,7 @@ func _flight_update(dt: float) -> void:
 	var mult := 3.0 if fast_forward else 1.0
 	if autoplay and not human_pace:
 		mult = 4.0
+	mult *= _drama_scale(dt, mult)
 	ball.step(dt * mult)
 	_rec_t += dt * mult
 	if not _rec.is_empty() and _rec_p.size() < 6000:
@@ -1017,6 +1020,36 @@ func _flight_update(dt: float) -> void:
 	_handle_events()
 	if not ball.is_moving():
 		_on_ball_stopped()
+
+
+## Round 40: the last few feet of a putt or chip that's tracking at the
+## hole play out in slow motion, the way TV lingers on it, then snap back
+## to full speed when it drops or slides by. Only for a ball rolling on
+## the green from more than 10 feet that will pass within a ball's width
+## of the cup; holding Space to hurry the ball skips it.
+const DRAMA_SLOW := 0.45
+const DRAMA_FROM := 0.9            # metres from the cup
+var drama_k := 1.0
+var drama_seen := false            # this shot had a slow-motion finish (for the test)
+
+
+func _drama_scale(dt: float, mult: float) -> float:
+	var want := 1.0
+	if mult == 1.0 and ball.state == BallPhysics.State.ROLLING and shot_dist0 > 3.0 and ball.surface == HoleLayout.Surf.GREEN:
+		var to_cup := Vector2(layout.pin.x - ball.pos.x, layout.pin.y - ball.pos.z)
+		var d := to_cup.length()
+		var v := Vector2(ball.vel.x, ball.vel.z)
+		var sp := v.length()
+		if d < DRAMA_FROM and d > 0.03 and sp > 0.05 and sp < 2.2 and v.dot(to_cup) > 0.0:
+			# How close the ball's line passes to the middle of the cup.
+			var miss := absf(v.normalized().cross(to_cup))
+			if miss < HoleLayout.CUP_RADIUS + BallPhysics.RADIUS:
+				want = DRAMA_SLOW
+	if want < 1.0:
+		drama_seen = true
+	# Ease in, snap out a little quicker.
+	drama_k = move_toward(drama_k, want, dt * (3.0 if want < drama_k else 6.0))
+	return drama_k
 
 
 ## Round 22: the ball rolling. Louder and a touch higher the faster it
