@@ -475,5 +475,24 @@ func _run(main: Node) -> void:
 	game.layout = keep_lay
 	game.tee_level = keep_lv
 	_check(shorter[1] >= 15 and shorter[2] >= 12 and on_tee == 36, "middle tees shorter on %d of %d holes, forward shorter again on %d; all %d spots on a tee" % [shorter[1], nholes, shorter[2], on_tee])
+	# 19. Round 49: Stableford. Points per hole, and K picks up once a hole
+	# can't score.
+	_check(Game.points_for(3, 4) == 3 and Game.points_for(4, 4) == 2 and Game.points_for(6, 4) == 0 and Game.points_for(2, 5) == 5,
+		"Stableford points: birdie 3, par 2, double 0, albatross 5")
+	var keep_sf: bool = game.stableford
+	game.stableford = true
+	var hk19: int = game.hole_k
+	game.scores[hk19] = null
+	game._set_state(Game.S.AIM)
+	game.strokes = game.layout.par + 2
+	game._update_hint()
+	var hint_ok: bool = game.hud.hint_label.text.begins_with("No points left")
+	await _key(KEY_K)
+	await _wait(0.3)
+	_check(hint_ok and game.state == Game.S.HOLE_DONE and int(game.scores[hk19]) == game.layout.par + 2 and game.hud.score_label.text.begins_with("POINTS"),
+		"K picks up once a hole can't score (score %s, HUD %s)" % [game.scores[hk19], game.hud.score_label.text])
+	var sd19: Dictionary = game._score_data()
+	_check(sd19.has("points") and int(sd19["holes"][hk19].get("points", -1)) == 0, "scorecard has a points row")
+	game.stableford = keep_sf
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

@@ -225,6 +225,7 @@ func _ready() -> void:
 	hud.set_rumble_label(rumble_on)
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	tee_level = 0 if autoplay or champ != null else load_tee_level()
+	stableford = not autoplay and champ == null and match_level < 0 and not practice and load_scoring() == 1
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -659,7 +660,9 @@ func _enter_aim() -> void:
 
 
 func _update_hint() -> void:
-	if _can_gimme():
+	if _can_pick_up():
+		hud.hint("No points left on this hole: K to pick up   ·   or play it out")
+	elif _can_gimme():
 		hud.hint("Inside 2 feet: G to tap it in (one stroke)   ·   or putt it: click to start, click to set power, click on the line")
 	elif club == Clubs.PUTTER and practice:
 		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E putt length   ·   H controls")
@@ -718,6 +721,11 @@ func _aim_update(dt: float) -> void:
 		if _can_gimme():
 			_take_gimme()
 			return
+	if Input.is_action_just_pressed("pick_up") and _can_pick_up():
+		hud.toast("Picked up", "No points on this hole.", Hud.DIM, 2.4)
+		strokes = layout.par + 2
+		_hole_finished(true)
+		return
 	if Input.is_action_just_pressed("unplayable"):
 		_take_unplayable()
 		return
@@ -1304,6 +1312,38 @@ static func load_swing_level() -> int:
 	if cfg.load(Championship.SETTINGS) != OK:
 		return 1
 	return clampi(int(cfg.get_value("play", "swing", 1)), 0, SWING_LEVELS.size() - 1)
+
+
+## Round 49: Stableford scoring (free play, start menu, saved). Each hole
+## scores points against par: 1 for a bogey, 2 for par, 3 for a birdie,
+## 4 for an eagle and so on, nothing for double bogey or worse. Once a hole
+## can't score, K picks the ball up and moves on. A Stableford round
+## counts for the career totals but not the course best.
+const SCORING := ["Stroke play", "Stableford"]
+var stableford := false
+
+
+static func load_scoring() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 0
+	return clampi(int(cfg.get_value("play", "scoring", 0)), 0, SCORING.size() - 1)
+
+
+static func points_for(strokes_n: int, par_n: int) -> int:
+	return maxi(0, 2 + par_n - strokes_n)
+
+
+func _points_total() -> int:
+	var t := 0
+	for i in holes.size():
+		if scores[i] != null:
+			t += points_for(int(scores[i]), int(course["holes"][holes[i]]["p"]))
+	return t
+
+
+func _can_pick_up() -> bool:
+	return stableford and state == S.AIM and strokes >= layout.par + 2
 
 
 ## Round 47: match play (start menu). You play each hole against a computer
@@ -2097,7 +2137,11 @@ func _hole_finished(picked_up: bool) -> void:
 		if strokes == 1:
 			title = "Hole in one!"
 		var col := Hud.GOOD if diff < 0 else (Hud.TEXT if diff == 0 else Hud.ACCENT)
-		hud.toast(title, match_line if match_line != "" else "%d strokes  ·  Total %s" % [strokes, Hud.to_par_text(_to_par())], col, 3.6)
+		var sub := "%d strokes  ·  Total %s" % [strokes, Hud.to_par_text(_to_par())]
+		if stableford:
+			var pts := points_for(strokes, par)
+			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
+		hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
 		if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN and shot_dist0 > 1.0:
 			var pft := roundi(shot_dist0 * 3.281)
 			var pwas := _check_long_putt(pft)
@@ -2207,6 +2251,8 @@ func _round_done() -> void:
 	var data := _score_data()
 	data["stats"] = round_stats.summary()
 	data["records"] = _record_round(course_i)
+	if stableford:
+		data["records"].push_front("Stableford: %d points" % _points_total())
 	if match_level >= 0:
 		data["records"].push_front(_match_result_text())
 		hud.toast(_match_result_text(), "", Hud.GOOD if match_up > 0 else (Hud.TEXT if match_up == 0 else Hud.ACCENT), 4.0)
@@ -2272,12 +2318,12 @@ func _check_long_putt(ft: int) -> int:
 func _record_round(course_for_best: int) -> Array:
 	if autoplay or _round_recorded:
 		return []
-	if tee_level > 0 and champ == null and mulligans == 0 and swing_level != 0 and wind_level != 0:
+	if (tee_level > 0 or stableford) and champ == null and mulligans == 0 and swing_level != 0 and wind_level != 0:
 		# Round 46: from shorter tees the round counts for the career totals
 		# but not for the course best.
 		_round_recorded = true
 		var news: Array = Records.record_round(-1, round_stats.holes, round_stats.summary(), round_stats.shots)
-		news.append("From the %s tees, so no course best" % String(TEE_LEVELS[tee_level]).to_lower())
+		news.append("Stableford, so no course best" if stableford else "From the %s tees, so no course best" % String(TEE_LEVELS[tee_level]).to_lower())
 		return news
 	_round_recorded = true
 	if mulligans > 0:
@@ -2306,6 +2352,11 @@ func _score_data() -> Dictionary:
 		if scores[i] != null:
 			total += int(scores[i])
 	var d := {"holes": rows, "total": total, "to_par": _to_par(), "title": round_title}
+	if stableford:
+		for i in holes.size():
+			if scores[i] != null:
+				rows[i]["points"] = points_for(int(scores[i]), int(rows[i]["par"]))
+		d["points"] = _points_total()
 	if match_level >= 0:
 		# Round 48: the rival's scores and the match score, hole by hole.
 		var up := 0
@@ -2345,6 +2396,8 @@ func _update_score_label() -> void:
 	hud.set_shot(strokes + 1 if state != S.HOLE_DONE else strokes, tot, played)
 	if match_level >= 0:
 		hud.score_label.text = "MATCH " + _match_status()
+	elif stableford:
+		hud.score_label.text = "POINTS %d" % _points_total()
 
 
 # ---------------------------------------------------------------------------
