@@ -228,5 +228,9 @@ func _run(main: Node) -> void:
 	game.club = kc
 	game.shot_dist0 = kd
 	_check(long_putt and chip_in and not short_putt, "highlights: a 40 ft putt and a chip-in yes, a 6 ft birdie putt no")
+	# 9. Round 36: free play's wind setting is on Course unless chosen.
+	var th: Dictionary = game.course["theme"]
+	_check(game.wind_level == Game.load_wind_level() and game.wind_mph <= (float(th["wind_max"]) + 0.01) * Game.WIND_SCALE[game.wind_level],
+		"wind setting %s, wind %.1f mph within the course's range" % [Game.WIND_LEVELS[game.wind_level], game.wind_mph])
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
