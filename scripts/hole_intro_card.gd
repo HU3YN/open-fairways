@@ -62,7 +62,7 @@ func present(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool
 	hole_no = p_hole_no
 	hole_name = layout.hole_name
 	par = layout.par
-	yards = layout.yards
+	yards = int(extra.get("yards", layout.yards))     # round 46: from the tees you chose
 	var sz := BIG if big else SMALL
 	var mw := 150 if big else 118
 	var mh := 296 if big else 228

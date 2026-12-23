@@ -222,6 +222,7 @@ func _ready() -> void:
 	rumble_on = load_rumble()
 	hud.set_rumble_label(rumble_on)
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
+	tee_level = 0 if autoplay or champ != null else load_tee_level()
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -363,13 +364,18 @@ func load_hole() -> void:
 	_crowd_prepped = false
 	strokes = 0
 	var t := layout.tee_pos
+	_hole_yards = layout.yards
+	if tee_level > 0:
+		var ts := _tee_spot()
+		t = ts["pos"]
+		_hole_yards = int(ts["yards"])
 	ball_pos = Vector3(t.x, world.terrain.height(t.x, t.y) + BallPhysics.RADIUS, t.y)
 	if practice:
 		_prac_spot = _prac_pos(_prac_k)
 		ball_pos = _prac_spot
 		_prac_club = -1
 	shot_from = ball_pos
-	hud.set_hole(h + 1, layout.par, layout.yards)
+	hud.set_hole(h + 1, layout.par, _hole_yards)
 	hud.minimap.setup(layout, world.terrain)
 	hud.minimap.flight = PackedVector2Array()
 	_update_score_label()
@@ -452,7 +458,7 @@ func _start_flyover() -> void:
 	pts.append(ball_pos - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95)
 	looks.append(ball_pos + d3 * 30.0 + Vector3.UP * 2.5)
 	cam.start_flyover(pts, looks, dur)
-	hud.intro_card.present(layout, world.terrain, holes[hole_k] + 1, champ != null, {"wind": wind_mph, "hold": dur + 1.5})
+	hud.intro_card.present(layout, world.terrain, holes[hole_k] + 1, champ != null, {"wind": wind_mph, "hold": dur + 1.5, "yards": _hole_yards})
 	_set_state(S.FLYOVER)
 	hud.hint("Press Space to skip")
 	golfer.visible = true
@@ -1293,6 +1299,40 @@ static func load_swing_level() -> int:
 	return clampi(int(cfg.get_value("play", "swing", 1)), 0, SWING_LEVELS.size() - 1)
 
 
+## Round 46: which tees free play and practice start from (start menu,
+## saved): the back tees (blue markers, the card's yardage), or the middle
+## (white) or forward (red) tee pads every hole already has, which make it
+## shorter and, on doglegs, a little straighter. A round from shorter tees
+## counts for the career totals but not for the course best. Championships
+## and the computer player always play the back tees.
+const TEE_LEVELS := ["Back", "Middle", "Forward"]
+var tee_level := 0
+var _hole_yards := 0
+
+
+static func load_tee_level() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 0
+	return clampi(int(cfg.get_value("play", "tees", 0)), 0, TEE_LEVELS.size() - 1)
+
+
+## The chosen tee's spot (between its markers) and the hole's yardage from
+## it. Falls back to the next tee back when a hole has no such pad.
+func _tee_spot() -> Dictionary:
+	var want := ["back", "middle", "forward"]
+	for lv in range(tee_level, 0, -1):
+		for pd in layout.tee_pads:
+			if String(pd.get("kind", "")) == want[lv]:
+				var pc: Vector2 = pd["pos"]
+				var pdir: Vector2 = pd["dir"]
+				var half: Vector2 = pd["half"]
+				var c := pc + pdir * minf(1.0, half.y * 0.3)
+				var along := layout.route_project(c).x
+				return {"pos": c, "yards": layout.yards - roundi(maxf(along - 1.5, 0.0) * 1.0936)}
+	return {"pos": layout.tee_pos, "yards": layout.yards}
+
+
 ## Round 36: free play's wind setting (start menu, saved): Calm, Course
 ## (each course's own breeze, as before) or Windy. Championships keep their
 ## own weather. Rounds in Calm aren't saved to the records.
@@ -1812,7 +1852,7 @@ var _prac_type := 0
 
 
 func _prac_pos(k: int) -> Vector3:
-	var t2 := layout.tee_pos
+	var t2: Vector2 = _tee_spot()["pos"] if tee_level > 0 else layout.tee_pos
 	var p := t2
 	var total: float = layout.route_cum[layout.route_cum.size() - 1]
 	match k:
@@ -2143,6 +2183,13 @@ func _check_long_putt(ft: int) -> int:
 func _record_round(course_for_best: int) -> Array:
 	if autoplay or _round_recorded:
 		return []
+	if tee_level > 0 and champ == null and mulligans == 0 and swing_level != 0 and wind_level != 0:
+		# Round 46: from shorter tees the round counts for the career totals
+		# but not for the course best.
+		_round_recorded = true
+		var news: Array = Records.record_round(-1, round_stats.holes, round_stats.summary(), round_stats.shots)
+		news.append("From the %s tees, so no course best" % String(TEE_LEVELS[tee_level]).to_lower())
+		return news
 	_round_recorded = true
 	if mulligans > 0:
 		return ["%s, so this round isn't saved to your records" % ("One mulligan" if mulligans == 1 else "%d mulligans" % mulligans)]
@@ -3186,6 +3233,8 @@ func _caddy_advice() -> String:
 	var pick := -1
 	var pick_carry := 0.0
 	var longest := -1
+	var far_c := -1          # round 46: the farthest-carrying club for this shot type
+	var far_m := 0.0
 	for i in range(Clubs.PUTTER - 1, -1, -1):
 		if not Clubs.allowed(lie, i):
 			continue
@@ -3194,6 +3243,9 @@ func _caddy_advice() -> String:
 			continue
 		var c := _flat(_carry_with_wind(i, 1.0, to_pin, st))
 		await _spread()
+		if c > far_m:
+			far_m = c
+			far_c = i
 		if c >= dist * 0.97:
 			pick = i
 			pick_carry = c
@@ -3207,6 +3259,11 @@ func _caddy_advice() -> String:
 		lie_note = " plugged in the sand" if lie_mod == "buried" else " from the sand"
 	elif lie == HoleLayout.Surf.WASTE:
 		lie_note = " off the hardpan"
+	if pick < 0 and st != 0 and far_c >= 0:
+		# Round 46: the punch or flop you picked can't carry it from here.
+		if st == ShotMaker.ShotType.PUNCH:
+			return "%d to the pin%s. A punch won't carry it from here. Punch %s, about %d, and let it run up." % [yds, lie_note, _a_club(far_c), roundi(far_m * ShotMaker.YD)]
+		return "%d to the pin%s. A flop won't carry it from here. The %s flops about %d; switch back to a full swing." % [yds, lie_note, CLUB_WORDS[far_c], roundi(far_m * ShotMaker.YD)]
 	if pick < 0:
 		# Out of range: a tee shot or a long second. Talk about the hole.
 		var w := _wind_mph_words(help, cross)
@@ -3363,7 +3420,7 @@ func _flight_clear(c: int, st: int, dir: Vector2, dist: float) -> bool:
 
 func _a_club(c: int) -> String:
 	var w: String = CLUB_WORDS[c]
-	return ("an " if w.begins_with("8") or w.begins_with("4") else "a ") + w
+	return ("an " if w.begins_with("8") else "a ") + w
 
 
 func _cap(t: String) -> String:
