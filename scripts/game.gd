@@ -1314,7 +1314,7 @@ func _start_replay() -> void:
 	_caddy_token += 1
 	_show_caddy("")
 	hud.show_replay(true)
-	hud.hint("Hold Space to speed up   ·   R to skip")
+	hud.hint("Space or R to skip" if _rp_auto else "Hold Space to speed up   ·   R to skip")
 	_rp_cams = cam.start_replay(from, to, pts[-1], _replay["dir"], short)
 	cam.water_y = float(_replay["water_y"])
 	# Cut to the second camera once the ball has come down past the
@@ -1350,10 +1350,13 @@ func _replay_update(dt: float) -> void:
 	if Input.is_action_just_pressed("replay") and _rp_t > 0.3:
 		_end_replay()
 		return
+	if _rp_auto and _rp_t > 0.3 and _take_press() >= 0:
+		_end_replay()      # a highlight: a tap skips it
+		return
 	var speed := 1.0
 	if bool(_replay["holed"]) and _rp_t > end_t - RP_SLOW:
 		speed = 0.5
-	if Input.is_action_pressed("swing") and _rp_t > 0.3:
+	if Input.is_action_pressed("swing") and _rp_t > 0.3 and not _rp_auto:
 		speed = 3.0
 	_rp_t += dt * speed
 	if _rp_cams > 1 and cam._rp_cam == 0 and _rp_t >= _rp_cut_t:
@@ -1381,6 +1384,7 @@ func _replay_update(dt: float) -> void:
 
 func _end_replay() -> void:
 	_rp_t = -1.0
+	_rp_auto = false
 	hud.dip_to(1.0, 0.2)
 	await get_tree().create_timer(0.22).timeout
 	if state != S.REPLAY:
@@ -1398,6 +1402,9 @@ func _end_replay() -> void:
 		cam.ball = ball_pos
 		cam.snap()
 		hud.hint("Press Space to continue   ·   R to watch it again")
+		# The shot tracker comes back, then the scorecard as usual.
+		_show_tracker(_hole_picked)
+		_scorecard_later()
 	else:
 		landing_view = false
 		world.set_grid(lie == HoleLayout.Surf.GREEN or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
@@ -1539,12 +1546,39 @@ func _hole_finished(picked_up: bool) -> void:
 	# Round 23: keep the round so far, ready to carry on from the next hole.
 	if hole_k + 1 < holes.size() and not (champ and champ.in_playoff):
 		_save_resume(hole_k + 1)
-	if not autoplay:
-		# Round 27: the shot tracker first, then the scorecard in its place.
-		await get_tree().create_timer(TRACKER_TIME).timeout
-		if state == S.HOLE_DONE and hole_done_k == hole_k:
-			hud.intro_card.dismiss()
-			_open_scorecard(true)
+	if autoplay:
+		return
+	# Round 33: an ace, a chip-in, a long putt or an eagle plays its replay
+	# straight away, like a broadcast highlight (Space or R skips it).
+	if not picked_up and _highlight_worthy(diff) and _replay_ready():
+		await get_tree().create_timer(HIGHLIGHT_DELAY).timeout
+		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready():
+			_rp_auto = true
+			_start_replay()
+			return
+	_scorecard_later()
+
+
+## Round 27: the shot tracker first, then the scorecard in its place.
+func _scorecard_later() -> void:
+	var k := hole_k
+	await get_tree().create_timer(TRACKER_TIME).timeout
+	if state == S.HOLE_DONE and hole_done_k == k:
+		hud.intro_card.dismiss()
+		_open_scorecard(true)
+
+
+## Round 33: holes worth an automatic highlight replay.
+const HIGHLIGHT_DELAY := 1.4
+var _rp_auto := false
+
+
+func _highlight_worthy(diff: int) -> bool:
+	if strokes == 1 or diff <= -2:
+		return true
+	if club != Clubs.PUTTER and shot_dist0 > 3.0:
+		return true      # holed from off the green
+	return club == Clubs.PUTTER and shot_dist0 > 9.0     # about 30 feet or more
 
 
 ## Round 27: the shot tracker card for the hole just finished.
@@ -1553,8 +1587,12 @@ const HOLE_DONE_WAIT := 7.0    # seconds before the next hole starts by itself
 var hole_done_k := -1
 
 
+var _hole_picked := false
+
+
 func _show_tracker(picked_up: bool) -> void:
 	hole_done_k = hole_k
+	_hole_picked = picked_up
 	var shots := _hole_shots.filter(func(x): return int(x["hole"]) == hole_k)
 	if shots.is_empty():
 		return
