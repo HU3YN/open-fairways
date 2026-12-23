@@ -1059,6 +1059,10 @@ func _handle_events() -> void:
 				cam.water_y = wp.y
 				if not _rec.is_empty():
 					_rec["water_y"] = wp.y
+			"pin":
+				# Round 37: off the flagstick.
+				var ps: float = e["speed"]
+				_esfx("pin", clampf(-14.0 + ps * 1.5, -14.0, -1.0))
 			"holed":
 				_esfx("cup", -2)
 			"lip":
@@ -1110,6 +1114,8 @@ func _on_ball_stopped() -> void:
 			var head: String = HoleLayout.SURF_NAMES[s]
 			if _lipped and d < 3.0:
 				head = "Lipped out"
+			elif ball.pin_hit:
+				head = "Off the pin"
 			if club != Clubs.PUTTER:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
 			hud.toast(head, sub, Hud.TEXT, 2.4)
@@ -2096,6 +2102,8 @@ func _booth_line() -> String:
 	if s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
 		if _lipped and d < 1.0:
 			return booth.line("lip_out")
+		if ball.pin_hit:
+			return booth.line("pin_out")
 		if d < 3.0:
 			return booth.line("approach_close", {"ft": ft})
 		if s == HoleLayout.Surf.GREEN and shot_dist0 > 60.0:
@@ -2111,6 +2119,8 @@ func _booth_line() -> String:
 func _booth_holed(diff: int) -> String:
 	if strokes == 1:
 		return booth.line("ace")
+	if ball.pin_hit and club != Clubs.PUTTER and shot_dist0 > 3.0:
+		return booth.line("pin_in")
 	if club != Clubs.PUTTER and shot_dist0 > 3.0:
 		return booth.line("chip_in")
 	if club == Clubs.PUTTER and shot_dist0 > 9.0:

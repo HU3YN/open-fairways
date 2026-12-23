@@ -5,7 +5,7 @@ extends Node
 
 const NAMES := ["hit_driver", "hit_iron", "hit_wedge", "hit_putt", "hit_sand", "whoosh",
 	"land_grass", "land_green", "land_sand", "tree_hit", "leaves", "splash", "cup",
-	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard"]
+	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard", "pin"]
 
 ## Ambient bird calls for each course kind (WAVs made by tools/make_bird_sounds.py).
 ## A name listed twice is picked twice as often, a cheap way to weight the choice.
