@@ -494,6 +494,7 @@ func _build_help() -> void:
 		["Club", "Q / E or mouse wheel", "LB / RB"],
 		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
 		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
+		["Shot type", "F  (normal, low punch, or a high flop with the wedges)", "Right stick up"],
 		["Landing view", "C", "Y"],
 		["Caddie tips", "T  (free play)", "Right stick click"],
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
@@ -661,7 +662,7 @@ static func to_par_text(v: int) -> String:
 	return ("+%d" % v) if v > 0 else str(v)
 
 
-func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0, shape_mode := 0, slope_text := "") -> void:
+func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0, shape_mode := 0, slope_text := "", shot_type_name := "") -> void:
 	club_name.text = String(club["name"]).to_upper()
 	if club["kind"] == "putter":
 		club_sub.text = "UP TO %d FT" % putt_range_ft
@@ -670,6 +671,8 @@ func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mod
 		club_sub.text = "CARRY %d YDS" % carry_yds
 		# Round 18: the shot shape shows next to the spin.
 		var bits: Array = []
+		if shot_type_name != "":
+			bits.append(shot_type_name)     # round 41
 		var sp: String = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
 		if sp != "":
 			bits.append(sp)

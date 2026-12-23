@@ -59,6 +59,7 @@ var strokes := 0
 var club := 0
 var putt_range := 2
 var spin_mode := 0
+var shot_type := 0           # round 41: ShotMaker.ShotType (normal, punch, flop)
 var shape_mode := 0          # round 18: -1 draw, 0 straight, +1 fade
 var lie_slope := Vector2.ZERO  # round 18: ground at the ball (see ShotMaker.slope_at)
 var lie_mod := ""              # round 19: "", "flier" or "buried" (see ShotMaker.lie_mod_at)
@@ -469,6 +470,7 @@ func _new_shot() -> void:
 	putt_range = Clubs.best_putt_range(dist)
 	spin_mode = 0
 	shape_mode = 0
+	shot_type = 0
 	landing_view = false
 	_default_aim()
 	_refresh_slope()
@@ -533,7 +535,10 @@ func _update_club_hud() -> void:
 	if lie_mod != "" and club != Clubs.PUTTER:
 		var lm := "FLIER LIE" if lie_mod == "flier" else "BURIED LIE"
 		note = lm if note == "" else lm + " · " + note
-	hud.set_club(c, ShotMaker.carry_yards(club, lie, lie_mod), lie, int(round(float(lf["power"]) * 100.0)), spin_mode, ft, shape_mode, note)
+	var carry_yd := ShotMaker.carry_yards(club, lie, lie_mod)
+	if shot_type != 0 and club != Clubs.PUTTER:
+		carry_yd = roundi(carry_yd * _shot_type_ratio())
+	hud.set_club(c, carry_yd, lie, int(round(float(lf["power"]) * 100.0)), spin_mode, ft, shape_mode, note, ShotMaker.SHOT_TYPE_NAMES[shot_type])
 	golfer.set_club(club)
 
 
@@ -638,7 +643,7 @@ func _update_hint() -> void:
 	elif club == Clubs.PUTTER:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   H controls")
 	else:
-		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   C landing view")
+		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view")
 
 
 func _aim_update(dt: float) -> void:
@@ -677,6 +682,8 @@ func _aim_update(dt: float) -> void:
 		preview_dirty = true
 		pin_power = -1.0
 		_update_club_hud()
+	if Input.is_action_just_pressed("shot_type"):
+		_cycle_shot_type()
 	if champ == null and Input.is_action_just_pressed("caddie_tips"):
 		_toggle_tips()
 	if champ == null and Input.is_action_just_pressed("mulligan"):
@@ -708,6 +715,45 @@ func _aim_update(dt: float) -> void:
 		_auto_shot()
 
 
+## Round 41: F (or right stick up) cycles the shot type the club allows.
+func _cycle_shot_type() -> void:
+	if club == Clubs.PUTTER:
+		return
+	var st := shot_type
+	for i in 3:
+		st = (st + 1) % 3
+		if ShotMaker.shot_type_ok(st, club):
+			break
+	if st == shot_type:
+		return
+	shot_type = st
+	sfx.play("ui_move", -6)
+	preview_dirty = true
+	pin_power = -1.0
+	_update_club_hud()
+	_update_hint()
+
+
+## Carry of this shot type against a normal swing with this club, from
+## here in still air (a quick flight each way, cached per spot).
+var _st_cache := {}
+
+
+func _shot_type_ratio() -> float:
+	var key := "%d|%d|%d|%.1f|%.1f" % [club, shot_type, lie, ball_pos.x, ball_pos.z]
+	if _st_cache.has(key):
+		return _st_cache[key]
+	if _st_cache.size() > 64:
+		_st_cache.clear()
+	var a := ShotMaker.carry_point(world, ball_pos, aim_dir, ShotMaker.params(club, 1.0, lie, 0, 0.0, 0, 0, Vector2.ZERO, lie_mod, 0))
+	var b := ShotMaker.carry_point(world, ball_pos, aim_dir, ShotMaker.params(club, 1.0, lie, 0, 0.0, 0, 0, Vector2.ZERO, lie_mod, shot_type))
+	var da := Vector2(a.x - ball_pos.x, a.z - ball_pos.z).length()
+	var db := Vector2(b.x - ball_pos.x, b.z - ball_pos.z).length()
+	var r := clampf(db / maxf(da, 1.0), 0.3, 1.2) if da > 1.0 else float(ShotMaker.SHOT_TYPE_CARRY[shot_type])
+	_st_cache[key] = r
+	return r
+
+
 func _change_club(step: int) -> void:
 	if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN:
 		putt_range = clampi(putt_range + step, 0, Clubs.PUTT_RANGES.size() - 1)
@@ -718,6 +764,8 @@ func _change_club(step: int) -> void:
 			if Clubs.allowed(lie, c):
 				break
 		club = c
+		if not ShotMaker.shot_type_ok(shot_type, club):
+			shot_type = 0
 		if club == Clubs.PUTTER:
 			putt_range = Clubs.best_putt_range(_dist_to_pin())
 			shape_mode = 0
@@ -737,13 +785,13 @@ func _change_club(step: int) -> void:
 func _update_preview() -> void:
 	preview_dirty = false
 	preview_t = 0.08
-	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range, shape_mode, lie_slope, lie_mod)
+	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range, shape_mode, lie_slope, lie_mod, shot_type)
 	var dist := _dist_to_pin()
 	# Round 19: the aim arc, its landing ring and the flag on the power bar
 	# all allow for today's wind.
 	var w_now := wind if club != Clubs.PUTTER else Vector3.ZERO
 	if pin_power < 0.0:
-		pin_power = ShotMaker.power_for(world, ball_pos, aim_dir, club, lie, spin_mode, dist, putt_range, shape_mode, lie_slope, lie_mod, w_now)
+		pin_power = ShotMaker.power_for(world, ball_pos, aim_dir, club, lie, spin_mode, dist, putt_range, shape_mode, lie_slope, lie_mod, w_now, shot_type)
 		_update_plays_like(sp, dist)
 	hud.meter.pin_power = pin_power
 	hud.meter.putter = club == Clubs.PUTTER
@@ -897,6 +945,8 @@ func _begin_downswing() -> void:
 	hud.meter.show_result = true
 	hud.meter.pulse()
 	var finish := 1.0 if locked_power > 0.6 else lerpf(0.45, 1.0, locked_power / 0.6)
+	if shot_type == ShotMaker.ShotType.PUNCH:
+		finish = minf(finish, 0.55)     # round 41: a punch holds a short, low finish
 	golfer.begin_downswing(finish)
 	if club != Clubs.PUTTER and locked_power > 0.3:
 		sfx.play("whoosh", -8.0 + locked_power * 4.0, 0.9 + locked_power * 0.2)
@@ -906,12 +956,12 @@ func _begin_downswing() -> void:
 func _on_impact() -> void:
 	if state != S.SWING:
 		return
-	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy * SWING_CURVE[swing_level], putt_range, shape_mode, lie_slope, lie_mod)
+	var sp := ShotMaker.params(club, locked_power, lie, spin_mode, accuracy * SWING_CURVE[swing_level], putt_range, shape_mode, lie_slope, lie_mod, shot_type)
 	var dir := ShotMaker.rotate_dir(aim_dir, sp["dir_deg"])
 	# Round 24: free play keeps the spot, so the shot can be taken again.
 	if champ == null:
 		_mull = {"pos": ball_pos, "lie": lie, "lie_mod": lie_mod, "strokes": strokes, "n_shots": round_stats.shots.size(),
-			"aim": aim_dir, "club": club, "spin": spin_mode, "shape": shape_mode, "plugged": ball.plugged, "hole": hole_k}
+			"aim": aim_dir, "club": club, "spin": spin_mode, "shape": shape_mode, "plugged": ball.plugged, "hole": hole_k, "stype": shot_type}
 	shot_from = ball_pos
 	shot_dist0 = _dist_to_pin()
 	min_pin_d = 1e9
@@ -1695,6 +1745,7 @@ func _take_mulligan() -> void:
 	aim_dir = m["aim"]
 	spin_mode = m["spin"]
 	shape_mode = m["shape"]
+	shot_type = int(m.get("stype", 0))
 	_refresh_slope()
 	_place_golfer()
 	_update_club_hud()
