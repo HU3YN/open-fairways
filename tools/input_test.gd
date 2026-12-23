@@ -402,5 +402,37 @@ func _run(main: Node) -> void:
 		var tr2: String = await game._caddy_trouble(bq2, (lp - bq2).normalized(), (lp - bq2).normalized(), game._dist_to_pin())
 		print("  caddie 3 m behind a tree: ", tr2)
 		_check(tr2.begins_with("Branches") or tr2.begins_with("No room"), "caddie calls the tree 3 m in front")
+	# 16. Round 44: the caddie and the yardage book follow the shot type.
+	var p44: Vector2 = game.layout.pin + (game.layout.tee_pos - game.layout.pin).normalized() * 110.0
+	game.ball_pos = Vector3(p44.x, game.world.terrain.height(p44.x, p44.y) + BallPhysics.RADIUS, p44.y)
+	game.caddie_tips = true
+	game._set_state(Game.S.AIM)
+	game._new_shot()
+	game._enter_aim()
+	await _wait(1.5)
+	if game.club != Clubs.PUTTER and ShotMaker.shot_type_ok(1, game.club):
+		while game.shot_type != 1:
+			await _key(KEY_F)
+		await _wait(2.5)
+		var ct: String = game.hud.caddie_label.text
+		_check(ct.contains("Punch") or ct.contains("Branches") or ct.contains("No room"), "caddie names the punch: %s" % ct)
+		var ev := InputEventKey.new()
+		ev.physical_keycode = KEY_V
+		ev.pressed = true
+		Input.parse_input_event(ev)
+		await _wait(0.4)
+		var bsub: String = game.hud.book_sub.text
+		var has_driver := false
+		for ch in game.hud.book_grid.get_children():
+			if ch is Label and (ch as Label).text.to_upper() == "DRIVER":
+				has_driver = true
+		_check(game.hud.book_panel.visible and bsub.contains("punch") and not has_driver, "yardage book shows punch carries, no driver (%s)" % bsub)
+		ev = InputEventKey.new()
+		ev.physical_keycode = KEY_V
+		ev.pressed = false
+		Input.parse_input_event(ev)
+		await _wait(0.2)
+	else:
+		print("SKIP no punch club at 110 m")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
