@@ -16,7 +16,7 @@ static func setup() -> void:
 	_action("mulligan", [_key(KEY_M)])
 	_action("replay", [_key(KEY_R), _pad(JOY_BUTTON_B)])
 	_action("gimme", [_key(KEY_G), _pad(JOY_BUTTON_LEFT_STICK)])
-	_action("yardages", [_key(KEY_V)])
+	_action("yardages", [_key(KEY_V), _axis(JOY_AXIS_RIGHT_Y, 1.0)])
 	_action("unplayable", [_key(KEY_U)])
 	_action("shot_type", [_key(KEY_F), _axis(JOY_AXIS_RIGHT_Y, -1.0)])
 	_action("shape_draw", [_key(KEY_Z), _axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])

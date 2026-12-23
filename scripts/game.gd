@@ -743,6 +743,9 @@ func _cycle_shot_type() -> void:
 	pin_power = -1.0
 	_update_club_hud()
 	_update_hint()
+	_book_open = false              # round 44: the book follows the shot type
+	if champ or caddie_tips:
+		_caddy_later()
 
 
 ## Carry of this shot type against a normal swing with this club, from
@@ -1370,12 +1373,14 @@ func _update_book() -> void:
 	var pin_yd := _dist_to_pin() * ShotMaker.YD
 	for i in Clubs.count():
 		var c := Clubs.get_club(i)
-		if c["kind"] == "putter":
+		if c["kind"] == "putter" or not ShotMaker.shot_type_ok(shot_type, i):
 			continue
-		var land := _carry_with_wind(i, 1.0, aim_dir)
+		var land := _carry_with_wind(i, 1.0, aim_dir, shot_type)
 		var carry := Vector2(land.x - ball_pos.x, land.z - ball_pos.z).length() * ShotMaker.YD
 		rows.append([c["name"], roundi(carry), roundi(carry - pin_yd), i == club])
 	var sub := "%d yds to the pin  ·  full swing, this lie and wind" % roundi(pin_yd)
+	if shot_type != 0:
+		sub = "%d yds to the pin  ·  full %s, this lie and wind" % [roundi(pin_yd), String(ShotMaker.SHOT_TYPE_NAMES[shot_type]).to_lower()]
 	hud.show_book(true, rows, sub)
 
 
@@ -3018,8 +3023,8 @@ const CLUB_WORDS := ["driver", "3-wood", "5-wood", "4-iron", "5-iron", "6-iron",
 
 ## Carry in metres with this club and power toward dir, with the wind and
 ## the real ground (an uphill green catches the ball earlier).
-func _carry_with_wind(c: int, power: float, dir: Vector2) -> Vector3:
-	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0, 0, ShotMaker.slope_at(world, ball_pos, dir), lie_mod)
+func _carry_with_wind(c: int, power: float, dir: Vector2, st := 0) -> Vector3:
+	var sp := ShotMaker.params(c, power, lie, 0, 0.0, 0, 0, ShotMaker.slope_at(world, ball_pos, dir), lie_mod, st)
 	return ShotMaker.carry_point(world, ball_pos, dir, sp, wind)
 
 
@@ -3106,6 +3111,7 @@ func _caddy_advice() -> String:
 	var yds := roundi(dist * ShotMaker.YD)
 	# Round 42: a tree in the way or a short-sided pin over sand changes
 	# the shot, so the caddie says that first.
+	var st := shot_type     # round 44: advice for the shot type you've picked
 	var trouble: String = await _caddy_trouble(from2, aim_dir, to_pin, dist)
 	if trouble != "":
 		return "%d to the pin. %s" % [yds, trouble]
@@ -3117,7 +3123,9 @@ func _caddy_advice() -> String:
 		if not Clubs.allowed(lie, i):
 			continue
 		longest = i
-		var c := _flat(_carry_with_wind(i, 1.0, to_pin))
+		if not ShotMaker.shot_type_ok(st, i):
+			continue
+		var c := _flat(_carry_with_wind(i, 1.0, to_pin, st))
 		await _spread()
 		if c >= dist * 0.97:
 			pick = i
@@ -3172,14 +3180,14 @@ func _caddy_advice() -> String:
 	var hi := 1.0
 	for k in 7:
 		var mid := (lo + hi) * 0.5
-		var cm := _flat(_carry_with_wind(pick, mid, to_pin))
+		var cm := _flat(_carry_with_wind(pick, mid, to_pin, st))
 		await _spread()
 		if cm < dist:
 			lo = mid
 		else:
 			hi = mid
 	var pw := (lo + hi) * 0.5
-	var land := _carry_with_wind(pick, pw, to_pin)
+	var land := _carry_with_wind(pick, pw, to_pin, st)
 	var drift := Vector2(land.x - from2.x, land.z - from2.y).dot(right)   # + = lands right
 	var why: Array = []
 	if help < -2.5:
@@ -3199,6 +3207,10 @@ func _caddy_advice() -> String:
 			head += " " + " and ".join(why)
 	var strength := "Full" if pw >= 0.96 else ("Smooth" if pw >= 0.85 else "Easy")
 	var tip := "%s %s" % [strength, CLUB_WORDS[pick]]
+	if st == ShotMaker.ShotType.PUNCH:
+		tip = "Punch %s" % _a_club(pick)       # round 44: name the shot you picked
+	elif st == ShotMaker.ShotType.FLOP:
+		tip = "Flop the %s" % CLUB_WORDS[pick]
 	if pw < 0.96:
 		tip += ", about %d%%" % roundi(pw * 100.0)
 	var aim := ""
@@ -3236,6 +3248,9 @@ func _caddy_trouble(from2: Vector2, aim: Vector2, to_pin: Vector2, dist: float) 
 		return "No room to swing here. Take an unplayable (U) and drop clear for a stroke."
 	# Branches across the flight, along the line you're aiming (which on a
 	# long hole follows the fairway, not the straight line to the pin).
+	# Once you've picked a punch that gets under them, nothing to add.
+	if shot_type == ShotMaker.ShotType.PUNCH and _flight_clear(club, ShotMaker.ShotType.PUNCH, aim, dist):
+		return ""
 	if dist > 25.0 and not _flight_clear(club, 0, aim, dist):
 		await _spread()
 		for c in [club, club - 1, club - 2]:
@@ -3246,7 +3261,7 @@ func _caddy_trouble(from2: Vector2, aim: Vector2, to_pin: Vector2, dist: float) 
 			await _spread()
 		return "Branches in the way. Keep it low with a punch (F), or chip out to the fairway."
 	# A pin tucked just over a bunker, close in.
-	if dist > 12.0 and dist < 45.0 and lie != HoleLayout.Surf.SAND and Clubs.allowed(lie, 12):
+	if shot_type != ShotMaker.ShotType.FLOP and dist > 12.0 and dist < 45.0 and lie != HoleLayout.Surf.SAND and Clubs.allowed(lie, 12):
 		var last_sand := -1.0
 		var t := 1.0
 		while t < dist - 1.0:

@@ -503,7 +503,7 @@ func _build_help() -> void:
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Replay", "R  (the last shot, also after holing out)", "B"],
 		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
-		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", ""],
+		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", "Hold right stick down"],
 		["Unplayable", "U  (one-stroke drop, no nearer the hole)", "Pause menu"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
