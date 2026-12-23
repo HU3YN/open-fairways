@@ -215,6 +215,7 @@ func _ready() -> void:
 		hud.build_caddie_note()
 		caddie_tips = _load_tips()
 	swing_level = 1 if autoplay else load_swing_level()
+	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -342,6 +343,8 @@ func load_hole() -> void:
 	var wdir := Vector2.from_angle(hole_rng.randf() * TAU)
 	var wadd := champ.wind_add() if champ else 0.0
 	wind_mph = hole_rng.randf_range(float(theme["wind_min"]) + wadd, float(theme["wind_max"]) + wadd)
+	if champ == null:
+		wind_mph *= WIND_SCALE[wind_level]     # round 36: free play's wind setting
 	wind = Vector3(wdir.x, 0.0, wdir.y) * wind_mph * 0.447
 	world.set_wind(wdir, wind_mph)
 	# Other golfers, carts, greenkeepers, the clubhouse, houses, a far town,
@@ -1147,6 +1150,21 @@ static func load_swing_level() -> int:
 	return clampi(int(cfg.get_value("play", "swing", 1)), 0, SWING_LEVELS.size() - 1)
 
 
+## Round 36: free play's wind setting (start menu, saved): Calm, Course
+## (each course's own breeze, as before) or Windy. Championships keep their
+## own weather. Rounds in Calm aren't saved to the records.
+const WIND_LEVELS := ["Calm", "Course", "Windy"]
+const WIND_SCALE := [0.35, 1.0, 1.7]
+var wind_level := 1
+
+
+static func load_wind_level() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 1
+	return clampi(int(cfg.get_value("play", "wind", 1)), 0, WIND_LEVELS.size() - 1)
+
+
 func _in_zone() -> bool:
 	return absf(accuracy) <= Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
 
@@ -1646,6 +1664,8 @@ func _record_round(course_for_best: int) -> Array:
 		return ["%s, so this round isn't saved to your records" % ("One mulligan" if mulligans == 1 else "%d mulligans" % mulligans)]
 	if swing_level == 0:
 		return ["Easy swing, so this round isn't saved to your records"]
+	if wind_level == 0 and champ == null:
+		return ["Calm wind, so this round isn't saved to your records"]
 	return Records.record_round(course_for_best, round_stats.holes, round_stats.summary(), round_stats.shots)
 
 
