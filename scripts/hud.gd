@@ -59,6 +59,30 @@ var loading: ColorRect
 var loading_title: Label
 var loading_sub: Label
 var loading_info: Label
+var loading_tip: Label        # round 60: a tip at the foot of the loading screen
+var _tip_k := -1
+
+## Round 60: one at a time on the loading screen, in turn.
+const TIPS := [
+	"Hold V for the yardage book: every club's carry from this lie, in today's wind.",
+	"Press C twice for a low look at how the ball is sitting.",
+	"F switches to a low punch, or to a high, soft flop with the wedges.",
+	"Stuck behind a tree or in a bush? U takes an unplayable drop for one stroke.",
+	"The flag on the power bar marks the power that reaches the pin, wind included.",
+	"Missed your power? Wait: the marker comes round again.",
+	"From the rough a flier lie has little spin: it flies further and runs out.",
+	"The wind shifts a little between shots, so check the dial before each one.",
+	"Hold Space while the ball flies to speed it up.",
+	"R plays your last shot back as a replay, even after you hole out.",
+	"Inside 2 feet in free play, G taps the putt in for one stroke.",
+	"Pause and pick Photo mode to freeze the moment and fly the camera round.",
+	"On a slope the ball goes left when it's above your feet, right when it's below.",
+	"T turns the caddie's tips on and off in free play.",
+	"The Challenges page has Closest to the pin and Long drive, with your best saved.",
+	"Tab shows the scorecard, with your putts on every hole.",
+	"The Records page on the start menu keeps all your bests in one place.",
+	"Settings, in the pause menu or on the start menu, sets each sound's volume.",
+]
 var help_panel: PanelContainer
 var score_panel: PanelContainer
 var score_view: ScorecardView
@@ -739,6 +763,13 @@ func _build_loading() -> void:
 	loading_info = label("", f_cond_semi, 26, DIM)
 	loading_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(loading_info)
+	loading_tip = label("", f_reg, 22, DIM)
+	loading_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading_tip.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	loading_tip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	loading_tip.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	loading_tip.position.y -= 70
+	loading.add_child(loading_tip)
 	loading.visible = false
 
 
@@ -817,6 +848,11 @@ func show_loading(top: String, title: String, info: String) -> void:
 	loading_sub.text = top
 	loading_title.text = title
 	loading_info.text = info
+	if _tip_k < 0:
+		_tip_k = randi() % TIPS.size()
+	else:
+		_tip_k = (_tip_k + 1) % TIPS.size()
+	loading_tip.text = "TIP   " + TIPS[_tip_k]
 
 
 ## Fades the dark dip to `a` (0 clear, 1 dark) over `t` seconds.
