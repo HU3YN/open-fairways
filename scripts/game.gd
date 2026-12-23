@@ -2904,6 +2904,14 @@ func _change_volume(id: String) -> void:
 	sfx.change_volume(id, hud)
 
 
+var photo: PhotoMode
+
+
+func _photo_done() -> void:
+	_block_input(0.3)
+	hud.show_pause(true)
+
+
 func _set_paused(on: bool) -> void:
 	_block_input(0.3)
 	paused = on
@@ -2949,6 +2957,14 @@ func _on_menu(id: String) -> void:
 		"controls":
 			_set_paused(false)
 			_toggle_help(true)
+		"photo":
+			# Round 59: the moment stays frozen while the camera flies free.
+			if photo == null:
+				photo = PhotoMode.new()
+				add_child(photo)
+				photo.done.connect(_photo_done)
+			hud.show_pause(false)
+			photo.start(cam, world.terrain, hud)
 		"mulligan":
 			_set_paused(false)
 			_take_mulligan()

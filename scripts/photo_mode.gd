@@ -1,0 +1,184 @@
+class_name PhotoMode
+extends Node
+## Round 59: photo mode. From the pause menu: the moment stays frozen (the
+## game is still paused), the HUD hides and the camera flies free.
+##   Keys:  WASD or arrows move, Q / E down and up, Shift faster,
+##          drag with the mouse (either button) to look, wheel to zoom,
+##          H hides the help line, Esc (or Start / B) goes back.
+##   Pad:   left stick moves, right stick looks, LT / RT down and up,
+##          LB / RB zoom.
+## It stays within reach of where it started and above the ground.
+
+signal done
+
+const SPEED := 6.0          # metres a second
+const FAST := 3.0           # Shift multiplies by this
+const LOOK := 0.0035        # radians per pixel of mouse
+const PAD_LOOK := 1.8       # radians a second at full stick
+const REACH := 80.0         # metres from the start, along the ground
+const TOP := 60.0           # metres above the start
+const FOV_MIN := 15.0
+const FOV_MAX := 80.0
+
+var cam: Camera3D
+var terrain: Terrain
+var hud: Hud
+var active := false
+var _start := Vector3.ZERO
+var _yaw := 0.0
+var _pitch := 0.0
+var _fov0 := 52.0
+var _xf0 := Transform3D.IDENTITY
+var _layer: CanvasLayer
+var _hint: Label
+var _drag := false
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_layer = CanvasLayer.new()
+	_layer.layer = 30
+	_layer.visible = false
+	add_child(_layer)
+	_hint = Label.new()
+	_hint.text = "PHOTO MODE     WASD move  ·  drag to look  ·  Q/E down and up  ·  wheel zoom  ·  Shift faster  ·  H hide this  ·  Esc back"
+	_hint.add_theme_font_size_override("font_size", 18)
+	_hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
+	_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	_hint.add_theme_constant_override("outline_size", 4)
+	_hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_hint.position.y -= 40
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_layer.add_child(_hint)
+
+
+func start(p_cam: Camera3D, p_terrain: Terrain, p_hud: Hud) -> void:
+	cam = p_cam
+	terrain = p_terrain
+	hud = p_hud
+	active = true
+	_xf0 = cam.global_transform
+	_fov0 = cam.fov
+	_start = cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	_yaw = atan2(-fwd.x, -fwd.z)
+	_pitch = asin(clampf(fwd.y, -1.0, 1.0))
+	if cam.has_method("set_frozen"):
+		cam.call("set_frozen", true)
+	hud.visible = false
+	_layer.visible = true
+	_hint.visible = true
+	_apply()
+
+
+func stop() -> void:
+	if not active:
+		return
+	active = false
+	_drag = false
+	cam.global_transform = _xf0
+	cam.fov = _fov0
+	if cam.has_method("set_frozen"):
+		cam.call("set_frozen", false)
+	hud.visible = true
+	_layer.visible = false
+	done.emit()
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not active:
+		return
+	if e.is_action_pressed("pause") or e.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		stop()
+		return
+	if e is InputEventMouseButton:
+		var mb := e as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
+			_drag = mb.pressed
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam.fov = clampf(cam.fov - 2.5, FOV_MIN, FOV_MAX)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam.fov = clampf(cam.fov + 2.5, FOV_MIN, FOV_MAX)
+		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseMotion and _drag:
+		var mm := e as InputEventMouseMotion
+		_yaw -= mm.relative.x * LOOK
+		_pitch = clampf(_pitch - mm.relative.y * LOOK, -1.45, 1.45)
+		_apply()
+		get_viewport().set_input_as_handled()
+	elif e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).physical_keycode == KEY_H:
+		_hint.visible = not _hint.visible
+		get_viewport().set_input_as_handled()
+	elif e is InputEventKey or e is InputEventJoypadButton:
+		get_viewport().set_input_as_handled()     # nothing else reacts while it's up
+
+
+func _process(dt: float) -> void:
+	if not active:
+		return
+	dt = minf(dt, 0.1)
+	var mv := Vector3.ZERO
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		mv.z -= 1.0
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		mv.z += 1.0
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+		mv.x -= 1.0
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+		mv.x += 1.0
+	if Input.is_physical_key_pressed(KEY_E):
+		mv.y += 1.0
+	if Input.is_physical_key_pressed(KEY_Q):
+		mv.y -= 1.0
+	var pads := Input.get_connected_joypads()
+	if not pads.is_empty():
+		var p: int = pads[0]
+		var lx := _dz(Input.get_joy_axis(p, JOY_AXIS_LEFT_X))
+		var ly := _dz(Input.get_joy_axis(p, JOY_AXIS_LEFT_Y))
+		mv.x += lx
+		mv.z += ly
+		mv.y += Input.get_joy_axis(p, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(p, JOY_AXIS_TRIGGER_LEFT)
+		_yaw -= _dz(Input.get_joy_axis(p, JOY_AXIS_RIGHT_X)) * PAD_LOOK * dt
+		_pitch = clampf(_pitch - _dz(Input.get_joy_axis(p, JOY_AXIS_RIGHT_Y)) * PAD_LOOK * dt, -1.45, 1.45)
+		if Input.is_joy_button_pressed(p, JOY_BUTTON_LEFT_SHOULDER):
+			cam.fov = clampf(cam.fov + 30.0 * dt, FOV_MIN, FOV_MAX)
+		if Input.is_joy_button_pressed(p, JOY_BUTTON_RIGHT_SHOULDER):
+			cam.fov = clampf(cam.fov - 30.0 * dt, FOV_MIN, FOV_MAX)
+		if Input.is_joy_button_pressed(p, JOY_BUTTON_B) or Input.is_joy_button_pressed(p, JOY_BUTTON_START):
+			if _pad_armed:
+				stop()
+				return
+		else:
+			_pad_armed = true
+	if mv != Vector3.ZERO:
+		var fast := FAST if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
+		var basis := Basis(Vector3.UP, _yaw)
+		move(basis * Vector3(mv.x, 0.0, mv.z) * SPEED * fast * dt + Vector3.UP * mv.y * SPEED * 0.6 * fast * dt)
+	_apply()
+
+
+var _pad_armed := false
+
+
+func _dz(v: float) -> float:
+	return 0.0 if absf(v) < 0.18 else v
+
+
+## Moves the camera by d, kept near the start and above the ground.
+func move(d: Vector3) -> void:
+	var p := cam.global_position + d
+	var flat := Vector2(p.x - _start.x, p.z - _start.z)
+	if flat.length() > REACH:
+		flat = flat.normalized() * REACH
+		p.x = _start.x + flat.x
+		p.z = _start.z + flat.y
+	var g := terrain.height(p.x, p.z) if terrain else -1e9
+	p.y = clampf(p.y, g + 0.3, _start.y + TOP)
+	cam.global_position = p
+
+
+func _apply() -> void:
+	var b := Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch)
+	cam.global_transform = Transform3D(b, cam.global_position)
