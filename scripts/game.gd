@@ -215,6 +215,8 @@ func _ready() -> void:
 		hud.build_caddie_note()
 		caddie_tips = _load_tips()
 	swing_level = 1 if autoplay else load_swing_level()
+	rumble_on = load_rumble()
+	hud.set_rumble_label(rumble_on)
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
@@ -852,6 +854,7 @@ func _backswing_update(dt: float) -> void:
 		# Second click: power is locked and the marker drops toward the line.
 		locked_power = power
 		hud.meter.locked_power = power
+		_rumble(0.12, 0.0, 0.04)
 		needle = power
 		hud.meter.needle = needle
 		_set_state(S.RETURN)
@@ -920,6 +923,7 @@ func _on_impact() -> void:
 	_caddy_token += 1
 	_show_caddy("")
 	_lipped = false
+	_felt_land = false
 	if champ:
 		bcast.hide_lower_third()
 		bcast.hide_booth()
@@ -938,6 +942,7 @@ func _on_impact() -> void:
 		cam.impact_kick(locked_power * (1.0 if _in_zone() else 0.6))
 	if _in_zone() and club != Clubs.PUTTER:
 		sfx.play("perfect", -10)
+	_rumble_strike()
 	vis.hide_aim()
 	vis.clear_tracer()
 	world.set_grid(false, Vector2.ZERO)
@@ -1039,6 +1044,12 @@ func _handle_events() -> void:
 		match e["type"]:
 			"bounce":
 				var sp: float = e["speed"]
+				if not _felt_land and club != Clubs.PUTTER and sp > 3.0:
+					# Round 38: feel the first landing, softer in sand.
+					_felt_land = true
+					var k := clampf((sp - 3.0) / 25.0, 0.0, 1.0)
+					var sand: bool = e["surface"] == HoleLayout.Surf.SAND
+					_rumble(0.0 if sand else 0.12 + 0.2 * k, 0.1 + 0.25 * k, 0.07)
 				if sp > 1.5 and state_t - last_bounce_sound > 0.15:
 					last_bounce_sound = state_t
 					var s: int = e["surface"]
@@ -1053,8 +1064,11 @@ func _handle_events() -> void:
 						_esfx("land_grass", v)
 			"tree":
 				_esfx("tree_hit" if e.get("wood", false) else "leaves", -6)
+				if e.get("wood", false):
+					_rumble(0.3, 0.45, 0.1)
 			"water":
 				_esfx("splash", -4)
+				_rumble(0.0, 0.3, 0.3)
 				var wp: Vector3 = e["pos"]
 				cam.water_y = wp.y
 				if not _rec.is_empty():
@@ -1062,9 +1076,12 @@ func _handle_events() -> void:
 			"pin":
 				# Round 37: off the flagstick.
 				var ps: float = e["speed"]
+				_rumble(clampf(0.15 + ps * 0.06, 0.15, 0.5), 0.0, 0.08)
 				_esfx("pin", clampf(-14.0 + ps * 1.5, -14.0, -1.0))
 			"holed":
 				_esfx("cup", -2)
+				_rumble(0.5, 0.35, 0.12)
+				_rumble_later(0.22, 0.75, 0.6, 0.28)
 			"lip":
 				# Round 22: the rim catches it (or it hops a too-fast putt).
 				var ls: float = e["speed"]
@@ -1169,6 +1186,59 @@ static func load_wind_level() -> int:
 	if cfg.load(Championship.SETTINGS) != OK:
 		return 1
 	return clampi(int(cfg.get_value("play", "wind", 1)), 0, WIND_LEVELS.size() - 1)
+
+
+## Round 38: controller rumble. You feel the strike through the pad (a
+## crisp knock from the sweet spot, a long buzzy sting from a mishit),
+## the first bounce on a firm landing, the ball clattering a tree or the
+## pin, and a double thump when it drops. Only the pad you last used
+## shakes; the pause menu turns it off (saved).
+var rumble_on := true
+var _pad := -1
+
+
+static func load_rumble() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return true
+	return bool(cfg.get_value("play", "rumble", true))
+
+
+static func save_rumble(on: bool) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "rumble", on)
+	cfg.save(Championship.SETTINGS)
+
+
+## weak = high-frequency motor, strong = low-frequency motor (0..1).
+func _rumble(weak: float, strong: float, sec: float, force := false) -> void:
+	if not force and (not rumble_on or autoplay):
+		return
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return
+	var dev: int = _pad if pads.has(_pad) else pads[0]
+	Input.start_joy_vibration(dev, clampf(weak, 0.0, 1.0), clampf(strong, 0.0, 1.0), sec)
+	last_rumble = Vector3(weak, strong, sec)
+
+
+var last_rumble := Vector3.ZERO     # for the input test
+var _felt_land := false
+
+
+func _rumble_later(delay: float, weak: float, strong: float, sec: float) -> void:
+	get_tree().create_timer(delay).timeout.connect(func() -> void: _rumble(weak, strong, sec))
+
+
+func _rumble_strike() -> void:
+	if club == Clubs.PUTTER:
+		_rumble(0.18 + 0.15 * locked_power, 0.0, 0.05)
+	elif _in_zone():
+		_rumble(0.35, 0.35 + 0.6 * locked_power, 0.11)
+	else:
+		var off := clampf(absf(accuracy) / 0.25, 0.0, 1.0)
+		_rumble(0.4 + 0.45 * off, 0.15 + 0.25 * locked_power, 0.16 + 0.18 * off)
 
 
 func _in_zone() -> bool:
@@ -1754,6 +1824,8 @@ func _update_wind_widget() -> void:
 # ---------------------------------------------------------------------------
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		_pad = event.device
 	if not event.is_action_pressed("swing"):
 		return
 	var now := Time.get_ticks_usec()
@@ -1878,6 +1950,12 @@ func _on_menu(id: String) -> void:
 		"mulligan":
 			_set_paused(false)
 			_take_mulligan()
+		"rumble":
+			rumble_on = not rumble_on
+			save_rumble(rumble_on)
+			hud.set_rumble_label(rumble_on)
+			if rumble_on:
+				_rumble(0.4, 0.2, 0.15, true)
 		"menu":
 			_set_paused(false)
 			exit_to_menu.emit()

@@ -248,5 +248,14 @@ func _run(main: Node) -> void:
 	for i in 480:
 		pb.step(BallPhysics.DT)
 	_check(pb.pin_hit and pb.state == BallPhysics.State.HOLED, "ball dropping onto the bottom of the pole falls in (state %d)" % pb.state)
+	# 11. Round 38: rumble. No pad in the test, so check the strengths it
+	# would ask for and the pause menu toggle (saved, then restored).
+	game.autoplay = false
+	var was_on := game.rumble_on
+	game._on_menu("rumble")
+	_check(game.rumble_on != was_on and Game.load_rumble() == game.rumble_on and game.hud.rumble_btn.text.ends_with("OFF" if was_on else "ON"),
+		"pause menu turns rumble %s and saves it" % ("off" if was_on else "on"))
+	game._on_menu("rumble")
+	_check(game.rumble_on == was_on and Game.load_rumble() == was_on, "and back %s" % ("on" if was_on else "off"))
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
