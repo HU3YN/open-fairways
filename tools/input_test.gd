@@ -211,5 +211,22 @@ func _run(main: Node) -> void:
 	var tour_in: bool = game._in_zone()
 	game.swing_level = keep_level
 	_check(easy_in and not std_in and not tour_in, "swing setting: a tap 0.07 off is in the zone on Easy only, 0.04 off is out on Tour")
+	# 8. Round 33: which holed shots get an automatic highlight replay.
+	var ks: int = game.strokes
+	var kc: int = game.club
+	var kd: float = game.shot_dist0
+	game.strokes = 3
+	game.club = Clubs.PUTTER
+	game.shot_dist0 = 12.0
+	var long_putt: bool = game._highlight_worthy(-1)
+	game.shot_dist0 = 2.0
+	var short_putt: bool = game._highlight_worthy(-1)
+	game.club = 8
+	game.shot_dist0 = 15.0
+	var chip_in: bool = game._highlight_worthy(0)
+	game.strokes = ks
+	game.club = kc
+	game.shot_dist0 = kd
+	_check(long_putt and chip_in and not short_putt, "highlights: a 40 ft putt and a chip-in yes, a 6 ft birdie putt no")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
