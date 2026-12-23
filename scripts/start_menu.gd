@@ -20,7 +20,8 @@ const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges"]
+const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges", "Records"]
+const RECORDS_PAGE := 5
 
 var course_i := 0
 var mode := 0
@@ -208,6 +209,8 @@ func _build_ui() -> void:
 
 ## Only the rows that belong to the current page are shown; up/down skips the rest.
 func _row_visible(key: String) -> bool:
+	if menu_mode == RECORDS_PAGE:
+		return key == "menu_mode"     # round 56: the Records page only reads
 	match key:
 		"course", "wind", "tees":
 			return menu_mode == 0 or menu_mode >= 2
@@ -232,9 +235,13 @@ func _update_focus() -> void:
 		r.visible = _row_visible(r.key)
 		if r.visible:
 			vis.append(r)
+	play_btn.visible = menu_mode != RECORDS_PAGE
+	var first_btn: Control = play_btn if play_btn.visible else settings_btn
+	if not play_btn.visible and play_btn.has_focus():
+		vis[0].grab_focus()
 	for i in vis.size():
 		var prev: Control = vis[i - 1] if i > 0 else quit_btn
-		var next: Control = vis[i + 1] if i < vis.size() - 1 else play_btn
+		var next: Control = vis[i + 1] if i < vis.size() - 1 else first_btn
 		vis[i].focus_neighbor_top = vis[i].get_path_to(prev)
 		vis[i].focus_neighbor_bottom = vis[i].get_path_to(next)
 	play_btn.focus_neighbor_top = play_btn.get_path_to(vis[-1])
@@ -272,6 +279,9 @@ func _refresh() -> void:
 	if menu_mode == 1:
 		_refresh_championship()
 		return
+	if menu_mode == RECORDS_PAGE:
+		_refresh_records()
+		return
 	detail.text = ""
 	detail.visible = false
 	var c := CourseCatalog.get_course(course_i)
@@ -308,6 +318,54 @@ func _refresh() -> void:
 	records_label.visible = not lines.is_empty()
 	for r in rows:
 		r.queue_redraw()
+
+
+## Round 56: everything you have done so far, on one page.
+func _refresh_records() -> void:
+	course_title.text = "RECORDS"
+	course_tag.text = "Your best on every course, your career and the championships"
+	var career: String = Records.career_line(_records)
+	course_info.text = ("Career: " + career).to_upper() if career != "" else "NO ROUNDS YET"
+	var lines: Array = []
+	for i in CourseCatalog.course_count():
+		var c := CourseCatalog.get_course(i)
+		var bits: Array = []
+		var cl: String = Records.course_line(_records, i)
+		if cl != "":
+			bits.append(cl)
+		for k in Game.CHALLENGES.size():
+			var cb := Records.challenge_best(k, i)
+			if cb >= 0:
+				bits.append("%s: %s" % [Game.CHALLENGES[k], Records.challenge_text(k, cb)])
+		lines.append("%s:  %s" % [c["name"], "  ·  ".join(bits) if not bits.is_empty() else "nothing yet"])
+	lines.append("")
+	var won: Array = progress.get("won", [])
+	var best: Array = progress.get("best", [])
+	for e in Championship.EVENTS.size():
+		var w := int(won[e]) if e < won.size() else 0
+		var b := int(best[e]) if e < best.size() else 0
+		var t := "not played yet"
+		if w > 0:
+			t = "won %s" % ("once" if w == 1 else "%d times" % w)
+		elif b == 999:
+			t = "missed the cut"
+		elif b > 0:
+			t = "best finish %s" % _ordinal(b)
+		lines.append("%s:  %s" % [Championship.EVENTS[e]["short"], t])
+	if bool(progress.get("four_crowns", false)):
+		lines.append("All Four Crowns won")
+	detail.visible = true
+	detail.text = "\n".join(lines)
+	records_label.visible = false
+	for r in rows:
+		r.queue_redraw()
+
+
+static func _ordinal(n: int) -> String:
+	var suf := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		suf = ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]
+	return "%d%s" % [n, suf]
 
 
 func _refresh_championship() -> void:
@@ -440,6 +498,8 @@ func change(key: String, step: int) -> void:
 
 func _on_action(id: String) -> void:
 	if id == "play":
+		if menu_mode == RECORDS_PAGE:
+			return
 		sfx.play("ui_select", -4)
 		if menu_mode == 1:
 			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
