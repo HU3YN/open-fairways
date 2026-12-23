@@ -101,6 +101,12 @@ func _play_test(main: Node) -> void:
 	_check(game != null and game.hole_k == 2, "resumed on hole 3 (hole_k %d)" % (game.hole_k if game else -1))
 	_check(game != null and game.scores.slice(0, 2) == scores_then.slice(0, 2), "same scores after resuming")
 	_check(game != null and game.round_stats.holes.size() == stats_then, "same stats after resuming (%d holes)" % stats_then)
+	# Round 57: the putts row comes back with the resumed round.
+	var sd57: Dictionary = game._score_data() if game else {}
+	var pu_ok: bool = sd57.has("putts_row")
+	for k in 2:
+		pu_ok = pu_ok and sd57["holes"][k].has("putts") and int(sd57["holes"][k]["putts"]) >= 0 and int(sd57["holes"][k]["putts"]) < int(game.scores[k])
+	_check(pu_ok, "putts row comes back after resuming (%s)" % [sd57.get("holes", []).slice(0, 2).map(func(h): return h.get("putts", "-"))])
 	# Play out the round: finishing it clears the save.
 	for i in 400000:
 		await process_frame
