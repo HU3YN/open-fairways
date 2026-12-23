@@ -34,6 +34,7 @@ var wind := 1                 # round 36: free play wind, see Game.WIND_LEVELS
 var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
 var rival := 1                # round 47: match play rival, see Game.MATCH_RIVALS
 var scoring := 0              # round 49: stroke play or Stableford (free play)
+var players := 0              # round 50: 1 to 4 players taking turns (free play)
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
@@ -66,6 +67,7 @@ func _ready() -> void:
 	wind = Game.load_wind_level()
 	tees = Game.load_tee_level()
 	scoring = Game.load_scoring()
+	players = Game.load_players()
 	sfx = Sfx.new()
 	add_child(sfx)
 	hud = Hud.new()
@@ -143,12 +145,12 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["HOLES", "mode"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
 		r.caption = spec[0]
-		r.custom_minimum_size = Vector2(580, 40)     # rounds 46, 49: 40 (was 54) so ten rows fit with records and a saved round showing
+		r.custom_minimum_size = Vector2(580, 36)     # rounds 46, 49, 50: 36 (was 54) so ten rows fit with records and a saved round showing
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
@@ -208,8 +210,10 @@ func _row_visible(key: String) -> bool:
 			return menu_mode == 0 or menu_mode == 3
 		"rival":
 			return menu_mode == 3
-		"scoring":
+		"players":
 			return menu_mode == 0
+		"scoring":
+			return menu_mode == 0 and players == 0     # Stableford is for one player
 		"event", "length", "level":
 			return menu_mode == 1
 	return true
@@ -333,6 +337,8 @@ func value_text(key: String) -> String:
 			return Game.MATCH_RIVALS[rival][0]
 		"scoring":
 			return Game.SCORING[scoring]
+		"players":
+			return Game.PLAYER_COUNTS[players]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -355,6 +361,13 @@ func change(key: String, step: int) -> void:
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
 		"rival":
 			rival = (rival + step + Game.MATCH_RIVALS.size()) % Game.MATCH_RIVALS.size()
+		"players":
+			players = (players + step + Game.PLAYER_COUNTS.size()) % Game.PLAYER_COUNTS.size()
+			var pcfg := ConfigFile.new()
+			pcfg.load(Championship.SETTINGS)
+			pcfg.set_value("play", "players", players)
+			pcfg.save(Championship.SETTINGS)
+			_update_focus()
 		"scoring":
 			scoring = (scoring + 1) % Game.SCORING.size()
 			var scfg := ConfigFile.new()

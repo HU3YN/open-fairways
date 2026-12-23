@@ -218,14 +218,18 @@ func _ready() -> void:
 	if practice:
 		save_progress = false
 		hud.set_practice(true)
-	if match_level >= 0:
+	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice:
+		party_size = load_players() + 1
+	if match_level >= 0 or party_size > 1:
 		save_progress = false
+	if match_level >= 0:
+		hud.mulligan_btn.visible = false      # round 50: no mulligans against a rival
 	swing_level = 1 if autoplay else load_swing_level()
 	rumble_on = load_rumble()
 	hud.set_rumble_label(rumble_on)
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	tee_level = 0 if autoplay or champ != null else load_tee_level()
-	stableford = not autoplay and champ == null and match_level < 0 and not practice and load_scoring() == 1
+	stableford = not autoplay and champ == null and match_level < 0 and not practice and party_size <= 1 and load_scoring() == 1
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -253,6 +257,8 @@ func start_round() -> void:
 	hud.show_end(false)
 	if match_level >= 0:
 		_match_setup()
+	if party_size > 1:
+		_party_setup()
 	load_hole()
 
 
@@ -644,6 +650,9 @@ func _enter_aim() -> void:
 	if match_level >= 0 and match_played == 0 and strokes == 0 and not _match_told:
 		_match_told = true
 		hud.toast("Match play", "vs %s (%s)" % [rival_name, String(MATCH_RIVALS[match_level][0]).to_lower()], Hud.TEXT, 3.0)
+	if party_size > 1 and cur_player == 0 and strokes == 0 and _party_told_k != hole_k:
+		_party_told_k = hole_k
+		hud.toast("%s's turn" % players[0]["name"], "Hole %d  ·  %s" % [holes[hole_k] + 1, _party_line(0)], Hud.TEXT, 2.6)
 	_set_state(S.AIM)
 	_block_input(0.2)
 	hud.set_focus(Hud.Focus.FULL)
@@ -1314,6 +1323,100 @@ static func load_swing_level() -> int:
 	return clampi(int(cfg.get_value("play", "swing", 1)), 0, SWING_LEVELS.size() - 1)
 
 
+## Round 50: local multiplayer. 2 to 4 players take turns on one machine:
+## each plays the hole from the tee in turn, then everyone moves on. The
+## HUD names whose turn it is, the scorecard lists everyone, and the end
+## screen ranks the players. Not saved to resume or to the records.
+var party_size := 1
+var players: Array = []          # [{"name", "scores", "stats"}]
+var cur_player := 0
+var _party_told_k := -1
+
+
+func _party_setup() -> void:
+	players.clear()
+	for i in party_size:
+		var sc: Array = []
+		sc.resize(holes.size())
+		players.append({"name": "Player %d" % (i + 1), "scores": sc, "stats": RoundStats.new()})
+	cur_player = 0
+	_party_told_k = -1
+	scores = players[0]["scores"]
+	round_stats = players[0]["stats"]
+
+
+func _party_switch(to: int) -> void:
+	players[cur_player]["scores"] = scores
+	players[cur_player]["stats"] = round_stats
+	cur_player = to
+	scores = players[to]["scores"]
+	round_stats = players[to]["stats"]
+
+
+## The next player tees off on the same hole (no reload: same world).
+func _party_next_tee() -> void:
+	_party_switch(cur_player + 1)
+	strokes = 0
+	var t := layout.tee_pos
+	if tee_level > 0:
+		t = _tee_spot()["pos"]
+	ball_pos = Vector3(t.x, world.terrain.height(t.x, t.y) + BallPhysics.RADIUS, t.y)
+	shot_from = ball_pos
+	ball.plugged = false
+	_mull = {}
+	_replay = {}
+	_hole_shots.clear()
+	_lipped = false
+	hud.intro_card.dismiss()
+	hud.minimap.flight = PackedVector2Array()
+	flight_track = PackedVector2Array([Vector2(ball_pos.x, ball_pos.z)])
+	hud.minimap.ball = Vector2(ball_pos.x, ball_pos.z)
+	hud.minimap.queue_redraw()
+	_set_state(S.RESULT)
+	result_wait = 1e9
+	hud.dip_to(1.0, 0.2)
+	await get_tree().create_timer(0.25).timeout
+	_new_shot()
+	_update_score_label()
+	_enter_aim()
+	cam.snap()
+	hud.dip_to(0.0, 0.35)
+	hud.toast("%s's turn" % players[cur_player]["name"], "Hole %d  ·  %s" % [holes[hole_k] + 1, _party_line(cur_player)], Hud.TEXT, 2.6)
+
+
+func _party_total(i: int) -> Array:
+	var sc: Array = players[i]["scores"] if i != cur_player else scores
+	var strokes_t := 0
+	var to_par := 0
+	var played := 0
+	for k in holes.size():
+		if sc[k] != null:
+			strokes_t += int(sc[k])
+			to_par += int(sc[k]) - int(course["holes"][holes[k]]["p"])
+			played += 1
+	return [strokes_t, to_par, played]
+
+
+func _party_line(i: int) -> String:
+	var t := _party_total(i)
+	return "%s thru %d" % [Hud.to_par_text(int(t[1])), int(t[2])] if int(t[2]) > 0 else "first hole"
+
+
+func _party_results() -> Array:
+	var order: Array = range(players.size())
+	order.sort_custom(func(a, b): return int(_party_total(a)[0]) < int(_party_total(b)[0]))
+	var lines: Array = []
+	var best := int(_party_total(order[0])[0])
+	var tied := order.filter(func(i): return int(_party_total(i)[0]) == best).size() > 1
+	lines.append(("Tie for first at %d" % best) if tied else ("%s wins with %d (%s)" % [players[order[0]]["name"], best, Hud.to_par_text(int(_party_total(order[0])[1]))]))
+	var parts: Array = []
+	for i in order:
+		var t := _party_total(i)
+		parts.append("%s %d (%s)" % [players[i]["name"], int(t[0]), Hud.to_par_text(int(t[1]))])
+	lines.append("  ·  ".join(parts))
+	return lines
+
+
 ## Round 49: Stableford scoring (free play, start menu, saved). Each hole
 ## scores points against par: 1 for a bogey, 2 for par, 3 for a birdie,
 ## 4 for an eagle and so on, nothing for double bogey or worse. Once a hole
@@ -1321,6 +1424,15 @@ static func load_swing_level() -> int:
 ## counts for the career totals but not the course best.
 const SCORING := ["Stroke play", "Stableford"]
 var stableford := false
+
+
+const PLAYER_COUNTS := ["1 player", "2 players", "3 players", "4 players"]
+
+
+static func load_players() -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	return clampi(int(cfg.get_value("play", "players", 0)), 0, PLAYER_COUNTS.size() - 1)
 
 
 static func load_scoring() -> int:
@@ -1914,12 +2026,12 @@ var mulligans := 0
 
 
 func _can_mulligan() -> bool:
-	return champ == null and not _mull.is_empty() and state == S.AIM and int(_mull["hole"]) == hole_k
+	return champ == null and match_level < 0 and not _mull.is_empty() and state == S.AIM and int(_mull["hole"]) == hole_k
 
 
 func _take_mulligan() -> void:
 	if not _can_mulligan():
-		hud.hint("No shot to take again yet" if champ == null else "No mulligans in a championship")
+		hud.hint("No mulligans in a championship" if champ else ("No mulligans in match play" if match_level >= 0 else "No shot to take again yet"))
 		return
 	var m := _mull
 	_mull = {}
@@ -2233,6 +2345,11 @@ func _show_tracker(picked_up: bool) -> void:
 func _next_hole() -> void:
 	_open_scorecard(false)
 	hud.intro_card.dismiss()
+	if party_size > 1:
+		if cur_player + 1 < players.size():
+			_party_next_tee()
+			return
+		_party_switch(0)
 	if hole_k + 1 >= holes.size() or (match_level >= 0 and match_over):
 		if champ:
 			_champ_round_done()
@@ -2253,6 +2370,11 @@ func _round_done() -> void:
 	data["records"] = _record_round(course_i)
 	if stableford:
 		data["records"].push_front("Stableford: %d points" % _points_total())
+	if party_size > 1:
+		var pr := _party_results()
+		data["records"].push_front(pr[1])
+		data["records"].push_front(pr[0])
+		hud.toast(pr[0], "", Hud.GOOD, 4.0)
 	if match_level >= 0:
 		data["records"].push_front(_match_result_text())
 		hud.toast(_match_result_text(), "", Hud.GOOD if match_up > 0 else (Hud.TEXT if match_up == 0 else Hud.ACCENT), 4.0)
@@ -2280,7 +2402,7 @@ func _career_toast_later(head: String, sub: String) -> void:
 
 
 func _records_count() -> bool:
-	return not autoplay and not practice and mulligans == 0 and swing_level != 0 and not (wind_level == 0 and champ == null)
+	return not autoplay and not practice and party_size <= 1 and mulligans == 0 and swing_level != 0 and not (wind_level == 0 and champ == null)
 
 
 func _career_value(key: String) -> int:
@@ -2318,6 +2440,9 @@ func _check_long_putt(ft: int) -> int:
 func _record_round(course_for_best: int) -> Array:
 	if autoplay or _round_recorded:
 		return []
+	if party_size > 1:
+		_round_recorded = true
+		return ["%d-player round, not saved to the records" % party_size]
 	if (tee_level > 0 or stableford) and champ == null and mulligans == 0 and swing_level != 0 and wind_level != 0:
 		# Round 46: from shorter tees the round counts for the career totals
 		# but not for the course best.
@@ -2352,6 +2477,13 @@ func _score_data() -> Dictionary:
 		if scores[i] != null:
 			total += int(scores[i])
 	var d := {"holes": rows, "total": total, "to_par": _to_par(), "title": round_title}
+	if party_size > 1 and not players.is_empty():
+		var others: Array = []
+		for p in players.size():
+			if p != cur_player:
+				others.append({"name": String(players[p]["name"]).to_upper().replace("PLAYER ", "P"), "scores": players[p]["scores"]})
+		d["others"] = others
+		d["me_name"] = String(players[cur_player]["name"]).to_upper().replace("PLAYER ", "P")
 	if stableford:
 		for i in holes.size():
 			if scores[i] != null:
@@ -2394,6 +2526,8 @@ func _update_score_label() -> void:
 		tot = int(champ.player()["total"])
 		played = maxi(played, 1) if tot != 0 else played
 	hud.set_shot(strokes + 1 if state != S.HOLE_DONE else strokes, tot, played)
+	if party_size > 1 and not players.is_empty():
+		hud.score_label.text = "%s  %s" % [String(players[cur_player]["name"]).to_upper(), Hud.to_par_text(int(_party_total(cur_player)[1]))]
 	if match_level >= 0:
 		hud.score_label.text = "MATCH " + _match_status()
 	elif stableford:

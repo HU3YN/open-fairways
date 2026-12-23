@@ -8,6 +8,7 @@ extends Node3D
 ##   --course N           0, 1, 2 or 3 (Halcyon Bluffs, Cedar Hollow, Sunstone Canyon, Ironwood Ridge)
 ##   --holes M            0 = 18 holes, 1 = front 9, 2 = back 9
 ##   --match R            match play against rival R (0 weekend golfer, 1 club champion, 2 tour pro; round 47)
+##   --players N          free play for N players taking turns (1 to 4; round 50)
 ##   --practice           practice mode on the course (no score; round 43)
 ##   --championship N     play championship N instead of free play (skips the menu):
 ##                        0 Founders Invitational, 1 Summit Championship,
@@ -167,12 +168,15 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
 	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
 	_save_settings(c, m, q, l)
-	SavedRound.clear("play")     # a new round replaces the one in progress
+	var party := clampi(int(opts.get("players", Game.load_players() + 1)), 1, Game.PLAYER_COUNTS.size())
+	if party == 1:
+		SavedRound.clear("play")     # a new round replaces the one in progress (round 50: a multiplayer round isn't saved, so it keeps it)
 	if menu:
 		menu.queue_free()
 		menu = null
 	game = Game.new()
 	game.setup(c, m, q, l)
+	game.party_size = party
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
