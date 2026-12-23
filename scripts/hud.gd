@@ -1233,11 +1233,14 @@ class ScorecardView extends Control:
 	const RH := 42.0
 	const LW := 100.0
 
+	func _nrows() -> int:
+		return 6 if data.has("rival_name") else 4     # round 48: match play adds the rival and the match
+
 	func update_size() -> void:
 		var holes: Array = data.get("holes", [])
 		var halves := 2 if holes.size() > 9 else 1
 		var per := mini(holes.size(), 9)
-		custom_minimum_size = Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * 4 * halves + (12.0 if halves == 2 else 0.0))
+		custom_minimum_size = Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * _nrows() * halves + (12.0 if halves == 2 else 0.0))
 		size = custom_minimum_size
 
 	func _draw() -> void:
@@ -1247,14 +1250,17 @@ class ScorecardView extends Control:
 		var halves := 2 if holes.size() > 9 else 1
 		for half in halves:
 			var part := holes.slice(half * 9, half * 9 + 9)
-			var y0 := half * (RH * 4 + 12.0)
+			var y0 := half * (RH * _nrows() + 12.0)
 			_draw_half(part, y0, "OUT" if half == 0 else "IN", halves == 2 and half == 1, holes)
 
 	func _draw_half(part: Array, y0: float, sum_name: String, with_total: bool, all: Array) -> void:
 		var f: Font = hud.f_cond_semi
 		var fb: Font = hud.f_cond
 		var rows := ["HOLE", "YDS", "PAR", "SCORE"]
-		for r in 4:
+		if data.has("rival_name"):
+			rows.append(String(data["rival_name"]).substr(0, 9))
+			rows.append("MATCH")
+		for r in rows.size():
 			var y := y0 + r * RH
 			if r % 2 == 0:
 				draw_rect(Rect2(0, y, LW + (part.size() + 1 + (1 if with_total else 0)) * CW, RH), Color(1, 1, 1, 0.04))
@@ -1293,11 +1299,31 @@ class ScorecardView extends Control:
 				all_played = false
 				if hd.get("current", false):
 					draw_rect(Rect2(x + 4, y0 + RH * 3 + 6, CW - 8, RH - 12), Color(Hud.ACCENT, 0.25))
+			if data.has("rival_name"):
+				var rv = hd.get("rival", null)
+				if rv != null:
+					_text(str(rv), Vector2(x, y0 + RH * 4), CW, f, 23, Hud.DIM)
+				var ms: String = hd.get("match", "")
+				if ms != "":
+					var mcol := Hud.GOOD if ms.ends_with("UP") else (Hud.BAD if ms.ends_with("DN") else Hud.TEXT)
+					_text(ms, Vector2(x, y0 + RH * 5), CW, f, 17, mcol)
 		var sx := LW + part.size() * CW
 		_text(sum_name, Vector2(sx, y0), CW, fb, 20, Hud.ACCENT)
 		_text(str(sum_y), Vector2(sx, y0 + RH), CW, f, 19, Hud.DIM)
 		_text(str(sum_p), Vector2(sx, y0 + RH * 2), CW, f, 23, Hud.TEXT)
 		_text(str(sum_s) if sum_s > 0 else "-", Vector2(sx, y0 + RH * 3), CW, fb, 25, Hud.TEXT)
+		if data.has("rival_name"):
+			var sum_r := 0
+			for hd in part:
+				if hd.get("rival", null) != null:
+					sum_r += int(hd["rival"])
+			_text(str(sum_r) if sum_r > 0 else "-", Vector2(sx, y0 + RH * 4), CW, f, 23, Hud.DIM)
+			if with_total:
+				var tr := 0
+				for hd in all:
+					if hd.get("rival", null) != null:
+						tr += int(hd["rival"])
+				_text(str(tr) if tr > 0 else "-", Vector2(sx + CW, y0 + RH * 4), CW, f, 23, Hud.DIM)
 		if with_total:
 			var tx := sx + CW
 			var ty := 0

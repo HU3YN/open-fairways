@@ -48,6 +48,11 @@ func _run(main: Node, saved_before: Dictionary) -> void:
 			if up != game.match_up or not game.hud.score_label.text.begins_with("MATCH"):
 				consistent = false
 	_check(game.state == Game.S.ROUND_DONE, "the match finished")
+	var sd: Dictionary = game._score_data()
+	var rows_ok: bool = sd.has("rival_name")
+	for i in game.match_played:
+		rows_ok = rows_ok and sd["holes"][i].get("rival", null) != null and String(sd["holes"][i].get("match", "")) != ""
+	_check(rows_ok, "scorecard has the rival's score and the match score for every hole played (%s)" % sd.get("rival_name", "none"))
 	_check(consistent, "match score follows each hole (%d) and the HUD shows it" % game.match_up)
 	var left: int = game.holes.size() - game.match_played
 	_check(game.match_over and (absi(game.match_up) > left or left == 0), "stopped when decided: %s after %d holes" % [game._match_result_text(), game.match_played])
