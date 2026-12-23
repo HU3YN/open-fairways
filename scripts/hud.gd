@@ -48,6 +48,7 @@ var book_panel: PanelContainer
 var book_grid: GridContainer
 var book_sub: Label
 var mulligan_btn: Button
+var rumble_btn: Button
 var loading: ColorRect
 var loading_title: Label
 var loading_sub: Label
@@ -561,9 +562,15 @@ func _build_pause() -> void:
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
 	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
+	rumble_btn = button("Rumble: on", "rumble", pause_box)     # round 38: controller rumble
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
 	pause_panel.visible = false
+
+
+func set_rumble_label(on: bool) -> void:
+	if rumble_btn:
+		rumble_btn.text = "RUMBLE: ON" if on else "RUMBLE: OFF"
 
 
 func _build_end() -> void:
