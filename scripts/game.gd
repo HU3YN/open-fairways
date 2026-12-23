@@ -674,6 +674,7 @@ func _aim_update(dt: float) -> void:
 		_toggle_tips()
 	if champ == null and Input.is_action_just_pressed("mulligan"):
 		_take_mulligan()
+	_update_book()
 	if Input.is_action_just_pressed("gimme"):
 		if _can_gimme():
 			_take_gimme()
@@ -1124,6 +1125,33 @@ func _on_ball_stopped() -> void:
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
 	if autoplay and not human_pace:
 		result_wait = 0.4
+
+
+## Round 31: the yardage book (hold V while aiming). Worked out once each
+## time it opens: every club except the putter at full power, from this
+## ball with this lie, slope and wind, along the current aim.
+var _book_open := false
+
+
+func _update_book() -> void:
+	var want := state == S.AIM and club != Clubs.PUTTER and Input.is_action_pressed("yardages") and not help_open and not scorecard_open
+	if want == _book_open:
+		return
+	_book_open = want
+	if not want:
+		hud.show_book(false)
+		return
+	var rows: Array = []
+	var pin_yd := _dist_to_pin() * ShotMaker.YD
+	for i in Clubs.count():
+		var c := Clubs.get_club(i)
+		if c["kind"] == "putter":
+			continue
+		var land := _carry_with_wind(i, 1.0, aim_dir)
+		var carry := Vector2(land.x - ball_pos.x, land.z - ball_pos.z).length() * ShotMaker.YD
+		rows.append([c["name"], roundi(carry), roundi(carry - pin_yd), i == club])
+	var sub := "%d yds to the pin  ·  full swing, this lie and wind" % roundi(pin_yd)
+	hud.show_book(true, rows, sub)
 
 
 ## Round 28: gimmes (free play only). A putt inside 2 feet can be tapped
