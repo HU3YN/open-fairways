@@ -8,7 +8,7 @@ extends Camera3D
 ##   ORBIT   - slow circle used behind the start menu
 ##   REPLAY  - round 26: fixed broadcast-style cameras for a shot replay
 
-enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY }
+enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY, LIE }
 
 var mode := Mode.AIM
 var terrain: Terrain
@@ -247,6 +247,8 @@ func _process(dt: float) -> void:
 	# one going into water).
 	if terrain != null and mode != Mode.ORBIT:
 		var gmin := terrain.height(target_pos.x, target_pos.z) + (0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.6)
+		if mode == Mode.LIE:
+			gmin = terrain.height(target_pos.x, target_pos.z) + 0.12     # round 55: down at the ball
 		target_pos.y = maxf(target_pos.y, gmin)
 		if water_y > -1e5:
 			target_pos.y = maxf(target_pos.y, water_y + 1.6)
@@ -341,6 +343,8 @@ func _keep_above_ground() -> void:
 		return
 	var g := terrain.height(global_position.x, global_position.z)
 	var min_h := 0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.2
+	if mode == Mode.LIE:
+		min_h = 0.12
 	if global_position.y < g + min_h:
 		global_position.y = g + min_h
 		_pos_vel.y = maxf(_pos_vel.y, 0.0)
@@ -370,6 +374,13 @@ func _update_targets(dt: float) -> void:
 			follow_speed = 3.0
 			target_pos = landing - d3 * 22.0 + Vector3.UP * 14.0
 			target_look = landing
+		Mode.LIE:
+			# Round 55: down at the ball from the side away from the golfer,
+			# low enough to see how it's sitting.
+			follow_speed = 4.0
+			var rl := Vector3(-d3.z, 0.0, d3.x)
+			target_pos = ball + rl * 0.95 + d3 * 0.25 + Vector3.UP * 0.16
+			target_look = ball - rl * 0.15 + Vector3.UP * 0.03
 		Mode.FLIGHT:
 			flight_t += dt
 			var hv := Vector3(ball_vel.x, 0.0, ball_vel.z)

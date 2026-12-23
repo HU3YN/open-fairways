@@ -505,7 +505,7 @@ func _build_help() -> void:
 		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
 		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
 		["Shot type", "F  (normal, low punch, or a high flop with the wedges)", "Right stick up"],
-		["Landing view", "C", "Y"],
+		["Landing view", "C (press again for a close look at the ball)", "Y"],
 		["Caddie tips", "T  (free play)", "Right stick click"],
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Replay", "R  (the last shot, also after holing out)", "B"],
