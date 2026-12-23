@@ -909,11 +909,14 @@ func _on_impact() -> void:
 	round_stats.shot_start(hole_k, layout.par, strokes, shot_dist0, lie, lie == HoleLayout.Surf.TEE)
 	hud.intro_card.dismiss()
 	hud.hide_shot_stats()
+	if bcast:
+		bcast.hide_booth()
 	_caddy_token += 1
 	_show_caddy("")
 	_lipped = false
 	if champ:
 		bcast.hide_lower_third()
+		bcast.hide_booth()
 		if strokes == 1 and lie == HoleLayout.Surf.TEE:
 			_react("tee_off")
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
@@ -1110,6 +1113,7 @@ func _on_ball_stopped() -> void:
 	_update_score_label()
 	if champ:
 		_react(_shot_reaction())
+		_say(_booth_line())
 	if strokes >= MAX_STROKES:
 		hud.toast("Picked up", "Maximum of %d strokes on a hole." % MAX_STROKES, Hud.DIM, 2.6)
 		_hole_finished(true)
@@ -1469,6 +1473,7 @@ func _hole_finished(picked_up: bool) -> void:
 		if champ:
 			# The crowd and caddy cheer (their scripts play the crowd sound).
 			_react("holed")
+			_say(_booth_holed(diff))
 			_react("eagle" if diff <= -2 else ("birdie" if diff == -1 else ("par" if diff == 0 else "bogey")))
 		if diff < 0:
 			sfx.play("clap", -6)
@@ -1935,6 +1940,79 @@ func _shot_reaction() -> String:
 		return "good" if s == HoleLayout.Surf.GREEN or d < 6.0 else ""
 	if s == HoleLayout.Surf.SAND:
 		return "miss"
+	return ""
+
+
+## Round 30: the commentary booth's line for the shot that just stopped
+## (championships). Empty when there is nothing worth saying.
+var booth := Commentary.new()
+
+
+func _say(text: String) -> void:
+	if text == "" or bcast == null:
+		return
+	bcast.show_booth(text)
+	if autoplay:
+		print("BOOTH: ", text)
+
+
+func _booth_line() -> String:
+	if pending_result == "water":
+		return booth.line("water")
+	if pending_result == "oob":
+		return booth.line("oob")
+	var s := ball.surface_at(ball_pos)
+	var d := _dist_to_pin()
+	var ft := roundi(d * 3.281)
+	if club == Clubs.PUTTER:
+		if _lipped and d < 1.0:
+			return booth.line("lip_out")
+		if d < 0.9 and shot_dist0 > 9.0:
+			return booth.line("lag_good")
+		if shot_dist0 < 2.0 and d > 0.15:
+			return booth.line("putt_short_miss")
+		return ""
+	if strokes == 1 and layout.par >= 4:
+		var total_yd := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length() * ShotMaker.YD
+		if s == HoleLayout.Surf.FAIRWAY:
+			return booth.line("drive_great" if total_yd >= 285.0 else "drive_good")
+		if s == HoleLayout.Surf.SAND or s == HoleLayout.Surf.WASTE:
+			return booth.line("tee_sand")
+		if s == HoleLayout.Surf.ROUGH:
+			return booth.line("tee_rough")
+		return ""
+	if s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
+		if _lipped and d < 1.0:
+			return booth.line("lip_out")
+		if d < 3.0:
+			return booth.line("approach_close", {"ft": ft})
+		if s == HoleLayout.Surf.GREEN and shot_dist0 > 60.0:
+			return booth.line("approach_green")
+		return ""
+	if s == HoleLayout.Surf.SAND and shot_dist0 < 120.0:
+		return booth.line("approach_sand")
+	return ""
+
+
+## The booth's line when the ball drops: an ace, a chip-in or a long putt
+## first, otherwise the score on the hole.
+func _booth_holed(diff: int) -> String:
+	if strokes == 1:
+		return booth.line("ace")
+	if club != Clubs.PUTTER and shot_dist0 > 3.0:
+		return booth.line("chip_in")
+	if club == Clubs.PUTTER and shot_dist0 > 9.0:
+		return booth.line("long_putt", {"ft": roundi(shot_dist0 * 3.281)})
+	if diff <= -2:
+		return booth.line("eagle")
+	if diff == -1:
+		return booth.line("birdie")
+	if diff == 0 and shot_dist0 > 1.5:
+		return booth.line("par_save")
+	if diff == 1:
+		return booth.line("bogey")
+	if diff >= 2:
+		return booth.line("worse")
 	return ""
 
 

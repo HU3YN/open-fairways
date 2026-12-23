@@ -7,6 +7,7 @@ extends Control
 ##   - a lower-third caption on each tee: hole, par, yards, event and round
 ##   - a news ticker at the top with birdies, bogeys and lead changes
 ##   - the caddy's line for the current shot
+##   - round 30: a caption from the commentary booth after each shot
 ## Everything is drawn in code. game.gd feeds it; it never touches the game.
 
 var hud: Hud
@@ -21,6 +22,10 @@ var ticker: Ticker
 var caddy_panel: PanelContainer
 var caddy_label: Label
 var event_name := ""
+var booth: PanelContainer
+var booth_label: Label
+var booth_t := 0.0
+const BOOTH_TIME := 3.6
 
 
 func setup(p_hud: Hud, p_event_name: String) -> void:
@@ -76,6 +81,25 @@ func setup(p_hud: Hud, p_event_name: String) -> void:
 	caddy_label.custom_minimum_size = Vector2(470, 0)
 	h.add_child(caddy_label)
 	caddy_panel.visible = false
+	# Round 30: the commentary caption, bottom centre above the hint line.
+	booth = hud.panel(Color(0.04, 0.05, 0.055, 0.88), 6, 12)
+	booth.anchor_left = 0.5
+	booth.anchor_right = 0.5
+	booth.anchor_top = 1.0
+	booth.anchor_bottom = 1.0
+	booth.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	booth.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	booth.offset_bottom = -64
+	booth.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(booth)
+	var bh := HBoxContainer.new()
+	bh.add_theme_constant_override("separation", 12)
+	booth.add_child(bh)
+	bh.add_child(hud.label("BOOTH", hud.f_cond, 20, Hud.ACCENT))
+	booth_label = hud.label("", hud.f_med, 22, Hud.TEXT)
+	bh.add_child(booth_label)
+	booth.modulate.a = 0.0
+	booth.visible = false
 	# Round 8: the leaderboard, ticker and caddy line fade away while you
 	# swing and while the ball is in the air (see Hud.set_focus).
 	for it in [board, ticker, caddy_panel]:
@@ -100,6 +124,11 @@ func _process(dt: float) -> void:
 		if mover_t <= 0.0:
 			board.player_arrow = 0
 			board.queue_redraw()
+	if booth_t > 0.0:
+		booth_t -= dt
+		booth.modulate.a = clampf(minf(booth_t, BOOTH_TIME - booth_t) / 0.3, 0.0, 1.0)
+		if booth_t <= 0.0:
+			booth.visible = false
 	if lower_t > 0.0:
 		lower_t -= dt
 		var a := clampf(minf(lower_t, 7.0 - lower_t) / 0.45, 0.0, 1.0)
@@ -163,6 +192,21 @@ func push_news(items: Array) -> void:
 	# Only fresh news: drop the oldest if the ticker falls behind.
 	while ticker.queue.size() > 4:
 		ticker.queue.pop_front()
+
+
+## Round 30: a line from the commentary booth, shown for a few seconds.
+func show_booth(text: String) -> void:
+	if text == "":
+		return
+	booth_label.text = "\u201c%s\u201d" % text
+	booth.visible = true
+	booth_t = BOOTH_TIME
+	booth.reset_size()
+
+
+func hide_booth() -> void:
+	if booth_t > 0.3:
+		booth_t = 0.3
 
 
 func set_caddy(text: String) -> void:
