@@ -30,6 +30,7 @@ var champ_length := 0
 var champ_level := 1
 var swing := 1                # round 32: swing setting, see Game.SWING_LEVELS
 var wind := 1                 # round 36: free play wind, see Game.WIND_LEVELS
+var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
@@ -60,6 +61,7 @@ var sfx: Sfx
 func _ready() -> void:
 	swing = Game.load_swing_level()
 	wind = Game.load_wind_level()
+	tees = Game.load_tee_level()
 	sfx = Sfx.new()
 	add_child(sfx)
 	hud = Hud.new()
@@ -100,10 +102,10 @@ func _build_ui() -> void:
 	v.anchor_top = 0.5
 	v.anchor_bottom = 0.5
 	v.offset_left = 110
-	v.offset_top = -450
+	v.offset_top = -470
 	v.offset_right = 860
 	v.offset_bottom = 400
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 6)
 	ui.add_child(v)
 
 	var kicker := hud.label("A GOLF GAME", hud.f_cond_semi, 24, Hud.ACCENT)
@@ -137,12 +139,12 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
 		r.caption = spec[0]
-		r.custom_minimum_size = Vector2(580, 54)
+		r.custom_minimum_size = Vector2(580, 44)     # round 46: 44 (was 54) so nine rows fit with records and a saved round showing
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
@@ -196,7 +198,7 @@ func _build_ui() -> void:
 ## Only the rows that belong to the current page are shown; up/down skips the rest.
 func _row_visible(key: String) -> bool:
 	match key:
-		"course", "wind":
+		"course", "wind", "tees":
 			return menu_mode == 0 or menu_mode == 2
 		"mode":
 			return menu_mode == 0
@@ -317,6 +319,8 @@ func value_text(key: String) -> String:
 			return Game.SWING_LEVELS[swing]
 		"wind":
 			return Game.WIND_LEVELS[wind]
+		"tees":
+			return ["Back (blue)", "Middle (white)", "Forward (red)"][tees]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -337,6 +341,12 @@ func change(key: String, step: int) -> void:
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+		"tees":
+			tees = (tees + step + Game.TEE_LEVELS.size()) % Game.TEE_LEVELS.size()
+			var tcfg := ConfigFile.new()
+			tcfg.load(Championship.SETTINGS)
+			tcfg.set_value("play", "tees", tees)
+			tcfg.save(Championship.SETTINGS)
 		"wind":
 			wind = (wind + step + Game.WIND_LEVELS.size()) % Game.WIND_LEVELS.size()
 			var wcfg := ConfigFile.new()

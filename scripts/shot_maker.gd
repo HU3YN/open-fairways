@@ -94,8 +94,10 @@ static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy
 		side -= rad_to_deg(above) * 90.0 * (0.45 + 0.55 * p)
 		dir_deg -= rad_to_deg(above) * 0.2
 	if stype == ShotType.PUNCH:
-		launch *= 0.6
-		spin *= 0.5
+		launch *= 0.68
+		# Round 46: keep enough spin for the ball to hold its flight, also
+		# from the rough (where the lie has already taken most of it).
+		spin = maxf(spin * 0.5, float(c["spin"]) * 0.55 * (0.5 + 0.5 * p))
 		speed *= 0.95
 		side *= 0.75        # a shorter, firmer swing curves less
 	elif stype == ShotType.FLOP:

@@ -415,7 +415,7 @@ func _run(main: Node) -> void:
 			await _key(KEY_F)
 		await _wait(2.5)
 		var ct: String = game.hud.caddie_label.text
-		_check(ct.contains("Punch") or ct.contains("Branches") or ct.contains("No room"), "caddie names the punch: %s" % ct)
+		_check(ct.to_lower().contains("punch") or ct.contains("No room"), "caddie names the punch: %s" % ct)
 		var ev := InputEventKey.new()
 		ev.physical_keycode = KEY_V
 		ev.pressed = true
@@ -449,5 +449,31 @@ func _run(main: Node) -> void:
 	_check(not game._records_count(), "not in a round with a mulligan")
 	game.mulligans = mull_was
 	game._career = {}
+	# 18. Round 46: middle and forward tees, on every hole of this course.
+	var keep_lay = game.layout
+	var keep_lv: int = game.tee_level
+	var shorter := [0, 0, 0]
+	var on_tee := 0
+	var nholes := 0
+	for hh in 18:
+		var lay18 := HoleLayout.new(game.course_i, hh)
+		var w18 := HoleWorld.create_physics_only(lay18)
+		game.layout = lay18
+		var ys := []
+		for lv in 3:
+			game.tee_level = lv
+			var ts: Dictionary = game._tee_spot()
+			ys.append(int(ts["yards"]))
+			var tp: Vector2 = ts["pos"]
+			if lv > 0 and lay18.surface_at(tp, w18.terrain.height(tp.x, tp.y)) == HoleLayout.Surf.TEE:
+				on_tee += 1
+		nholes += 1
+		if ys[1] < ys[0]:
+			shorter[1] += 1
+		if ys[2] < ys[1]:
+			shorter[2] += 1
+	game.layout = keep_lay
+	game.tee_level = keep_lv
+	_check(shorter[1] >= 15 and shorter[2] >= 12 and on_tee == 36, "middle tees shorter on %d of %d holes, forward shorter again on %d; all %d spots on a tee" % [shorter[1], nholes, shorter[2], on_tee])
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
