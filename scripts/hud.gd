@@ -856,10 +856,12 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 	if on:
 		var total: int = data.get("total", 0)
 		var to_par: int = data.get("to_par", 0)
-		end_title.text = "ROUND COMPLETE"
+		end_title.text = "ROUND COMPLETE" if not data.has("challenge_lines") else "CHALLENGE COMPLETE"
 		end_sub.text = "%s  ·  %d strokes  ·  %s" % [data.get("title", ""), total, to_par_text(to_par)]
 		if data.has("others"):
 			end_sub.text = String(data.get("title", ""))     # round 50: each player's total is on the next lines
+		if data.has("challenge_lines"):
+			end_sub.text = String(data.get("title", "")) + "\n" + "\n".join(data["challenge_lines"])
 		# Round 20: new personal records, one to a line.
 		var news: Array = data.get("records", [])
 		if not news.is_empty():
@@ -867,6 +869,7 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 		end_card.data = data
 		end_card.update_size()
 		end_card.queue_redraw()
+		(end_card.get_parent() as Control).visible = not data.has("challenge_lines")   # round 53: no card for a challenge
 		end_stats.show_stats(data.get("stats", {}))
 		end_stats_panel.visible = end_stats.visible
 		(end_buttons.get_child(0) as Button).grab_focus()

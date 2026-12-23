@@ -11,6 +11,7 @@ extends Node3D
 
 signal play(course: int, mode: int, quality: int, light: int)
 signal practice(course: int, quality: int, light: int)     # round 43
+signal challenge(course: int, quality: int, light: int, kind: int)   # round 53
 signal match_play(course: int, mode: int, quality: int, light: int, rival: int)   # round 47
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 signal resume(kind: String, quality: int)   # round 23: carry on the saved round
@@ -19,7 +20,7 @@ const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship", "Practice", "Match play"]
+const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges"]
 
 var course_i := 0
 var mode := 0
@@ -35,6 +36,7 @@ var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
 var rival := 1                # round 47: match play rival, see Game.MATCH_RIVALS
 var scoring := 0              # round 49: stroke play or Stableford (free play)
 var players := 0              # round 50: 1 to 4 players taking turns (free play)
+var ch_kind := 0              # round 53: which challenge
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
@@ -145,7 +147,7 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
@@ -205,11 +207,13 @@ func _build_ui() -> void:
 func _row_visible(key: String) -> bool:
 	match key:
 		"course", "wind", "tees":
-			return menu_mode == 0 or menu_mode == 2 or menu_mode == 3
+			return menu_mode == 0 or menu_mode >= 2
 		"mode":
 			return menu_mode == 0 or menu_mode == 3
 		"rival":
 			return menu_mode == 3
+		"ch_kind":
+			return menu_mode == 4
 		"players":
 			return menu_mode == 0
 		"scoring":
@@ -276,6 +280,17 @@ func _refresh() -> void:
 		par += int(hs[i]["p"])
 		yds += int(hs[i]["y"])
 	course_info.text = ("PAR %d  ·  %s YARDS  ·  %s" % [par, _thousands(yds), MODES[mode]]).to_upper()
+	if menu_mode == 4:
+		# Round 53: the challenge's hole and your best there.
+		var hk := Game.challenge_hole(c, ch_kind)
+		course_info.text = ("Hole %d  ·  %s  ·  par %d  ·  %d yards" % [hk + 1, hs[hk]["n"], int(hs[hk]["p"]), int(hs[hk]["y"])]).to_upper()
+		var cb := Records.challenge_best(ch_kind, course_i)
+		detail.visible = true
+		detail.text = ("Five balls from the tee. The closest to the pin counts; a ball has to finish on the green or the fringe." if ch_kind == 0 else "Five drives. The longest counts; a drive has to finish in the fairway or the first cut.") + ("  Your best here: %s." % Records.challenge_text(ch_kind, cb) if cb >= 0 else "")
+		records_label.visible = false
+		for r in rows:
+			r.queue_redraw()
+		return
 	var lines: Array = []
 	var cl: String = Records.course_line(_records, course_i)
 	if cl != "":
@@ -335,6 +350,8 @@ func value_text(key: String) -> String:
 			return ["Back (blue)", "Middle (white)", "Forward (red)"][tees]
 		"rival":
 			return Game.MATCH_RIVALS[rival][0]
+		"ch_kind":
+			return Game.CHALLENGES[ch_kind]
 		"scoring":
 			return Game.SCORING[scoring]
 		"players":
@@ -361,6 +378,8 @@ func change(key: String, step: int) -> void:
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
 		"rival":
 			rival = (rival + step + Game.MATCH_RIVALS.size()) % Game.MATCH_RIVALS.size()
+		"ch_kind":
+			ch_kind = (ch_kind + step + Game.CHALLENGES.size()) % Game.CHALLENGES.size()
 		"players":
 			players = (players + step + Game.PLAYER_COUNTS.size()) % Game.PLAYER_COUNTS.size()
 			var pcfg := ConfigFile.new()
@@ -422,6 +441,8 @@ func _on_action(id: String) -> void:
 			practice.emit(course_i, quality, light)
 		elif menu_mode == 3:
 			match_play.emit(course_i, mode, quality, light, rival)
+		elif menu_mode == 4:
+			challenge.emit(course_i, quality, light, ch_kind)
 		else:
 			play.emit(course_i, mode, quality, light)
 	elif id == "resume":
