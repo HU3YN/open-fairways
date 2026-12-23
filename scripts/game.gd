@@ -686,6 +686,9 @@ func _aim_update(dt: float) -> void:
 		if _can_gimme():
 			_take_gimme()
 			return
+	if Input.is_action_just_pressed("unplayable"):
+		_take_unplayable()
+		return
 		hud.hint("Gimmes are for putts inside 2 feet in free play")
 	if Input.is_action_just_pressed("replay"):
 		if _replay_ready():
@@ -1275,6 +1278,116 @@ func _update_book() -> void:
 ## Round 28: gimmes (free play only). A putt inside 2 feet can be tapped
 ## in with G for one stroke, as friends do. It counts as a holed putt.
 const GIMME_M := 0.61
+
+
+## Round 39: unplayable lie. U (or the pause menu) while lining up a shot
+## takes a one-stroke penalty and drops the ball within two club lengths,
+## no nearer the hole, on the best open spot: clear of trees and water,
+## level ground, and the kindest grass in reach (a ball in a bunker stays
+## in the bunker). Handy under a tree, in a bush or on a pond bank. Not on
+## the tee or the green.
+const UNPLAYABLE_R := 2.3
+
+
+func _can_unplayable() -> bool:
+	return state == S.AIM and not autoplay and lie != HoleLayout.Surf.GREEN and lie != HoleLayout.Surf.TEE and strokes > 0
+
+
+func _unplayable_spot() -> Vector3:
+	var from := Vector2(ball_pos.x, ball_pos.z)
+	var d0 := _dist_to_pin()
+	var in_sand := lie == HoleLayout.Surf.SAND
+	var rank := {HoleLayout.Surf.FAIRWAY: 0.0, HoleLayout.Surf.COLLECTION: 0.0, HoleLayout.Surf.FRINGE: 0.2,
+		HoleLayout.Surf.FIRST_CUT: 0.4, HoleLayout.Surf.ROUGH: 1.0, HoleLayout.Surf.WASTE: 1.6, HoleLayout.Surf.SAND: 3.0}
+	var best := Vector3.INF
+	var best_score := INF
+	for ring in [0.8, 1.3, 1.8, UNPLAYABLE_R]:
+		for k in 20:
+			var q: Vector2 = from + Vector2.from_angle(TAU * k / 20.0) * float(ring)
+			if (q - layout.pin).length() < d0 - 0.01:
+				continue
+			var h := world.terrain.height(q.x, q.y)
+			var s := layout.surface_at(q, h)
+			if s == HoleLayout.Surf.WATER or s == HoleLayout.Surf.OOB or s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.TEE:
+				continue
+			if in_sand != (s == HoleLayout.Surf.SAND):
+				continue
+			if layout.pond_sdf(q) < 1.2 or (layout.has_sea and layout.sea_sdf(q) > -3.0):
+				continue
+			if world.terrain.normal(q.x, q.y).y < 0.9:
+				continue
+			var sc: float = _drop_score(q, s, rank) + float(ring) * 0.05
+			if sc < best_score:
+				best_score = sc
+				best = Vector3(q.x, h + BallPhysics.RADIUS, q.y)
+	return best
+
+
+## Lower is better: the grass, room for the golfer and a swing, and an open
+## line toward the hole.
+func _drop_score(q: Vector2, s: int, rank: Dictionary) -> float:
+	var h := world.terrain.height(q.x, q.y)
+	var sc: float = rank.get(s, 1.0)
+	for y in [0.3, 1.0, 1.8, 2.6]:
+		if not world.tree_hit(Vector3(q.x, h + float(y), q.y)).is_empty():
+			sc += 2.0
+	var to_pin := (layout.pin - q).normalized()
+	var stance := q - to_pin.orthogonal() * 0.75
+	for y in [0.5, 1.6]:
+		if not world.tree_hit(Vector3(stance.x, world.terrain.height(stance.x, stance.y) + float(y), stance.y)).is_empty():
+			sc += 1.5
+	if layout.pond_sdf(stance) < 0.4:
+		sc += 2.0
+	# Room for the backswing behind the ball.
+	for b in [0.5, 1.0]:
+		var bp: Vector2 = q - to_pin * float(b)
+		var bh := world.terrain.height(bp.x, bp.y)
+		for y in [0.6, 1.3]:
+			if not world.tree_hit(Vector3(bp.x, bh + float(y), bp.y)).is_empty():
+				sc += 1.0
+	for t in [2.0, 4.0, 6.0, 9.0]:
+		var p: Vector2 = q + to_pin * float(t)
+		if not world.tree_hit(Vector3(p.x, world.terrain.height(p.x, p.y) + 1.0 + float(t) * 0.25, p.y)).is_empty():
+			sc += 0.5
+	return sc
+
+
+func _take_unplayable() -> void:
+	if not _can_unplayable():
+		if state == S.AIM and not autoplay:
+			hud.hint("Unplayable is for a lie off the tee and off the green")
+		return
+	var spot := _unplayable_spot()
+	if spot == Vector3.INF:
+		hud.hint("No spot to drop within two club lengths. Play it as it lies.")
+		return
+	var from := ball_pos
+	strokes += 1
+	if not round_stats.shots.is_empty() and int(round_stats.shots[-1]["hole"]) == hole_k:
+		round_stats.shots[-1]["pen"] = int(round_stats.shots[-1]["pen"]) + 1
+	var moved := Vector2(spot.x - from.x, spot.z - from.z).length()
+	_hole_shots.append({"n": strokes, "club": "Unplayable", "club_short": "--",
+		"track": PackedVector2Array([Vector2(from.x, from.z), Vector2(spot.x, spot.z)]),
+		"dist": "%d ft" % maxi(1, roundi(moved * 3.281)), "res": "One-stroke drop", "pen": 1, "hole": hole_k})
+	_mull = {}
+	_replay = {}
+	_set_state(S.RESULT)
+	result_wait = 1e9
+	hud.dip_to(1.0, 0.18)
+	await get_tree().create_timer(0.2).timeout
+	ball_pos = spot
+	ball.plugged = false
+	_new_shot()
+	flight_track = PackedVector2Array([Vector2(ball_pos.x, ball_pos.z)])
+	hud.minimap.flight = flight_track
+	hud.minimap.ball = Vector2(ball_pos.x, ball_pos.z)
+	hud.minimap.queue_redraw()
+	_update_score_label()
+	_enter_aim()
+	cam.snap()
+	hud.dip_to(0.0, 0.3)
+	hud.toast("Unplayable lie", "One-stroke penalty. Dropped %d ft away, no nearer the hole." % maxi(1, roundi(moved * 3.281)), Hud.BAD, 2.6)
+	sfx.play("land_grass", -16)
 
 
 func _can_gimme() -> bool:
@@ -1950,6 +2063,9 @@ func _on_menu(id: String) -> void:
 		"mulligan":
 			_set_paused(false)
 			_take_mulligan()
+		"unplayable":
+			_set_paused(false)
+			_take_unplayable()
 		"rumble":
 			rumble_on = not rumble_on
 			save_rumble(rumble_on)

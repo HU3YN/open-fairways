@@ -500,6 +500,7 @@ func _build_help() -> void:
 		["Replay", "R  (the last shot, also after holing out)", "B"],
 		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
 		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", ""],
+		["Unplayable", "U  (one-stroke drop, no nearer the hole)", "Pause menu"],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -562,6 +563,7 @@ func _build_pause() -> void:
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
 	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
+	button("Unplayable lie", "unplayable", pause_box)           # round 39
 	rumble_btn = button("Rumble: on", "rumble", pause_box)     # round 38: controller rumble
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
