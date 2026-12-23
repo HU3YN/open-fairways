@@ -44,6 +44,9 @@ var toast_sub: Label
 var toast_t := 0.0
 var hint_label: Label
 var replay_badge: Label
+var book_panel: PanelContainer
+var book_grid: GridContainer
+var book_sub: Label
 var mulligan_btn: Button
 var loading: ColorRect
 var loading_title: Label
@@ -107,6 +110,7 @@ func _ready() -> void:
 	_build_shot_strip()
 	_build_intro_card()
 	_build_help()
+	_build_book()
 	_build_scorecard()
 	_build_pause()
 	_build_end()
@@ -407,6 +411,61 @@ func show_replay(on: bool) -> void:
 		replay_badge.modulate.a = 1.0
 
 
+## Round 31: the yardage book. While V is held during aim, a card lists
+## each club's full-swing carry from the current lie in the current wind,
+## how far that is past (+) or short of (-) the pin, and the club in hand.
+func _build_book() -> void:
+	book_panel = panel(Color(0.05, 0.06, 0.065, 0.92), 8, 22, true)
+	# In the middle of the screen: it only shows while V is held.
+	book_panel.anchor_left = 0.5
+	book_panel.anchor_right = 0.5
+	book_panel.anchor_top = 0.5
+	book_panel.anchor_bottom = 0.5
+	book_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	book_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	book_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	play_ui.add_child(book_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	book_panel.add_child(v)
+	v.add_child(label("YARDAGE BOOK", f_cond, 28, ACCENT))
+	book_sub = label("", f_cond_semi, 18, DIM)
+	v.add_child(book_sub)
+	book_grid = GridContainer.new()
+	book_grid.columns = 3
+	book_grid.add_theme_constant_override("h_separation", 26)
+	book_grid.add_theme_constant_override("v_separation", 2)
+	v.add_child(book_grid)
+	book_panel.visible = false
+
+
+## rows: [[club name, carry yds, carry minus the pin yds, in hand]]; sub:
+## the line under the title.
+func show_book(on: bool, rows: Array = [], sub := "") -> void:
+	book_panel.visible = on
+	if not on:
+		return
+	for c in book_grid.get_children():
+		c.queue_free()
+	book_sub.text = sub
+	for h in ["CLUB", "CARRY", "VS PIN"]:
+		book_grid.add_child(label(h, f_cond_semi, 16, DIM))
+	for r in rows:
+		var col := ACCENT if bool(r[3]) else TEXT
+		book_grid.add_child(label(String(r[0]).to_upper(), f_cond, 21, col))
+		book_grid.add_child(label("%d" % int(r[1]), f_cond, 21, col))
+		var dv := int(r[2])
+		book_grid.add_child(label(("+%d" % dv) if dv > 0 else str(dv), f_cond_semi, 21, col if bool(r[3]) else DIM))
+	# Centre it on its new size once the rows have been laid out.
+	await get_tree().process_frame
+	if book_panel.visible:
+		var sz := book_panel.get_combined_minimum_size()
+		book_panel.offset_left = -sz.x * 0.5
+		book_panel.offset_right = sz.x * 0.5
+		book_panel.offset_top = -sz.y * 0.5
+		book_panel.offset_bottom = sz.y * 0.5
+
+
 func _build_help() -> void:
 	help_panel = panel(Color(0.05, 0.06, 0.065, 0.94), 8, 34, true)
 	help_panel.anchor_left = 0.5
@@ -439,6 +498,7 @@ func _build_help() -> void:
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Replay", "R  (the last shot, also after holing out)", "B"],
 		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
+		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", ""],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],

@@ -141,6 +141,23 @@ func _run(main: Node) -> void:
 		var hs: Array = game._hole_shots
 		_check(hs.size() == 1 and int(hs[0]["n"]) == 1 and (hs[0]["track"] as PackedVector2Array).size() >= 2,
 			"first shot kept for the tracker (%d kept)" % hs.size())
+		# 4d. Round 31: holding V shows the yardage book, letting go hides it.
+		if game.club != Clubs.PUTTER:
+			var ev := InputEventKey.new()
+			ev.physical_keycode = KEY_V
+			ev.pressed = true
+			Input.parse_input_event(ev)
+			Input.flush_buffered_events()
+			await _wait(0.3)
+			var rows_n: int = game.hud.book_grid.get_child_count()
+			_check(game.hud.book_panel.visible and rows_n >= 3 * 10, "holding V shows the yardage book (%d cells)" % rows_n)
+			var up := InputEventKey.new()
+			up.physical_keycode = KEY_V
+			up.pressed = false
+			Input.parse_input_event(up)
+			Input.flush_buffered_events()
+			await _wait(0.3)
+			_check(not game.hud.book_panel.visible, "letting go of V hides it")
 		# 5. Round 24: M takes the last shot again (free play): the stroke
 		# comes off and the ball is back where it was struck from.
 		var st_before: int = game.strokes
