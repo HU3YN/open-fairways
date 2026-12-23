@@ -505,6 +505,7 @@ func _build_help() -> void:
 		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
 		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", "Hold right stick down"],
 		["Unplayable", "U  (one-stroke drop, no nearer the hole)", "Pause menu"],
+		["Pick up", "K  (Stableford, once a hole can't score)", ""],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -1234,7 +1235,9 @@ class ScorecardView extends Control:
 	const LW := 100.0
 
 	func _nrows() -> int:
-		return 6 if data.has("rival_name") else 4     # round 48: match play adds the rival and the match
+		if data.has("rival_name"):
+			return 6        # round 48: match play adds the rival and the match
+		return 5 if data.has("points") else 4     # round 49: Stableford adds points
 
 	func update_size() -> void:
 		var holes: Array = data.get("holes", [])
@@ -1260,6 +1263,8 @@ class ScorecardView extends Control:
 		if data.has("rival_name"):
 			rows.append(String(data["rival_name"]).substr(0, 9))
 			rows.append("MATCH")
+		elif data.has("points"):
+			rows.append("POINTS")
 		for r in rows.size():
 			var y := y0 + r * RH
 			if r % 2 == 0:
@@ -1299,6 +1304,9 @@ class ScorecardView extends Control:
 				all_played = false
 				if hd.get("current", false):
 					draw_rect(Rect2(x + 4, y0 + RH * 3 + 6, CW - 8, RH - 12), Color(Hud.ACCENT, 0.25))
+			if data.has("points") and not data.has("rival_name") and hd.has("points"):
+				var pt := int(hd["points"])
+				_text(str(pt), Vector2(x, y0 + RH * 4), CW, f, 23, Hud.GOOD if pt >= 3 else (Hud.TEXT if pt >= 1 else Hud.BAD))
 			if data.has("rival_name"):
 				var rv = hd.get("rival", null)
 				if rv != null:
@@ -1312,6 +1320,13 @@ class ScorecardView extends Control:
 		_text(str(sum_y), Vector2(sx, y0 + RH), CW, f, 19, Hud.DIM)
 		_text(str(sum_p), Vector2(sx, y0 + RH * 2), CW, f, 23, Hud.TEXT)
 		_text(str(sum_s) if sum_s > 0 else "-", Vector2(sx, y0 + RH * 3), CW, fb, 25, Hud.TEXT)
+		if data.has("points") and not data.has("rival_name"):
+			var sum_pt := 0
+			for hd in part:
+				sum_pt += int(hd.get("points", 0))
+			_text(str(sum_pt), Vector2(sx, y0 + RH * 4), CW, f, 23, Hud.TEXT)
+			if with_total:
+				_text(str(int(data["points"])), Vector2(sx + CW, y0 + RH * 4), CW, fb, 25, Hud.GOOD)
 		if data.has("rival_name"):
 			var sum_r := 0
 			for hd in part:

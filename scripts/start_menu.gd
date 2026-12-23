@@ -33,6 +33,7 @@ var swing := 1                # round 32: swing setting, see Game.SWING_LEVELS
 var wind := 1                 # round 36: free play wind, see Game.WIND_LEVELS
 var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
 var rival := 1                # round 47: match play rival, see Game.MATCH_RIVALS
+var scoring := 0              # round 49: stroke play or Stableford (free play)
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
@@ -64,6 +65,7 @@ func _ready() -> void:
 	swing = Game.load_swing_level()
 	wind = Game.load_wind_level()
 	tees = Game.load_tee_level()
+	scoring = Game.load_scoring()
 	sfx = Sfx.new()
 	add_child(sfx)
 	hud = Hud.new()
@@ -141,12 +143,12 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["HOLES", "mode"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
 		r.caption = spec[0]
-		r.custom_minimum_size = Vector2(580, 44)     # round 46: 44 (was 54) so nine rows fit with records and a saved round showing
+		r.custom_minimum_size = Vector2(580, 40)     # rounds 46, 49: 40 (was 54) so ten rows fit with records and a saved round showing
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
@@ -206,6 +208,8 @@ func _row_visible(key: String) -> bool:
 			return menu_mode == 0 or menu_mode == 3
 		"rival":
 			return menu_mode == 3
+		"scoring":
+			return menu_mode == 0
 		"event", "length", "level":
 			return menu_mode == 1
 	return true
@@ -327,6 +331,8 @@ func value_text(key: String) -> String:
 			return ["Back (blue)", "Middle (white)", "Forward (red)"][tees]
 		"rival":
 			return Game.MATCH_RIVALS[rival][0]
+		"scoring":
+			return Game.SCORING[scoring]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -349,6 +355,12 @@ func change(key: String, step: int) -> void:
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
 		"rival":
 			rival = (rival + step + Game.MATCH_RIVALS.size()) % Game.MATCH_RIVALS.size()
+		"scoring":
+			scoring = (scoring + 1) % Game.SCORING.size()
+			var scfg := ConfigFile.new()
+			scfg.load(Championship.SETTINGS)
+			scfg.set_value("play", "scoring", scoring)
+			scfg.save(Championship.SETTINGS)
 		"tees":
 			tees = (tees + step + Game.TEE_LEVELS.size()) % Game.TEE_LEVELS.size()
 			var tcfg := ConfigFile.new()
