@@ -239,7 +239,17 @@ func flyover_done() -> bool:
 	return fly_t >= fly_len
 
 
+## Round 59: photo mode moves the camera itself; the rig keeps still.
+var frozen := false
+
+
+func set_frozen(on: bool) -> void:
+	frozen = on
+
+
 func _process(dt: float) -> void:
+	if frozen:
+		return
 	_update_targets(dt)
 	# Round 11: keep the target itself above the ground, so the spring eases
 	# the camera up over a rise instead of the hard clamp below shoving it

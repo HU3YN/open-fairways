@@ -578,6 +578,7 @@ func _build_pause() -> void:
 	button("Restart hole", "restart_hole", pause_box)
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
+	button("Photo mode", "photo", pause_box)      # round 59
 	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
 	unplayable_btn = button("Unplayable lie", "unplayable", pause_box)   # round 39
 	prac_spot_btn = button("Next practice spot", "prac_spot", pause_box)   # round 43: practice only
