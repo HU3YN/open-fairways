@@ -444,8 +444,25 @@ func _clear_of_trees(from: Vector3, to: Vector3, min_d: float) -> Vector3:
 		return to
 	var seg := to - from
 	var L := seg.length()
-	if L < min_d or not world.tree_hit(from).is_empty():
+	if L < min_d:
 		return to
+	if not world.tree_hit(from).is_empty():
+		# Round 35: the point the camera keeps its view to is itself in a
+		# tree (a ball resting against a trunk or under a low crown). Start
+		# the check from the first clear spot on the way out to the camera,
+		# so the camera still stops short of the leaves.
+		var dir := seg / L
+		var moved := false
+		for k in range(1, 7):
+			var q := from + dir * (0.25 * k)
+			if world.tree_hit(q).is_empty():
+				from = q
+				seg = to - from
+				L = seg.length()
+				moved = true
+				break
+		if not moved or L < 0.5:
+			return to
 	var steps := int(ceil(L / 0.5))
 	for i in range(1, steps + 1):
 		var u := float(i) / steps
