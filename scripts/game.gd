@@ -2812,23 +2812,7 @@ func _open_scorecard(on: bool) -> void:
 ## wraps to off; the keys and the stick stop at the ends. A short sound on
 ## that bus lets you hear the new level.
 func _change_volume(id: String) -> void:
-	var parts := id.split(":")
-	var key := parts[1]
-	var step := int(parts[2])
-	var v := Sfx.load_volume(key) + step
-	if step > 0 and v > 10 and not Input.is_action_pressed("ui_right"):
-		v = 0
-	v = clampi(v, 0, 10)
-	Sfx.save_volume(key, v)
-	Sfx.apply_volumes()
-	hud.set_volume_label(key, v)
-	match key:
-		"crowd":
-			sfx.crowd_react("good", 0.6)
-		"nature":
-			sfx.play_bird_now()
-		_:
-			sfx.play("ui_select", -6)
+	sfx.change_volume(id, hud)
 
 
 func _set_paused(on: bool) -> void:

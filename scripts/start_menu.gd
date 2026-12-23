@@ -42,6 +42,7 @@ var detail: Label
 var crowns_panel: PanelContainer
 var crowns_view: CrownsCard
 var quit_btn: Button
+var settings_btn: Button        # round 54: sound and rumble before a round
 var hud: Hud           # only used for fonts and button styling
 var ui: CanvasLayer
 var rows: Array[MenuRow] = []
@@ -166,9 +167,11 @@ func _build_ui() -> void:
 	play_btn = hud.button("Play", "play", hb, true)
 	play_btn.custom_minimum_size = Vector2(280, 62)
 	resume_btn = hud.button("Resume", "resume", hb)
-	resume_btn.custom_minimum_size = Vector2(200, 62)
+	resume_btn.custom_minimum_size = Vector2(180, 62)
+	settings_btn = hud.button("Settings", "settings", hb)
+	settings_btn.custom_minimum_size = Vector2(180, 62)
 	quit_btn = hud.button("Quit", "quit", hb)
-	quit_btn.custom_minimum_size = Vector2(160, 62)
+	quit_btn.custom_minimum_size = Vector2(140, 62)
 	hud.menu_action.connect(_on_action)
 
 	# The Four Crowns card (championship page only), bottom right.
@@ -239,6 +242,9 @@ func _update_focus() -> void:
 	play_btn.focus_neighbor_bottom = play_btn.get_path_to(vis[0])
 	resume_btn.focus_neighbor_top = resume_btn.get_path_to(vis[-1])
 	resume_btn.focus_neighbor_bottom = resume_btn.get_path_to(vis[0])
+	settings_btn.focus_neighbor_top = settings_btn.get_path_to(vis[-1])
+	settings_btn.focus_neighbor_bottom = settings_btn.get_path_to(vis[0])
+	quit_btn.focus_neighbor_bottom = quit_btn.get_path_to(vis[0])
 	crowns_panel.visible = menu_mode == 1
 	_refresh_resume()
 
@@ -450,6 +456,27 @@ func _on_action(id: String) -> void:
 		resume.emit("champ" if menu_mode == 1 else "play", quality)
 	elif id == "quit":
 		get_tree().quit()
+	elif id == "settings":
+		sfx.play("ui_select", -4)
+		hud.show_settings(true, true)
+	elif id == "settings_back":
+		sfx.play("ui_select", -4)
+		hud.show_settings(false, true)
+		settings_btn.grab_focus()
+	elif id == "rumble":
+		var on := not Game.load_rumble()
+		Game.save_rumble(on)
+		hud.set_rumble_label(on)
+		sfx.play("ui_select", -4)
+	elif id.begins_with("vol:"):
+		sfx.change_volume(id, hud)
+
+
+## Round 54: Esc (or B / Back on a pad) leaves the Settings page.
+func _unhandled_input(e: InputEvent) -> void:
+	if hud.settings_open and (e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause")):
+		_on_action("settings_back")
+		get_viewport().set_input_as_handled()
 
 
 func _process(dt: float) -> void:
