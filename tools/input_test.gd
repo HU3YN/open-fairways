@@ -434,5 +434,20 @@ func _run(main: Node) -> void:
 		await _wait(0.2)
 	else:
 		print("SKIP no punch club at 110 m")
+	# 17. Round 45: a drive longer than the career best is called at once.
+	game.autoplay = false
+	var mull_was: int = game.mulligans
+	game.mulligans = 0
+	game._career = {"long_drive": 280, "long_putt_ft": 30}
+	var ok_round: bool = game._records_count()
+	var was_d: int = game._check_long_drive(301) if game.layout.par >= 4 else 280
+	var again: int = game._check_long_drive(295) if game.layout.par >= 4 else -1
+	var was_p: int = game._check_long_putt(42)
+	_check(not ok_round or (was_d == 280 and again == -1 and was_p == 30 and game._career["long_putt_ft"] == 42),
+		"career long drive and putt caught live (round counts %s, drive was %d, putt was %d)" % [ok_round, was_d, was_p])
+	game.mulligans = 1
+	_check(not game._records_count(), "not in a round with a mulligan")
+	game.mulligans = mull_was
+	game._career = {}
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

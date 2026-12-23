@@ -227,6 +227,7 @@ func _ready() -> void:
 
 
 func start_round() -> void:
+	_career = {}     # round 45: read the records fresh each round
 	if champ:
 		holes = champ.round_holes()
 		round_title = "%s  ·  %s" % [champ.event["name"], champ.round_title()]
@@ -1244,6 +1245,15 @@ func _on_ball_stopped() -> void:
 			round_stats.shot_end(d, s, total, 0, false)
 			if (lie == HoleLayout.Surf.TEE or practice) and club != Clubs.PUTTER:
 				_show_shot_stats(carry, total)
+			if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER:
+				var dy := roundi(total * ShotMaker.YD)
+				var was := _check_long_drive(dy)
+				if was > 0:
+					hud.toast("Career long drive!", "%d yds, beating your %d" % [dy, was], Hud.GOOD, 3.0)
+					sfx.play("perfect", -8)
+					sfx.play("clap_small" if champ == null else "clap", -10)
+					if champ:
+						_say(booth.line("record_drive", {"ft": dy}))
 	_update_score_label()
 	if champ:
 		_react(_shot_reaction())
@@ -1964,6 +1974,13 @@ func _hole_finished(picked_up: bool) -> void:
 			title = "Hole in one!"
 		var col := Hud.GOOD if diff < 0 else (Hud.TEXT if diff == 0 else Hud.ACCENT)
 		hud.toast(title, "%d strokes  ·  Total %s" % [strokes, Hud.to_par_text(_to_par())], col, 3.6)
+		if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN and shot_dist0 > 1.0:
+			var pft := roundi(shot_dist0 * 3.281)
+			var pwas := _check_long_putt(pft)
+			if pwas > 0:
+				_career_toast_later("Career long putt!", "%d ft holed, beating your %d" % [pft, pwas])
+				if champ:
+					_say(booth.line("record_putt", {"ft": pft}))
 		if champ:
 			# The crowd and caddy cheer (their scripts play the crowd sound).
 			_react("holed")
@@ -2073,6 +2090,56 @@ func _round_done() -> void:
 
 ## Round 20: saves the round to the personal records (not when the game is
 ## playing itself) and returns the lines about anything new.
+## Round 45: career records called the moment they happen, not only on
+## the results screen: a drive or a holed putt longer than any before gets
+## its own card, a cheer, and a line from the TV booth in a championship.
+## Only in a round that will be saved to the records.
+var _career := {}
+
+
+func _career_toast_later(head: String, sub: String) -> void:
+	await get_tree().create_timer(2.4).timeout
+	if is_instance_valid(self) and hud:
+		hud.toast(head, sub, Hud.GOOD, 3.0)
+		sfx.play("perfect", -8)
+
+
+func _records_count() -> bool:
+	return not autoplay and not practice and mulligans == 0 and swing_level != 0 and not (wind_level == 0 and champ == null)
+
+
+func _career_value(key: String) -> int:
+	if _career.is_empty():
+		_career = Records.load_all()
+	return int(_career.get(key, 0))
+
+
+## A drive (tee shot on a par 4 or 5, no penalty) of `yds`: a new career
+## best? Returns the old best, or -1.
+func _check_long_drive(yds: int) -> int:
+	if not _records_count() or layout.par < 4:
+		return -1
+	var old := _career_value("long_drive")
+	if old > 0 and yds > old:
+		_career["long_drive"] = yds
+		return old
+	if old == 0:
+		_career["long_drive"] = maxi(yds, 0)
+	return -1
+
+
+func _check_long_putt(ft: int) -> int:
+	if not _records_count():
+		return -1
+	var old := _career_value("long_putt_ft")
+	if old > 0 and ft > old:
+		_career["long_putt_ft"] = ft
+		return old
+	if old == 0:
+		_career["long_putt_ft"] = maxi(ft, 0)
+	return -1
+
+
 func _record_round(course_for_best: int) -> Array:
 	if autoplay or _round_recorded:
 		return []
