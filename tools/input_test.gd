@@ -329,5 +329,39 @@ func _run(main: Node) -> void:
 			min_k = minf(min_k, game.drama_k)
 		_check(game.drama_seen and min_k < 0.6 and game.ball.state == BallPhysics.State.HOLED,
 			"a 4 m putt tracking at the cup slows to %.2f speed for its last feet, then drops" % min_k)
+	# 14. Round 41: F cycles the shot types the club allows; a punch flies
+	# lower and a flop higher than a normal swing with the same wedge.
+	var tee_like: Vector2 = (game.layout.tee_pos + game.layout.pin) * 0.5
+	game.ball_pos = Vector3(tee_like.x, game.world.terrain.height(tee_like.x, tee_like.y) + BallPhysics.RADIUS, tee_like.y)
+	game._set_state(Game.S.AIM)
+	game._new_shot()
+	game._enter_aim()
+	await _wait(0.3)
+	while game.club != 11 and game.club != Clubs.PUTTER:
+		await _key(KEY_E)
+	if game.club == 11:
+		var seen: Array = [game.shot_type]
+		for i in 3:
+			await _key(KEY_F)
+			seen.append(game.shot_type)
+		_check(seen == [0, 1, 2, 0] and game.hud.spin_label.text == "", "F on the sand wedge: normal, punch, flop, normal (%s)" % [seen])
+		var apex := []
+		for st in 3:
+			var sp := ShotMaker.params(11, 1.0, HoleLayout.Surf.FAIRWAY, 0, 0.0, 0, 0, Vector2.ZERO, "", st)
+			var r := BallPhysics.predict(game.world, game.ball_pos, game.aim_dir, sp["speed"], sp["launch"], sp["spin"], 0.0)
+			var h := 0.0
+			for p in r["points"]:
+				h = maxf(h, p.y - game.ball_pos.y)
+			apex.append(h)
+		_check(apex[1] < apex[0] * 0.7 and apex[2] > apex[0] * 0.95, "punch flies lower, flop at least as high (peaks %.0f / %.0f / %.0f m)" % apex)
+		await _key(KEY_F)
+		_check(game.shot_type == 1 and game.hud.spin_label.text.begins_with("PUNCH"), "club panel names the punch")
+		await _key(KEY_Q)
+		_check(game.shot_type == 1, "a punch stays on the gap wedge")
+		for i in 14:
+			if not ShotMaker.shot_type_ok(1, game.club):
+				break
+			await _key(KEY_Q)
+		_check(game.shot_type == 0, "no punch with the %s" % Clubs.get_club(game.club)["name"])
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
