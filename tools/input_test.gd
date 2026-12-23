@@ -556,5 +556,20 @@ func _run(main: Node) -> void:
 	await _wait(0.15)
 	_check(modes21 == [CameraRig.Mode.LANDING, CameraRig.Mode.LIE, CameraRig.Mode.AIM] and putt21 == CameraRig.Mode.LIE and game.cam.mode == CameraRig.Mode.AIM and arc_hidden,
 		"C cycles landing view, ball view, aim (%s); with the putter straight to the ball view" % [modes21])
+	# 22. Round 58: the wind shifts between shots, around the hole's own wind.
+	var base_m: float = game._wind_base_mph
+	var base_d: Vector2 = game._wind_base_dir
+	var ok22 := base_m > 0.5
+	var lo := 1e9
+	var hi := 0.0
+	var amax := 0.0
+	for i in 60:
+		game._shift_wind()
+		lo = minf(lo, game.wind_mph)
+		hi = maxf(hi, game.wind_mph)
+		amax = maxf(amax, absf(Vector2(game.wind.x, game.wind.z).angle_to(base_d)))
+		ok22 = ok22 and absf(Vector2(game.wind.x, game.wind.z).length() - game.wind_mph * 0.447) < 0.01
+	ok22 = ok22 and lo >= base_m * 0.79 and hi <= base_m * 1.21 and hi - lo > base_m * 0.15 and amax <= Game.WIND_SWING + 0.01 and amax > 0.1
+	_check(ok22 and game._wind_base_mph == base_m, "wind shifts %.1f to %.1f mph around %.1f, up to %d degrees" % [lo, hi, base_m, roundi(rad_to_deg(amax))])
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
