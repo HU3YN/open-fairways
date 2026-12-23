@@ -2671,6 +2671,13 @@ func _score_data() -> Dictionary:
 				others.append({"name": String(players[p]["name"]).to_upper().replace("PLAYER ", "P"), "scores": players[p]["scores"]})
 		d["others"] = others
 		d["me_name"] = String(players[cur_player]["name"]).to_upper().replace("PLAYER ", "P")
+	if match_level < 0 and party_size <= 1:
+		# Round 57: putts on each hole, like a real card.
+		var pph := round_stats.putts_per_hole()
+		for i in holes.size():
+			if scores[i] != null and pph.has(i):
+				rows[i]["putts"] = int(pph[i])
+		d["putts_row"] = true
 	if stableford:
 		for i in holes.size():
 			if scores[i] != null:

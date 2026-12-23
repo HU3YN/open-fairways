@@ -874,6 +874,9 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 		if not news.is_empty():
 			end_sub.text += "\n" + "\n".join(news)
 		end_card.data = data
+		# Round 57: with a putts row, points or more players, and lines about
+		# records above it, the card shrinks to keep the buttons on screen.
+		end_card.max_h = 516.0 - 38.0 * maxf(0.0, end_sub.text.count("\n") - 1)
 		end_card.update_size()
 		end_card.queue_redraw()
 		(end_card.get_parent() as Control).visible = not data.has("challenge_lines")   # round 53: no card for a challenge
@@ -1321,6 +1324,8 @@ class ScorecardView extends Control:
 	## eagle or better, square = bogey, two squares = double bogey or worse.
 	var hud: Hud
 	var data := {}
+	var max_h := 0.0     # round 57: shrink to fit this height (0 = never)
+	var zoom := 1.0
 	const CW := 56.0
 	const RH := 42.0
 	const LW := 100.0
@@ -1330,19 +1335,22 @@ class ScorecardView extends Control:
 			return 4 + (data["others"] as Array).size()   # round 50: one row per other player
 		if data.has("rival_name"):
 			return 6        # round 48: match play adds the rival and the match
-		return 5 if data.has("points") else 4     # round 49: Stableford adds points
+		return 4 + (1 if data.has("putts_row") else 0) + (1 if data.has("points") else 0)     # rounds 49, 57: points, putts
 
 	func update_size() -> void:
 		var holes: Array = data.get("holes", [])
 		var halves := 2 if holes.size() > 9 else 1
 		var per := mini(holes.size(), 9)
-		custom_minimum_size = Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * _nrows() * halves + (12.0 if halves == 2 else 0.0))
+		var natural := Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * _nrows() * halves + (12.0 if halves == 2 else 0.0))
+		zoom = minf(1.0, max_h / natural.y) if max_h > 0.0 and natural.y > 0.0 else 1.0
+		custom_minimum_size = natural * zoom
 		size = custom_minimum_size
 
 	func _draw() -> void:
 		var holes: Array = data.get("holes", [])
 		if holes.is_empty():
 			return
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(zoom, zoom))
 		var halves := 2 if holes.size() > 9 else 1
 		for half in halves:
 			var part := holes.slice(half * 9, half * 9 + 9)
@@ -1359,8 +1367,12 @@ class ScorecardView extends Control:
 		if data.has("rival_name"):
 			rows.append(String(data["rival_name"]).substr(0, 9))
 			rows.append("MATCH")
-		elif data.has("points"):
-			rows.append("POINTS")
+		else:
+			if data.has("putts_row"):
+				rows.append("PUTTS")     # round 57
+			if data.has("points"):
+				rows.append("POINTS")
+		var pts_row := 5 if data.has("putts_row") else 4
 		for r in rows.size():
 			var y := y0 + r * RH
 			if r % 2 == 0:
@@ -1405,9 +1417,12 @@ class ScorecardView extends Control:
 				if osc != null:
 					var od := int(osc) - int(hd["par"])
 					_text(str(osc), Vector2(x, y0 + RH * (4 + oi)), CW, f, 23, Hud.GOOD if od < 0 else (Hud.DIM if od == 0 else Hud.ACCENT))
+			if data.has("putts_row") and others.is_empty() and not data.has("rival_name") and hd.has("putts"):
+				var pu := int(hd["putts"])
+				_text(str(pu), Vector2(x, y0 + RH * 4), CW, f, 21, Hud.GOOD if pu <= 1 else (Hud.DIM if pu == 2 else Hud.ACCENT))
 			if data.has("points") and not data.has("rival_name") and hd.has("points"):
 				var pt := int(hd["points"])
-				_text(str(pt), Vector2(x, y0 + RH * 4), CW, f, 23, Hud.GOOD if pt >= 3 else (Hud.TEXT if pt >= 1 else Hud.BAD))
+				_text(str(pt), Vector2(x, y0 + RH * pts_row), CW, f, 23, Hud.GOOD if pt >= 3 else (Hud.TEXT if pt >= 1 else Hud.BAD))
 			if data.has("rival_name"):
 				var rv = hd.get("rival", null)
 				if rv != null:
@@ -1435,13 +1450,29 @@ class ScorecardView extends Control:
 					if v != null:
 						to += int(v)
 				_text(str(to) if to > 0 else "-", Vector2(sx + CW, y0 + RH * (4 + oi)), CW, f, 23, Hud.DIM)
+		if data.has("putts_row") and others.is_empty() and not data.has("rival_name"):
+			var sum_pu := 0
+			var any_pu := false
+			for hd in part:
+				if hd.has("putts"):
+					sum_pu += int(hd["putts"])
+					any_pu = true
+			_text(str(sum_pu) if any_pu else "-", Vector2(sx, y0 + RH * 4), CW, f, 21, Hud.DIM)
+			if with_total:
+				var tot_pu := 0
+				var any_t := false
+				for hd in all:
+					if hd.has("putts"):
+						tot_pu += int(hd["putts"])
+						any_t = true
+				_text(str(tot_pu) if any_t else "-", Vector2(sx + CW, y0 + RH * 4), CW, f, 21, Hud.DIM)
 		if data.has("points") and not data.has("rival_name"):
 			var sum_pt := 0
 			for hd in part:
 				sum_pt += int(hd.get("points", 0))
-			_text(str(sum_pt), Vector2(sx, y0 + RH * 4), CW, f, 23, Hud.TEXT)
+			_text(str(sum_pt), Vector2(sx, y0 + RH * pts_row), CW, f, 23, Hud.TEXT)
 			if with_total:
-				_text(str(int(data["points"])), Vector2(sx + CW, y0 + RH * 4), CW, fb, 25, Hud.GOOD)
+				_text(str(int(data["points"])), Vector2(sx + CW, y0 + RH * pts_row), CW, fb, 25, Hud.GOOD)
 		if data.has("rival_name"):
 			var sum_r := 0
 			for hd in part:
