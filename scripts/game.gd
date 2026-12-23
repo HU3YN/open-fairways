@@ -218,6 +218,16 @@ func _ready() -> void:
 	if practice:
 		save_progress = false
 		hud.set_practice(true)
+	if challenge >= 0:
+		practice = true
+		holes.clear()
+		holes.append(challenge_hole(course, challenge))
+		round_title = "%s  ·  %s" % [CHALLENGES[challenge], course["name"]]
+		hud.prac_spot_btn.visible = false
+		hud.prac_hole_btn.visible = false
+		(hud.pause_box.get_child(3) as Button).visible = false
+		(hud.pause_box.get_child(4) as Button).visible = true
+		(hud.pause_box.get_child(4) as Button).text = "RESTART CHALLENGE"
 	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice:
 		party_size = load_players() + 1
 	if match_level >= 0 or party_size > 1:
@@ -250,6 +260,7 @@ func start_round() -> void:
 		scores.append(null)
 	hole_k = 0
 	round_stats.reset()
+	_ch_results.clear()
 	_round_recorded = false
 	mulligans = 0
 	_mull = {}
@@ -687,6 +698,8 @@ func _update_hint() -> void:
 		hud.hint("No points left on this hole: K to pick up   ·   or play it out")
 	elif _can_gimme():
 		hud.hint("Inside 2 feet: G to tap it in (one stroke)   ·   or putt it: click to start, click to set power, click on the line")
+	elif challenge >= 0:
+		hud.hint("%s   ·   ball %d of %d   ·   click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   H controls" % [CHALLENGES[challenge], mini(_ch_results.size() + 1, CH_BALLS), CH_BALLS])
 	elif club == Clubs.PUTTER and practice:
 		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E putt length   ·   H controls")
 	elif club == Clubs.PUTTER:
@@ -1251,6 +1264,10 @@ func _on_ball_stopped() -> void:
 			if practice:
 				hud.toast("In the hole!", "Another from the same spot.", Hud.GOOD, 2.2)
 				sfx.play("clap_small", -10)
+				if challenge >= 0:
+					sfx.play("clap", -6)
+					_challenge_ball(0 if challenge == 0 else roundi(Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length() * ShotMaker.YD), "")
+					return
 				_practice_next()
 				return
 			round_stats.shot_end(0.0, HoleLayout.Surf.GREEN, Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length(), 0, true)
@@ -1302,6 +1319,23 @@ func _on_ball_stopped() -> void:
 	if champ:
 		_react(_shot_reaction())
 		_say(_booth_line())
+	if practice and challenge >= 0:
+		var cv := -1
+		var why := "In the water" if pending_result == "water" else ("Out of bounds" if pending_result == "oob" else "")
+		if pending_result == "stopped":
+			var sf := ball.surface_at(ball_pos)
+			if challenge == 0:
+				if sf == HoleLayout.Surf.GREEN or sf == HoleLayout.Surf.FRINGE:
+					cv = roundi(_dist_to_pin() * 39.37)
+				else:
+					why = "Missed the green"
+			else:
+				if sf == HoleLayout.Surf.FAIRWAY or sf == HoleLayout.Surf.FIRST_CUT:
+					cv = roundi(Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length() * ShotMaker.YD)
+				else:
+					why = "Missed the fairway"
+		_challenge_ball(cv, why)
+		return
 	if practice:
 		if pending_result == "water" or pending_result == "oob":
 			hud.toast("In the water" if pending_result == "water" else "Out of bounds", "Another from the same spot.", Hud.BAD, 2.2)
@@ -2093,6 +2127,92 @@ func _take_mulligan() -> void:
 ## last used; nothing is counted or saved. Keys 1 to 6 pick the spot and N
 ## the next hole (both also in the pause menu).
 const PRAC_SPOTS := ["Tee", "150 yards", "100 yards", "50 yards", "Chip", "Putt"]
+
+## Round 53: Challenges (start menu). Five balls from one tee: Closest to
+## the pin on the course's par 3 nearest 160 yards (a ball has to finish on
+## the green or the fringe to count), or Long drive on its longest par 5
+## (only drives that finish in the fairway or the first cut count). The best on each course
+## is saved. It plays like practice: one spot, the ball comes back.
+const CHALLENGES := ["Closest to the pin", "Long drive"]
+const CH_BALLS := 5
+var challenge := -1
+var _ch_results: Array = []      # per ball: inches or yards, or -1 for no score
+
+
+static func challenge_hole(c: Dictionary, kind: int) -> int:
+	var best := -1
+	var bv := 1e9
+	var hs: Array = c["holes"]
+	for i in hs.size():
+		var p := int(hs[i]["p"])
+		var y := int(hs[i]["y"])
+		var v := 1e9
+		if kind == 0 and p == 3:
+			v = absf(y - 160)
+		elif kind == 1 and p == 5:
+			v = -y
+		if v < bv:
+			bv = v
+			best = i
+	return maxi(best, 0)
+
+
+func _challenge_ball(v: int, why: String) -> void:
+	_ch_results.append(v)
+	var n := _ch_results.size()
+	var head := ("Ball %d of %d:  " % [n, CH_BALLS]) + (Records.challenge_text(challenge, v) if v >= 0 else "no score")
+	var best := _challenge_best_now()
+	var sub := why if v < 0 else ""
+	if best >= 0:
+		sub = (sub + "   ·   " if sub != "" else "") + "Best so far " + Records.challenge_text(challenge, best)
+	var good := v >= 0 and v == best
+	hud.toast(head, sub, Hud.GOOD if good else (Hud.TEXT if v >= 0 else Hud.BAD), 2.4)
+	if good and n > 1:
+		sfx.play("clap_small", -12)
+	_update_score_label()
+	if n >= CH_BALLS:
+		_challenge_done()
+	else:
+		_practice_next()
+
+
+func _challenge_best_now() -> int:
+	var best := -1
+	for v in _ch_results:
+		if v < 0:
+			continue
+		if best < 0 or (challenge == 0 and v < best) or (challenge == 1 and v > best):
+			best = v
+	return best
+
+
+func _challenge_done() -> void:
+	_set_state(S.ROUND_DONE)
+	hud.hint("")
+	var best := _challenge_best_now()
+	var lines: Array = []
+	var parts: Array = []
+	for v in _ch_results:
+		parts.append(Records.challenge_text(challenge, v) if v >= 0 else "missed")
+	lines.append(("Your best: " + Records.challenge_text(challenge, best)) if best >= 0 else "No ball counted this time")
+	lines.append("Balls:  " + "  ·  ".join(parts))
+	var counts := not autoplay and swing_level != 0 and wind_level != 0
+	var was := Records.challenge_best(challenge, course_i)
+	if best >= 0 and counts:
+		var better := was < 0 or (challenge == 0 and best < was) or (challenge == 1 and best > was)
+		if better:
+			Records.set_challenge_best(challenge, course_i, best)
+			lines.append(("New best on %s!" % course["name"]) + ("" if was < 0 else "  (was %s)" % Records.challenge_text(challenge, was)))
+			sfx.play("perfect", -8)
+		elif was >= 0:
+			lines.append("Your best on %s: %s" % [course["name"], Records.challenge_text(challenge, was)])
+	elif best >= 0 and not counts and not autoplay:
+		lines.append("Easy swing or calm wind, so not saved as a best")
+	hud.show_end(true, {"title": "%s  ·  %s, hole %d" % [CHALLENGES[challenge], course["name"], holes[0] + 1], "challenge_lines": lines, "holes": []})
+	cam.mode = CameraRig.Mode.ORBIT
+	cam.orbit_center = _v3(layout.pin) if challenge == 0 else ball_pos
+	cam.orbit_r = 45.0
+	cam.orbit_h = 16.0
 var practice := false
 var _prac_k := 0
 var _prac_spot := Vector3.ZERO
@@ -2546,6 +2666,10 @@ func _update_score_label() -> void:
 		hud.score_label.text = "MATCH " + _match_status()
 	elif stableford:
 		hud.score_label.text = "POINTS %d" % _points_total()
+	if challenge >= 0:
+		hud.shot_label.text = "BALL %d OF %d" % [mini(_ch_results.size() + 1, CH_BALLS), CH_BALLS]
+		var b := _challenge_best_now()
+		hud.score_label.text = "BEST " + (Records.challenge_text(challenge, b).to_upper() if b >= 0 else "-")
 
 
 # ---------------------------------------------------------------------------
@@ -2618,7 +2742,7 @@ func _block_input(sec: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if practice and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
+	if practice and challenge < 0 and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = (event as InputEventKey).physical_keycode
 		if kc >= KEY_1 and kc <= KEY_6:
 			_practice_go(kc - KEY_1)

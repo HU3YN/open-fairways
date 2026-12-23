@@ -9,6 +9,7 @@ extends Node3D
 ##   --holes M            0 = 18 holes, 1 = front 9, 2 = back 9
 ##   --match R            match play against rival R (0 weekend golfer, 1 club champion, 2 tour pro; round 47)
 ##   --players N          free play for N players taking turns (1 to 4; round 50)
+##   --challenge K        challenge K on the course (0 closest to the pin, 1 long drive; round 53)
 ##   --practice           practice mode on the course (no score; round 43)
 ##   --championship N     play championship N instead of free play (skips the menu):
 ##                        0 Founders Invitational, 1 Summit Championship,
@@ -22,7 +23,7 @@ extends Node3D
 ##   --shots DIR          save a screenshot every few seconds into DIR
 ##   --every S            seconds between those screenshots (default 3)
 ##   --menu-shot DIR      save a picture of the start menu and quit
-##   --menu-mode M        start menu page: 0 = free play, 1 = championship
+##   --menu-mode M        start menu page: 0 free play, 1 championship, 2 practice, 3 match play, 4 challenges
 ##   --seconds S          quit after S seconds
 ##   --frametimes         print frame times and draw counts (by game state) at quit
 ##   --audit              print AUDIT lines for things that look wrong (tests)
@@ -68,6 +69,8 @@ func _ready() -> void:
 		start_championship(int(opts["championship"]), int(opts.get("length", cfg["length"])), int(opts.get("field", cfg["level"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("match"):
 		start_match(int(opts.get("course", cfg["course"])), int(opts.get("holes", cfg["mode"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])), int(opts["match"]))
+	elif opts.has("challenge"):
+		start_challenge(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])), int(opts["challenge"]))
 	elif opts.has("practice"):
 		start_practice(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("quick") or opts.has("autoplay"):
@@ -149,10 +152,11 @@ func show_menu() -> void:
 	menu.champ_level = cfg["level"]
 	menu.progress = cfg["progress"]
 	if opts.has("menu-mode"):
-		menu.menu_mode = clampi(int(opts["menu-mode"]), 0, 1)
+		menu.menu_mode = clampi(int(opts["menu-mode"]), 0, StartMenu.MENU_MODES.size() - 1)
 	add_child(menu)
 	menu.play.connect(start_game)
 	menu.practice.connect(start_practice)
+	menu.challenge.connect(start_challenge)
 	menu.match_play.connect(start_match)
 	menu.play_championship.connect(start_championship)
 	menu.resume.connect(resume_game)
@@ -196,6 +200,26 @@ func start_practice(c: int, q: int, l: int = 0) -> void:
 		menu = null
 	game = Game.new()
 	game.practice = true
+	game.setup(c, 0, q, l)
+	game.autoplay = opts.has("autoplay")
+	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
+	game.save_progress = false
+	add_child(game)
+	_add_audit()
+	game.exit_to_menu.connect(show_menu)
+
+
+## Round 53: a challenge on a course (nothing saved but the best result).
+func start_challenge(c: int, q: int, l: int, kind: int) -> void:
+	c = clampi(c, 0, CourseCatalog.course_count() - 1)
+	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	if menu:
+		menu.queue_free()
+		menu = null
+	game = Game.new()
+	game.practice = true
+	game.challenge = clampi(kind, 0, Game.CHALLENGES.size() - 1)
 	game.setup(c, 0, q, l)
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")

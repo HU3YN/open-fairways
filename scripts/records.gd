@@ -28,6 +28,27 @@ static func load_all() -> Dictionary:
 	return d
 
 
+## Round 53: the best result in a challenge on a course: Closest to the pin
+## in inches (0 is a hole in one), Long drive in yards; -1 when none yet.
+static func challenge_best(kind: int, course_i: int) -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	return _int(cfg.get_value("records", "ch%d_%d" % [kind, course_i], -1), -1)
+
+
+static func set_challenge_best(kind: int, course_i: int, v: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("records", "ch%d_%d" % [kind, course_i], v)
+	cfg.save(SETTINGS)
+
+
+static func challenge_text(kind: int, v: int) -> String:
+	if kind == 0:
+		return "in the hole" if v == 0 else "%d ft %d in" % [v / 12, v % 12]
+	return "%d yds" % v
+
+
 static func _int(v, dflt: int) -> int:
 	return int(v) if (v is int or v is float) else dflt
 
