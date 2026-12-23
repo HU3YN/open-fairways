@@ -49,6 +49,9 @@ var book_grid: GridContainer
 var book_sub: Label
 var mulligan_btn: Button
 var rumble_btn: Button
+var unplayable_btn: Button
+var prac_spot_btn: Button
+var prac_hole_btn: Button
 var loading: ColorRect
 var loading_title: Label
 var loading_sub: Label
@@ -564,11 +567,26 @@ func _build_pause() -> void:
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
 	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
-	button("Unplayable lie", "unplayable", pause_box)           # round 39
+	unplayable_btn = button("Unplayable lie", "unplayable", pause_box)   # round 39
+	prac_spot_btn = button("Next practice spot", "prac_spot", pause_box)   # round 43: practice only
+	prac_hole_btn = button("Next hole", "prac_hole", pause_box)
+	prac_spot_btn.visible = false
+	prac_hole_btn.visible = false
 	rumble_btn = button("Rumble: on", "rumble", pause_box)     # round 38: controller rumble
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
 	pause_panel.visible = false
+
+
+## Round 43: the pause menu in practice: spot and hole buttons instead of
+## the round's restart, mulligan and unplayable.
+func set_practice(on: bool) -> void:
+	prac_spot_btn.visible = on
+	prac_hole_btn.visible = on
+	mulligan_btn.visible = not on
+	unplayable_btn.visible = not on
+	(pause_box.get_child(4) as Button).visible = not on      # Restart round
+	(pause_box.get_child(3) as Button).text = "RESTART SPOT" if on else "RESTART HOLE"
 
 
 func set_rumble_label(on: bool) -> void:
