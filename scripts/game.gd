@@ -2280,6 +2280,11 @@ func _challenge_done() -> void:
 	lines.append(("Your best: " + Records.challenge_text(challenge, best)) if best >= 0 else "No ball counted this time")
 	lines.append("Balls:  " + "  ·  ".join(parts))
 	var counts := not autoplay and swing_level != 0 and wind_level != 0
+	if counts and best >= 0:
+		if challenge == 0 and best <= 120:
+			_achieve("dart")
+		elif challenge == 1 and best >= 300:
+			_achieve("big_hitter")
 	var was := Records.challenge_best(challenge, course_i)
 	if best >= 0 and counts:
 		var better := was < 0 or (challenge == 0 and best < was) or (challenge == 1 and best > was)
@@ -2504,6 +2509,16 @@ func _hole_finished(picked_up: bool) -> void:
 			var pts := points_for(strokes, par)
 			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
 		hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
+		if strokes == 1:
+			_achieve("ace")
+		elif diff <= -2:
+			_achieve("eagle")
+		elif diff == -1:
+			_achieve("birdie")
+		if strokes > 1 and lie != HoleLayout.Surf.GREEN and club != Clubs.PUTTER:
+			_achieve("chip_in")
+		if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN and shot_dist0 * 3.281 >= 39.5:
+			_achieve("long_putt")
 		if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN and shot_dist0 > 1.0:
 			var pft := roundi(shot_dist0 * 3.281)
 			var pwas := _check_long_putt(pft)
@@ -2618,6 +2633,7 @@ func _round_done() -> void:
 	var data := _score_data()
 	data["stats"] = round_stats.summary()
 	data["records"] = _record_round(course_i)
+	_round_achievements()
 	if stableford:
 		data["records"].push_front("Stableford: %d points" % _points_total())
 	if party_size > 1:
@@ -2649,6 +2665,63 @@ func _career_toast_later(head: String, sub: String) -> void:
 	if is_instance_valid(self) and hud:
 		hud.toast(head, sub, Hud.GOOD, 3.0)
 		sfx.play("perfect", -8)
+
+
+## Round 62: earns an achievement (not when the game plays itself, in
+## practice or with several players) and shows it, one at a time.
+var _ach_queue: Array = []
+var _ach_busy := false
+
+
+func _achieve(key: String) -> void:
+	if autoplay or practice and challenge < 0 or party_size > 1:
+		return
+	if not Records.earn(key):
+		return
+	_ach_queue.append(key)
+	if not _ach_busy:
+		_show_achievements()
+
+
+func _show_achievements() -> void:
+	_ach_busy = true
+	await get_tree().create_timer(2.6).timeout
+	while not _ach_queue.is_empty() and is_instance_valid(self):
+		var a: Array = Records.achievement(_ach_queue.pop_front())
+		hud.toast("Achievement: " + String(a[1]), a[2], Hud.GOOD, 3.0)
+		sfx.play("perfect", -8)
+		await get_tree().create_timer(3.2).timeout
+	_ach_busy = false
+
+
+func _round_achievements() -> void:
+	if match_level >= 0:
+		if match_up > 0:
+			_achieve("match_win")
+			if match_level == 1:
+				_achieve("beat_champ")
+			elif match_level == 2:
+				_achieve("beat_pro")
+		return
+	if mulligans > 0 or swing_level == 0 or stableford or tee_level > 0 or wind_level == 0:
+		return
+	var played := 0
+	var total := 0
+	var clean := true
+	for i in holes.size():
+		if scores[i] == null:
+			continue
+		played += 1
+		total += int(scores[i])
+		if int(scores[i]) > int(course["holes"][holes[i]]["p"]):
+			clean = false
+	if played == 18 and holes.size() == 18:
+		if total < 80:
+			_achieve("break_80")
+		if _to_par() < 0:
+			_achieve("under_par")
+	if played >= 9 and played == holes.size() and clean:
+		_achieve("clean_card")
 
 
 func _records_count() -> bool:
@@ -3479,6 +3552,10 @@ func _event_done() -> void:
 	cfg.load(Championship.SETTINGS)
 	var prog := Championship.load_progress(cfg)
 	var four_new := Championship.record_result(prog, champ.event_i, res)
+	if res["won"]:
+		_achieve("champion")
+	if bool(prog.get("four_crowns", false)):
+		_achieve("four_crowns")
 	Championship.save_progress(cfg, prog)
 	cfg.save(Championship.SETTINGS)
 	var lit: Array = []

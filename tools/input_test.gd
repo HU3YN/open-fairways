@@ -571,5 +571,31 @@ func _run(main: Node) -> void:
 		ok22 = ok22 and absf(Vector2(game.wind.x, game.wind.z).length() - game.wind_mph * 0.447) < 0.01
 	ok22 = ok22 and lo >= base_m * 0.79 and hi <= base_m * 1.21 and hi - lo > base_m * 0.15 and amax <= Game.WIND_SWING + 0.01 and amax > 0.1
 	_check(ok22 and game._wind_base_mph == base_m, "wind shifts %.1f to %.1f mph around %.1f, up to %d degrees" % [lo, hi, base_m, roundi(rad_to_deg(amax))])
+	# 23. Round 62: achievements. A round of 18 birdies earns Breaking 80,
+	# Under par and Clean card; the same key twice is not new.
+	var cfg23 := ConfigFile.new()
+	cfg23.load(Records.SETTINGS)
+	var keep23 = cfg23.get_value("achievements", "earned", [])
+	cfg23.set_value("achievements", "earned", [])
+	cfg23.save(Records.SETTINGS)
+	var keep_scores: Array = game.scores.duplicate()
+	var keep_m: int = game.match_level
+	game.match_level = -1
+	game.mulligans = 0
+	game.swing_level = 1
+	game.wind_level = 1
+	game.tee_level = 0
+	game.stableford = false
+	for i in game.holes.size():
+		game.scores[i] = int(game.course["holes"][game.holes[i]]["p"]) - 1
+	game._round_achievements()
+	var got23: Array = Records.achievements()
+	var again23 := Records.earn("break_80")
+	_check(game.holes.size() == 18 and got23.has("break_80") and got23.has("under_par") and got23.has("clean_card") and not again23, "achievements: a round of birdies earns %s; earning one twice is not new" % [got23])
+	game.scores = keep_scores
+	game.match_level = keep_m
+	cfg23.load(Records.SETTINGS)
+	cfg23.set_value("achievements", "earned", keep23)
+	cfg23.save(Records.SETTINGS)
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
