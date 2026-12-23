@@ -354,6 +354,16 @@ func _refresh_records() -> void:
 		lines.append("%s:  %s" % [Championship.EVENTS[e]["short"], t])
 	if bool(progress.get("four_crowns", false)):
 		lines.append("All Four Crowns won")
+	# Round 62: achievements, the ones earned first.
+	var got: Array = Records.achievements()
+	var have: Array = []
+	var todo: Array = []
+	for a in Records.ACHIEVEMENTS:
+		(have if got.has(a[0]) else todo).append(a[1])
+	lines.append("")
+	lines.append("Achievements: %d of %d" % [have.size(), Records.ACHIEVEMENTS.size()] + ("  ·  " + ", ".join(have) if not have.is_empty() else ""))
+	if not todo.is_empty():
+		lines.append("Still to earn: " + ", ".join(todo))
 	detail.visible = true
 	detail.text = "\n".join(lines)
 	records_label.visible = false
