@@ -408,6 +408,8 @@ func load_hole() -> void:
 		wind_mph *= WIND_SCALE[wind_level]     # round 36: free play's wind setting
 	wind = Vector3(wdir.x, 0.0, wdir.y) * wind_mph * 0.447
 	world.set_wind(wdir, wind_mph)
+	_wind_base_dir = wdir
+	_wind_base_mph = wind_mph
 	# Other golfers, carts, greenkeepers, the clubhouse, houses, a far town,
 	# butterflies and the layered ambience around this hole.
 	var life := CourseLife.new()
@@ -526,7 +528,34 @@ func _v3(p: Vector2) -> Vector3:
 # A new shot: choose club, aim and place the golfer
 # ---------------------------------------------------------------------------
 
+## Round 58: the wind shifts a little between shots (up to about 15
+## degrees and a fifth of its strength either way, around the hole's own
+## wind), so each shot needs a fresh look at the dial. The field and a
+## match play rival play the hole's own wind. Not when the game plays
+## itself, so the test rounds stay comparable.
+const WIND_SWING := 0.26
+const WIND_GUST := 0.2
+var _wind_base_dir := Vector2.RIGHT
+var _wind_base_mph := 0.0
+
+
+func _shift_wind() -> void:
+	if _wind_base_mph < 0.5:
+		return
+	var was := wind_mph
+	var dir := _wind_base_dir.rotated(hole_rng.randf_range(-WIND_SWING, WIND_SWING))
+	wind_mph = _wind_base_mph * hole_rng.randf_range(1.0 - WIND_GUST, 1.0 + WIND_GUST)
+	wind = Vector3(dir.x, 0.0, dir.y) * wind_mph * 0.447
+	world.set_wind(dir, wind_mph, false)
+	_update_wind_widget()
+	var change := roundi(wind_mph) - roundi(was)
+	if absi(change) >= 2 and not practice and ball.surface_at(ball_pos) != HoleLayout.Surf.GREEN:
+		hud.toast("The wind has picked up" if change > 0 else "The wind has eased", "%d mph now" % roundi(wind_mph), Hud.DIM, 2.2)
+
+
 func _new_shot() -> void:
+	if strokes > 0 and not autoplay:
+		_shift_wind()
 	lie = ball.surface_at(ball_pos)
 	if lie == HoleLayout.Surf.OOB or lie == HoleLayout.Surf.WATER:
 		lie = HoleLayout.Surf.ROUGH
@@ -1592,7 +1621,7 @@ func _match_hole(picked_up: bool) -> String:
 	if match_over:
 		return ""
 	var spec: Dictionary = course["holes"][holes[hole_k]]
-	var mu := float(MATCH_RIVALS[match_level][1]) + Championship.hole_difficulty(spec, wind_mph, 0.0)
+	var mu := float(MATCH_RIVALS[match_level][1]) + Championship.hole_difficulty(spec, _wind_base_mph, 0.0)
 	var x := mu + _match_rng.randfn(0.0, Championship.HOLE_SD)
 	var d := clampi(roundi(x), -2, 4)
 	if d == -2 and layout.par < 5 and _match_rng.randf() > 0.06:
@@ -3203,7 +3232,7 @@ func _champ_after_hole() -> void:
 	recorded_k = hole_k
 	var h: int = holes[hole_k]
 	if champ.in_playoff:
-		var res := champ.playoff_hole(strokes, wind_mph)
+		var res := champ.playoff_hole(strokes, _wind_base_mph)
 		var parts: Array = []
 		for sc in res["scores"]:
 			parts.append("%s %s" % [sc[0], Hud.to_par_text(sc[1])])
@@ -3220,7 +3249,7 @@ func _champ_after_hole() -> void:
 		if autoplay:
 			print("CHAMPIONSHIP playoff hole %d: %s (%s)" % [champ.playoff_holes, res["result"], ", ".join(parts)])
 		return
-	var r := champ.record_hole(h, strokes, wind_mph)
+	var r := champ.record_hole(h, strokes, _wind_base_mph)
 	_update_board()
 	if autoplay:
 		print("CHAMPIONSHIP hole %d: %d strokes (par %d), position %s -> %s, total %s, nodes %d, mem %d MB" % [h + 1, strokes, layout.par, r["old_pos"], r["pos_text"], Hud.to_par_text(champ.player()["total"]), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), OS.get_static_memory_usage() / 1048576])
