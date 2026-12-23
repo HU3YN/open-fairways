@@ -10,6 +10,7 @@ extends Node3D
 ## Gamepad: D-pad or stick, A to play. Mouse: click the arrows or rows.
 
 signal play(course: int, mode: int, quality: int, light: int)
+signal practice(course: int, quality: int, light: int)     # round 43
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 signal resume(kind: String, quality: int)   # round 23: carry on the saved round
 
@@ -17,7 +18,7 @@ const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship"]
+const MENU_MODES := ["Free play", "Championship", "Practice"]
 
 var course_i := 0
 var mode := 0
@@ -195,7 +196,9 @@ func _build_ui() -> void:
 ## Only the rows that belong to the current page are shown; up/down skips the rest.
 func _row_visible(key: String) -> bool:
 	match key:
-		"course", "mode", "wind":
+		"course", "wind":
+			return menu_mode == 0 or menu_mode == 2
+		"mode":
 			return menu_mode == 0
 		"event", "length", "level":
 			return menu_mode == 1
@@ -225,7 +228,7 @@ func _update_focus() -> void:
 ## Round 23: a Resume button and a line about the round when one is saved
 ## for this page (free play or championship).
 func _refresh_resume() -> void:
-	var d: Dictionary = _saved.get("champ" if menu_mode == 1 else "play", {})
+	var d: Dictionary = {} if menu_mode == 2 else _saved.get("champ" if menu_mode == 1 else "play", {})
 	resume_btn.visible = not d.is_empty()
 	resume_label.visible = not d.is_empty()
 	if not d.is_empty():
@@ -351,7 +354,7 @@ func change(key: String, step: int) -> void:
 			# The scenery behind the menu shows the chosen time of day.
 			rebuild_t = 0.7
 		"menu_mode":
-			menu_mode = (menu_mode + step + 2) % 2
+			menu_mode = (menu_mode + step + MENU_MODES.size()) % MENU_MODES.size()
 			_update_focus()
 			if _bg_course() != built_course:
 				rebuild_t = 0.7
@@ -372,6 +375,8 @@ func _on_action(id: String) -> void:
 		sfx.play("ui_select", -4)
 		if menu_mode == 1:
 			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
+		elif menu_mode == 2:
+			practice.emit(course_i, quality, light)
 		else:
 			play.emit(course_i, mode, quality, light)
 	elif id == "resume":

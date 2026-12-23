@@ -7,6 +7,7 @@ extends Node3D
 ##   --quick              skip the menu and start straight away
 ##   --course N           0, 1, 2 or 3 (Halcyon Bluffs, Cedar Hollow, Sunstone Canyon, Ironwood Ridge)
 ##   --holes M            0 = 18 holes, 1 = front 9, 2 = back 9
+##   --practice           practice mode on the course (no score; round 43)
 ##   --championship N     play championship N instead of free play (skips the menu):
 ##                        0 Founders Invitational, 1 Summit Championship,
 ##                        2 Seaboard Open, 3 Continental Championship
@@ -63,6 +64,8 @@ func _ready() -> void:
 		resume_game(str(opts["resume"]), int(opts.get("quality", cfg["quality"])))
 	elif opts.has("championship"):
 		start_championship(int(opts["championship"]), int(opts.get("length", cfg["length"])), int(opts.get("field", cfg["level"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
+	elif opts.has("practice"):
+		start_practice(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("quick") or opts.has("autoplay"):
 		start_game(int(opts.get("course", cfg["course"])), int(opts.get("holes", cfg["mode"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	else:
@@ -145,6 +148,7 @@ func show_menu() -> void:
 		menu.menu_mode = clampi(int(opts["menu-mode"]), 0, 1)
 	add_child(menu)
 	menu.play.connect(start_game)
+	menu.practice.connect(start_practice)
 	menu.play_championship.connect(start_championship)
 	menu.resume.connect(resume_game)
 	if opts.has("menu-shot"):
@@ -169,6 +173,26 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = not game.autoplay or opts.has("save-resume")
+	add_child(game)
+	_add_audit()
+	game.exit_to_menu.connect(show_menu)
+
+
+## Round 43: practice on a course (no score, nothing saved; the round in
+## progress, if any, is kept).
+func start_practice(c: int, q: int, l: int = 0) -> void:
+	c = clampi(c, 0, CourseCatalog.course_count() - 1)
+	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	if menu:
+		menu.queue_free()
+		menu = null
+	game = Game.new()
+	game.practice = true
+	game.setup(c, 0, q, l)
+	game.autoplay = opts.has("autoplay")
+	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
+	game.save_progress = false
 	add_child(game)
 	_add_audit()
 	game.exit_to_menu.connect(show_menu)

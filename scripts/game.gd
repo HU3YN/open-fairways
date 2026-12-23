@@ -215,6 +215,9 @@ func _ready() -> void:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
 		hud.build_caddie_note()
 		caddie_tips = _load_tips()
+	if practice:
+		save_progress = false
+		hud.set_practice(true)
 	swing_level = 1 if autoplay else load_swing_level()
 	rumble_on = load_rumble()
 	hud.set_rumble_label(rumble_on)
@@ -360,6 +363,10 @@ func load_hole() -> void:
 	strokes = 0
 	var t := layout.tee_pos
 	ball_pos = Vector3(t.x, world.terrain.height(t.x, t.y) + BallPhysics.RADIUS, t.y)
+	if practice:
+		_prac_spot = _prac_pos(_prac_k)
+		ball_pos = _prac_spot
+		_prac_club = -1
 	shot_from = ball_pos
 	hud.set_hole(h + 1, layout.par, layout.yards)
 	hud.minimap.setup(layout, world.terrain)
@@ -640,8 +647,12 @@ func _enter_aim() -> void:
 func _update_hint() -> void:
 	if _can_gimme():
 		hud.hint("Inside 2 feet: G to tap it in (one stroke)   ·   or putt it: click to start, click to set power, click on the line")
+	elif club == Clubs.PUTTER and practice:
+		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E putt length   ·   H controls")
 	elif club == Clubs.PUTTER:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   H controls")
+	elif practice:
+		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E club   ·   F punch or flop   ·   H controls")
 	else:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view")
 
@@ -1189,6 +1200,11 @@ func _on_ball_stopped() -> void:
 	match ball.state:
 		BallPhysics.State.HOLED:
 			ball_pos = ball.pos
+			if practice:
+				hud.toast("In the hole!", "Another from the same spot.", Hud.GOOD, 2.2)
+				sfx.play("clap_small", -10)
+				_practice_next()
+				return
 			round_stats.shot_end(0.0, HoleLayout.Surf.GREEN, Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length(), 0, true)
 			_hole_finished(false)
 			return
@@ -1223,12 +1239,17 @@ func _on_ball_stopped() -> void:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
 			hud.toast(head, sub, Hud.TEXT, 2.4)
 			round_stats.shot_end(d, s, total, 0, false)
-			if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER:
+			if (lie == HoleLayout.Surf.TEE or practice) and club != Clubs.PUTTER:
 				_show_shot_stats(carry, total)
 	_update_score_label()
 	if champ:
 		_react(_shot_reaction())
 		_say(_booth_line())
+	if practice:
+		if pending_result == "water" or pending_result == "oob":
+			hud.toast("In the water" if pending_result == "water" else "Out of bounds", "Another from the same spot.", Hud.BAD, 2.2)
+		_practice_next()
+		return
 	if strokes >= MAX_STROKES:
 		hud.toast("Picked up", "Maximum of %d strokes on a hole." % MAX_STROKES, Hud.DIM, 2.6)
 		_hole_finished(true)
@@ -1761,8 +1782,126 @@ func _take_mulligan() -> void:
 	hud.toast("Mulligan", "Take that one again. The stroke comes off.", Hud.DIM, 2.0)
 
 
+## Round 43: Practice mode (start menu). Hit as many balls as you like
+## from one spot on any hole of the course: the tee, 150, 100 or 50
+## yards out along the fairway, a chip from just off the green, or a
+## 20-foot putt. Every ball comes back to the same spot with the club you
+## last used; nothing is counted or saved. Keys 1 to 6 pick the spot and N
+## the next hole (both also in the pause menu).
+const PRAC_SPOTS := ["Tee", "150 yards", "100 yards", "50 yards", "Chip", "Putt"]
+var practice := false
+var _prac_k := 0
+var _prac_spot := Vector3.ZERO
+var _prac_club := -1
+var _prac_type := 0
+
+
+func _prac_pos(k: int) -> Vector3:
+	var t2 := layout.tee_pos
+	var p := t2
+	var total: float = layout.route_cum[layout.route_cum.size() - 1]
+	match k:
+		1, 2, 3:
+			# The point on the route that far from the pin in a straight line.
+			var back_m: float = [0.0, 150.0, 100.0, 50.0][k] / ShotMaker.YD
+			var s_at := 0.0
+			var lo := 0.0
+			var hi := total
+			if _route_at(0.0).distance_to(layout.pin) > back_m:
+				for i in 24:
+					var mid := (lo + hi) * 0.5
+					if _route_at(mid).distance_to(layout.pin) > back_m:
+						lo = mid
+					else:
+						hi = mid
+				s_at = lo
+			p = _route_at(s_at)
+			# Slide back along the route out of water or sand.
+			for i in 40:
+				var sf := layout.surface_at(p, world.terrain.height(p.x, p.y))
+				if sf != HoleLayout.Surf.WATER and sf != HoleLayout.Surf.OOB and sf != HoleLayout.Surf.SAND:
+					break
+				s_at -= 3.0
+				p = _route_at(maxf(s_at, 0.0))
+		4:
+			# Just off the green, on the way in.
+			var s_at := total
+			p = layout.pin
+			for i in 80:
+				s_at -= 1.0
+				p = _route_at(maxf(s_at, 0.0))
+				if layout.green_sdf(p) > 2.5:
+					break
+			for i in 20:
+				var sf := layout.surface_at(p, world.terrain.height(p.x, p.y))
+				if sf != HoleLayout.Surf.WATER and sf != HoleLayout.Surf.SAND:
+					break
+				s_at -= 1.5
+				p = _route_at(maxf(s_at, 0.0))
+		5:
+			var back := (_route_at(total - 12.0) - layout.pin).normalized()
+			p = layout.pin + back * 6.1
+			for i in 8:
+				if layout.green_sdf(p) < -0.4:
+					break
+				p = layout.pin + back * (6.1 - 0.6 * (i + 1))
+	return Vector3(p.x, world.terrain.height(p.x, p.y) + BallPhysics.RADIUS, p.y)
+
+
+func _route_at(s: float) -> Vector2:
+	var r := layout.route
+	var c := layout.route_cum
+	for i in r.size() - 1:
+		if s <= c[i + 1]:
+			var seg := c[i + 1] - c[i]
+			return r[i].lerp(r[i + 1], (s - c[i]) / maxf(seg, 0.001))
+	return r[r.size() - 1]
+
+
+## The ball comes back to the practice spot for the next one.
+func _practice_next() -> void:
+	_prac_club = club
+	_prac_type = shot_type
+	strokes = 0
+	ball.plugged = false
+	_mull = {}
+	_hole_shots.clear()
+	ball_pos = _prac_spot
+	_set_state(S.RESULT)
+	result_wait = 1.8 if not autoplay else 0.4
+
+
+func _practice_restore() -> void:
+	if _prac_club >= 0 and Clubs.allowed(lie, _prac_club) and (lie == HoleLayout.Surf.GREEN) == (_prac_club == Clubs.PUTTER):
+		club = _prac_club
+		if ShotMaker.shot_type_ok(_prac_type, club):
+			shot_type = _prac_type
+		_default_aim()
+		_refresh_slope()
+		_place_golfer()
+		preview_dirty = true
+		pin_power = -1.0
+		_update_club_hud()
+		_update_hint()
+
+
+func _practice_go(k: int) -> void:
+	if not practice or state != S.AIM:
+		return
+	_prac_k = k
+	_prac_spot = _prac_pos(k)
+	_prac_club = -1
+	ball_pos = _prac_spot
+	_new_shot()
+	_enter_aim()
+	cam.snap()
+	hud.toast("Practice: " + PRAC_SPOTS[k], "%d yds to the pin" % roundi(_dist_to_pin() * ShotMaker.YD) if k < 5 else "%d ft to the pin" % roundi(_dist_to_pin() * 3.281), Hud.TEXT, 1.8)
+
+
 func _after_result() -> void:
 	_new_shot()
+	if practice:
+		_practice_restore()
 	_enter_aim()
 	if _dipping:
 		# A drop or re-tee far away: the screen is dark, so cut and fade in.
@@ -2057,6 +2196,15 @@ func _block_input(sec: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if practice and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
+		var kc: int = (event as InputEventKey).physical_keycode
+		if kc >= KEY_1 and kc <= KEY_6:
+			_practice_go(kc - KEY_1)
+			return
+		if kc == KEY_N:
+			hole_k = (hole_k + 1) % holes.size()
+			load_hole()
+			return
 	if event.is_action_pressed("fullscreen"):
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -2124,6 +2272,14 @@ func _on_menu(id: String) -> void:
 	match id:
 		"resume":
 			_set_paused(false)
+		"prac_spot":
+			_set_paused(false)
+			_practice_go((_prac_k + 1) % PRAC_SPOTS.size())
+		"prac_hole":
+			_set_paused(false)
+			if state == S.AIM:
+				hole_k = (hole_k + 1) % holes.size()
+				load_hole()
 		"restart_hole":
 			_set_paused(false)
 			if champ and recorded_k == hole_k:
