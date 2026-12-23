@@ -257,5 +257,38 @@ func _run(main: Node) -> void:
 		"pause menu turns rumble %s and saves it" % ("off" if was_on else "on"))
 	game._on_menu("rumble")
 	_check(game.rumble_on == was_on and Game.load_rumble() == was_on, "and back %s" % ("on" if was_on else "off"))
+	# 12. Round 39: unplayable lie. A ball just next to a tree trunk: U drops
+	# it within two club lengths, no nearer the hole, on a clearer spot,
+	# for one stroke.
+	var mid: Vector2 = (game.layout.tee_pos + game.layout.pin) * 0.5
+	var best_t := Vector4.ZERO
+	var best_d := 1e9
+	for t in game.world.trunks:
+		var dd := Vector2(t.x, t.z).distance_to(mid)
+		var tq := Vector2(t.x, t.z) + (game.layout.pin - Vector2(t.x, t.z)).normalized() * (t.w + 0.35)
+		var sq := game.layout.surface_at(tq, game.world.terrain.height(tq.x, tq.y))
+		if dd < best_d and sq != HoleLayout.Surf.WATER and sq != HoleLayout.Surf.OOB and sq != HoleLayout.Surf.GREEN and sq != HoleLayout.Surf.TEE:
+			best_d = dd
+			best_t = t
+	if best_d < 1e8:
+		var bq := Vector2(best_t.x, best_t.z) + (game.layout.pin - Vector2(best_t.x, best_t.z)).normalized() * (best_t.w + 0.35)
+		game.ball_pos = Vector3(bq.x, game.world.terrain.height(bq.x, bq.y) + BallPhysics.RADIUS, bq.y)
+		game.strokes = maxi(game.strokes, 1)
+		game._set_state(Game.S.AIM)
+		game._new_shot()
+		game._enter_aim()
+		await _wait(0.4)
+		var rank0 := {}
+		var sc0: float = game._drop_score(bq, game.lie, rank0)
+		var d_before: float = game._dist_to_pin()
+		var st0: int = game.strokes
+		await _key(KEY_U)
+		await _wait(0.9)
+		var moved: float = Vector2(game.ball_pos.x - bq.x, game.ball_pos.z - bq.y).length()
+		var sc1: float = game._drop_score(Vector2(game.ball_pos.x, game.ball_pos.z), game.lie, rank0)
+		_check(game.state == Game.S.AIM and game.strokes == st0 + 1 and moved > 0.5 and moved <= Game.UNPLAYABLE_R + 0.01 and game._dist_to_pin() >= d_before - 0.02 and sc1 < sc0,
+			"U by a tree trunk: one-stroke drop %.1f m away, no nearer the hole (%.1f -> %.1f m), clearer spot (%.1f -> %.1f)" % [moved, d_before, game._dist_to_pin(), sc0, sc1])
+	else:
+		print("SKIP no tree for the unplayable check")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
