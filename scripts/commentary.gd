@@ -67,6 +67,14 @@ const LINES := {
 		"Off the pin and in! You can't plan that.",
 		"It hit the flag and dropped! What a break!",
 	],
+	"record_drive": [
+		"That's the longest drive of the career. %d yards!",
+		"A new personal best off the tee. %d yards!",
+	],
+	"record_putt": [
+		"From %d feet! The longest putt of the career!",
+		"Never holed one that long before. %d feet!",
+	],
 	"lag_good": [
 		"Beautiful pace on that one.",
 		"Lag putting at its best. A tap-in left.",
