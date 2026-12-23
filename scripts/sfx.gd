@@ -237,6 +237,30 @@ func _on_bird_timer() -> void:
 	bird_timer.start(randf_range(BIRD_GAP_MIN, BIRD_GAP_MAX))
 
 
+## Round 51: "vol:<key>:<step>" from a Settings page (the pause menu's, or
+## the start menu's since round 54). A click past full wraps to off; the
+## keys and the stick stop at the ends. A short sound on that bus lets you
+## hear the new level.
+func change_volume(id: String, hud: Hud) -> void:
+	var parts := id.split(":")
+	var key := parts[1]
+	var step := int(parts[2])
+	var v := load_volume(key) + step
+	if step > 0 and v > 10 and not Input.is_action_pressed("ui_right"):
+		v = 0
+	v = clampi(v, 0, 10)
+	save_volume(key, v)
+	apply_volumes()
+	hud.set_volume_label(key, v)
+	match key:
+		"crowd":
+			crowd_react("good", 0.6)
+		"nature":
+			play_bird_now()
+		_:
+			play("ui_select", -6)
+
+
 ## Round 51: one bird call now, at an audible level, so the Nature volume
 ## can be heard while it is changed in the pause menu.
 func play_bird_now() -> void:

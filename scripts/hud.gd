@@ -618,13 +618,20 @@ func set_volume_label(key: String, v: int) -> void:
 		b.text = "%s     <  %d%%  >" % [String(b.get("caption")).to_upper(), v * 10]
 
 
-func show_settings(on: bool) -> void:
+func show_settings(on: bool, from_menu := false) -> void:
 	settings_open = on
 	settings_box.visible = on
-	pause_box.visible = not on
+	pause_box.visible = not on and not from_menu
+	if from_menu:
+		# Round 54: the start menu opens the same page on its own.
+		pause_panel.visible = on
+		layer = 20 if on else 5      # above the start menu's own layer (10)
+		(pause_panel as ColorRect).color.a = 0.88 if on else 0.6   # the menu's rows don't show through
+		if on:
+			set_rumble_label(Game.load_rumble())
 	if on:
 		(volume_btns["master"] as Button).grab_focus()
-	else:
+	elif not from_menu:
 		(pause_box.get_child(pause_box.get_child_count() - 3) as Button).grab_focus()
 
 

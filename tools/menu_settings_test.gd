@@ -1,0 +1,72 @@
+extends SceneTree
+## Round 54: the start menu's Settings button opens the sound and rumble
+## page; left lowers a level, Esc comes back to the menu with Settings
+## focused. Run: godot --headless --path . --script tools/menu_settings_test.gd
+
+var fails := 0
+
+
+func _check(ok: bool, what: String) -> void:
+	print(("PASS " if ok else "FAIL ") + what)
+	if not ok:
+		fails += 1
+
+
+func _key(k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.keycode = k
+		e.pressed = down
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+		await process_frame
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _init() -> void:
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	_run(main)
+
+
+func _run(main: Node) -> void:
+	var menu: StartMenu = null
+	for i in 20000:
+		await process_frame
+		menu = main.get("menu")
+		if menu and menu.settings_btn:
+			break
+	await _frames(30)
+	var keep := Sfx.load_volume("crowd")
+	var keep_r := Game.load_rumble()
+	Sfx.save_volume("crowd", 10)
+	menu.settings_btn.grab_focus()
+	await _frames(2)
+	await _key(KEY_ENTER)
+	await _frames(3)
+	_check(menu.hud.settings_open and menu.hud.pause_panel.visible and not menu.hud.pause_box.visible, "Settings opens the page from the menu (pause buttons hidden)")
+	var cb: Button = menu.hud.volume_btns["crowd"]
+	cb.grab_focus()
+	await _frames(2)
+	await _key(KEY_LEFT)
+	await _frames(3)
+	var ci := AudioServer.get_bus_index("Crowd")
+	_check(Sfx.load_volume("crowd") == 9 and absf(AudioServer.get_bus_volume_db(ci) - linear_to_db(0.81)) < 0.1 and cb.text.contains("90%"), "left on Crowd sets 90%% (%s)" % cb.text.strip_edges())
+	menu.hud.rumble_btn.grab_focus()
+	await _frames(2)
+	await _key(KEY_ENTER)
+	await _frames(3)
+	_check(Game.load_rumble() != keep_r and menu.hud.rumble_btn.text.ends_with("OFF" if keep_r else "ON"), "rumble toggles from the menu (%s)" % menu.hud.rumble_btn.text)
+	await _key(KEY_ESCAPE)
+	await _frames(3)
+	_check(not menu.hud.settings_open and not menu.hud.pause_panel.visible and menu.settings_btn.has_focus(), "Esc goes back to the menu, Settings focused")
+	Sfx.save_volume("crowd", keep)
+	Game.save_rumble(keep_r)
+	Sfx.apply_volumes()
+	print("MENU SETTINGS TEST DONE, fails: %d" % fails)
+	quit()
