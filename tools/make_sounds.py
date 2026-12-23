@@ -261,6 +261,16 @@ def lip(sec=0.7):
     return out + scrape
 
 
+def pin(sec=0.6):
+    """Round 37: the ball hitting the fibreglass flagstick: a dull, hollow
+    knock with a short wobble as the pole shakes in the cup."""
+    t = t_axis(sec)
+    k = thud(sec, 620, 0.025, 0.7, 900, 4500)
+    k += tone(sec, 1480, 0.03) * 0.3
+    wobble = tone(sec, 210, 0.12) * (0.6 + 0.4 * np.sin(2 * np.pi * 14 * t)) * 0.25
+    return k + wobble
+
+
 def main():
     save("hit_driver", club_hit(0.5, 2500, 9000, 180, 2900, 0.12, 0.9))
     save("hit_iron", club_hit(0.45, 2000, 8000, 240, 3600, 0.18, 0.7))
@@ -288,6 +298,8 @@ def main():
     save("roll", loop_noise(3.0, roll_texture), 0.5)
     save("lip", lip(), 0.8)
     save("land_hard", thud(0.22, 380, 0.012, 1.0, 1500, 7000) + tone(0.22, 2100, 0.01) * 0.3, 0.6)
+    # Round 37.
+    save("pin", pin(), 0.75)
     print("sounds written to", os.path.abspath(OUT))
 
 

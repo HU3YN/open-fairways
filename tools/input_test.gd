@@ -232,5 +232,21 @@ func _run(main: Node) -> void:
 	var th: Dictionary = game.course["theme"]
 	_check(game.wind_level == Game.load_wind_level() and game.wind_mph <= (float(th["wind_max"]) + 0.01) * Game.WIND_SCALE[game.wind_level],
 		"wind setting %s, wind %.1f mph within the course's range" % [Game.WIND_LEVELS[game.wind_level], game.wind_mph])
+	# 10. Round 37: the flagstick is in play. A ball thrown flat at the pole
+	# at waist height bounces back off it; one dropping onto the base of
+	# the pole falls into the cup.
+	var pb := BallPhysics.new(game.world)
+	var pin3 := Vector3(game.layout.pin.x, game.world.terrain.height(game.layout.pin.x, game.layout.pin.y), game.layout.pin.y)
+	pb.launch(pin3 + Vector3(-3.0, 1.0, 0.0), Vector2.RIGHT, 8.0, 0.0001, 0.0, 0.0)
+	pb.state = BallPhysics.State.FLYING
+	for i in 120:
+		pb.step(BallPhysics.DT)
+	_check(pb.pin_hit and pb.vel.x < 0.0, "ball thrown at the flagstick bounces off it (pin hit %s, speed back %.1f m/s)" % [pb.pin_hit, -pb.vel.x])
+	pb.launch(pin3 + Vector3(-0.6, 0.12, 0.0), Vector2.RIGHT, 3.0, 0.0001, 0.0, 0.0)
+	pb.state = BallPhysics.State.FLYING
+	pb.vel.y = -0.3
+	for i in 480:
+		pb.step(BallPhysics.DT)
+	_check(pb.pin_hit and pb.state == BallPhysics.State.HOLED, "ball dropping onto the bottom of the pole falls in (state %d)" % pb.state)
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

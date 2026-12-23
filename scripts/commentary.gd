@@ -58,6 +58,15 @@ const LINES := {
 		"It lipped out! So close.",
 		"Round the edge and out. Agonising.",
 	],
+	"pin_out": [
+		"Off the flagstick! Inches from going in.",
+		"It hit the pin and stayed out. Unlucky.",
+		"Clattered the flag. That was nearly in.",
+	],
+	"pin_in": [
+		"Off the pin and in! You can't plan that.",
+		"It hit the flag and dropped! What a break!",
+	],
 	"lag_good": [
 		"Beautiful pace on that one.",
 		"Lag putting at its best. A tap-in left.",
