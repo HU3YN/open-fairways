@@ -77,6 +77,37 @@ var preview_dirty := true
 var preview_t := 0.0
 var pin_power := -1.0
 var landing_view := false
+var lie_view := false        # round 55: the low look at the ball
+
+
+## Round 55: what the ball view says about the lie: [head, line].
+func _lie_words() -> Array:
+	var nm: String = HoleLayout.SURF_NAMES[lie]
+	var line := ""
+	if lie_mod == "buried":
+		line = "Buried in the sand: it comes out short and low"
+	elif lie_mod == "flier":
+		line = "A flier: little spin, it flies further and runs"
+	else:
+		match lie:
+			HoleLayout.Surf.TEE:
+				line = "On the tee box"
+			HoleLayout.Surf.FAIRWAY, HoleLayout.Surf.GREEN:
+				line = "A clean lie"
+			HoleLayout.Surf.FIRST_CUT, HoleLayout.Surf.COLLECTION, HoleLayout.Surf.FRINGE:
+				line = "Sitting up nicely"
+			HoleLayout.Surf.ROUGH:
+				line = "Down in the grass: less spin, less control"
+			HoleLayout.Surf.SAND:
+				line = "Sitting on top of the sand"
+			HoleLayout.Surf.WASTE:
+				line = "On hard, sandy ground"
+	var sl := ShotMaker.slope_words(lie_slope)
+	if sl != "" and lie != HoleLayout.Surf.GREEN:
+		line += "  ·  " + sl.to_lower()
+	if _stance_wet:
+		line += "  ·  feet in the water"
+	return [nm, line]
 var shot_from := Vector3.ZERO
 var flight_track := PackedVector2Array()
 var result_wait := 0.0
@@ -508,6 +539,7 @@ func _new_shot() -> void:
 	shape_mode = 0
 	shot_type = 0
 	landing_view = false
+	lie_view = false
 	_default_aim()
 	_refresh_slope()
 	_place_golfer()
@@ -703,11 +735,11 @@ func _update_hint() -> void:
 	elif club == Clubs.PUTTER and practice:
 		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E putt length   ·   H controls")
 	elif club == Clubs.PUTTER:
-		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   H controls")
+		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   C ball view   ·   H controls")
 	elif practice:
 		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E club   ·   F punch or flop   ·   H controls")
 	else:
-		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view")
+		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view, ball view")
 
 
 func _aim_update(dt: float) -> void:
@@ -771,9 +803,23 @@ func _aim_update(dt: float) -> void:
 			_start_replay()
 			return
 		hud.hint("No shot to replay yet")
-	if Input.is_action_just_pressed("landing_view") and club != Clubs.PUTTER:
-		landing_view = not landing_view
-		cam.mode = CameraRig.Mode.LANDING if landing_view else CameraRig.Mode.AIM
+	if Input.is_action_just_pressed("landing_view"):
+		# Round 55: C (Y) goes aim -> landing -> the ball -> aim; with the
+		# putter, aim -> the ball -> aim.
+		if lie_view:
+			lie_view = false
+			cam.mode = CameraRig.Mode.AIM
+			preview_dirty = true
+		elif landing_view or club == Clubs.PUTTER:
+			landing_view = false
+			lie_view = true
+			cam.mode = CameraRig.Mode.LIE
+			vis.hide_aim()
+			var lw := _lie_words()
+			hud.toast(lw[0], lw[1], Hud.TEXT, 2.6)
+		else:
+			landing_view = true
+			cam.mode = CameraRig.Mode.LANDING
 	cam.set_aim(ball_pos, aim_dir, club == Clubs.PUTTER)
 	preview_t -= dt
 	if preview_dirty and preview_t <= 0.0:
@@ -857,6 +903,9 @@ func _change_club(step: int) -> void:
 func _update_preview() -> void:
 	preview_dirty = false
 	preview_t = 0.08
+	if lie_view:
+		vis.hide_aim()     # round 55: nothing drawn over the ball view
+		return
 	var sp := ShotMaker.params(club, 1.0, lie, spin_mode, 0.0, putt_range, shape_mode, lie_slope, lie_mod, shot_type)
 	var dist := _dist_to_pin()
 	# Round 19: the aim arc, its landing ring and the flag on the power bar
@@ -939,9 +988,13 @@ func _start_backswing() -> void:
 	if bcast:
 		bcast.hide_lower_third()
 	hud.hint("Click to set the power")
-	if landing_view:
+	if landing_view or lie_view:
+		var was_lie := lie_view
 		landing_view = false
+		lie_view = false
 		cam.mode = CameraRig.Mode.AIM
+		if was_lie:
+			_update_preview()
 
 
 func _move_power(t: float) -> void:

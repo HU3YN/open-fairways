@@ -536,5 +536,25 @@ func _run(main: Node) -> void:
 	Sfx.apply_volumes()
 	_check(not game.paused and AudioServer.get_bus_index("Crowd") >= 0 and AudioServer.get_bus_index("Nature") >= 0 and game.sfx.players[0].bus == "Effects" and game.sfx.ambience.bus == "Nature",
 		"shot sounds, crowd and nature each on their own bus; Esc resumes")
+	# 21. Round 55: C goes aim -> landing -> ball view -> aim (putter: aim ->
+	# ball view -> aim), and the aim line hides in the ball view.
+	game.scores[game.hole_k] = null
+	game.club = 0
+	game._enter_aim()
+	await _wait(0.3)
+	var modes21: Array = []
+	for i in 3:
+		await _key(KEY_C)
+		await _wait(0.15)
+		modes21.append(game.cam.mode)
+	var arc_hidden: bool = modes21[1] == CameraRig.Mode.LIE
+	game.club = Clubs.PUTTER
+	await _key(KEY_C)
+	await _wait(0.15)
+	var putt21: int = game.cam.mode
+	await _key(KEY_C)
+	await _wait(0.15)
+	_check(modes21 == [CameraRig.Mode.LANDING, CameraRig.Mode.LIE, CameraRig.Mode.AIM] and putt21 == CameraRig.Mode.LIE and game.cam.mode == CameraRig.Mode.AIM and arc_hidden,
+		"C cycles landing view, ball view, aim (%s); with the putter straight to the ball view" % [modes21])
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
