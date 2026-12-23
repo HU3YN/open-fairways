@@ -288,9 +288,13 @@ func _process(dt: float) -> void:
 			_g_off += cp - global_position
 			global_position = cp
 		_keep_above_ground()
-	elif (mode == Mode.AIM or mode == Mode.FLIGHT) and _anchor != Vector3.INF:
-		var cp := _clear_of_trees(_anchor, global_position, 1.6)
-		if cp != global_position:
+	elif (mode == Mode.AIM or mode == Mode.FLIGHT or mode == Mode.ORBIT) and _anchor != Vector3.INF:
+		# Round 34: the slow circle at the end of a hole or round too: the
+		# spring could carry it into a crown between two cleared targets.
+		var cp := _clear_of_trees(_anchor, global_position, 3.0 if mode == Mode.ORBIT else 1.6)
+		if cp != global_position and mode == Mode.ORBIT:
+			global_position = global_position.lerp(cp, 1.0 - exp(-h * 12.0))
+		elif cp != global_position:
 			global_position = cp
 			_pos_vel *= 0.5
 	# Round 26: in a replay the fixed camera zooms in as the ball goes
@@ -420,7 +424,15 @@ func _update_targets(dt: float) -> void:
 				target_look -= right * orbit_look_side
 			# Round 12: the slow circle round the green at the end of a
 			# hole or round could pass through a tree's leaves.
-			target_pos = _clear_of_trees(orbit_center + Vector3(0, orbit_look_h, 0), target_pos, 3.0)
+			_anchor = orbit_center + Vector3(0, orbit_look_h, 0)
+			# Round 34: a tree in the way lifts the circle over it (a crane
+			# move) rather than pulling the camera in through the leaves.
+			var lifted := target_pos
+			for k in 12:
+				if _clear_of_trees(_anchor, lifted, 3.0) == lifted:
+					break
+				lifted.y += 2.0
+			target_pos = _clear_of_trees(_anchor, lifted, 3.0)
 			follow_speed = 2.0
 
 
