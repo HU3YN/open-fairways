@@ -290,5 +290,44 @@ func _run(main: Node) -> void:
 			"U by a tree trunk: one-stroke drop %.1f m away, no nearer the hole (%.1f -> %.1f m), clearer spot (%.1f -> %.1f)" % [moved, d_before, game._dist_to_pin(), sc0, sc1])
 	else:
 		print("SKIP no tree for the unplayable check")
+	# 13. Round 40: a putt tracking at the hole slows down for its last few
+	# feet. Find a 4 m putt on this green that drops, then roll it live.
+	var found := {}
+	var pinv: Vector2 = game.layout.pin
+	for ai in 16:
+		var from2: Vector2 = pinv + Vector2.from_angle(TAU * ai / 16.0) * 4.0
+		if game.layout.green_sdf(from2) > -0.5:
+			continue
+		var p3 := Vector3(from2.x, game.world.terrain.height(from2.x, from2.y) + BallPhysics.RADIUS, from2.y)
+		for pk in range(4, 60):
+			var spp := ShotMaker.params(Clubs.PUTTER, pk * 0.01, HoleLayout.Surf.GREEN, 0, 0.0, 1)
+			var pr := BallPhysics.predict(game.world, p3, (pinv - from2).normalized(), spp["speed"], spp["launch"], 0.0, 0.0, Vector3.ZERO, 20.0)
+			if pr["state"] == BallPhysics.State.HOLED:
+				found = {"pos": p3, "dir": (pinv - from2).normalized(), "sp": spp}
+				break
+		if not found.is_empty():
+			break
+	if found.is_empty():
+		print("SKIP no straight-in 4 m putt found for the slow-motion check")
+	else:
+		game.ball_pos = found["pos"]
+		game._set_state(Game.S.AIM)
+		game._new_shot()
+		game.club = Clubs.PUTTER
+		game.shot_dist0 = 4.0
+		game.drama_k = 1.0
+		game.drama_seen = false
+		var fsp: Dictionary = found["sp"]
+		game.ball.wind = Vector3.ZERO
+		game.ball.launch(found["pos"], found["dir"], fsp["speed"], fsp["launch"], 0.0, 0.0)
+		game.flight_track = PackedVector2Array([Vector2(found["pos"].x, found["pos"].z)])
+		game._set_state(Game.S.FLIGHT)
+		var t0 := Time.get_ticks_msec()
+		var min_k := 1.0
+		while game.state == Game.S.FLIGHT and Time.get_ticks_msec() - t0 < 20000:
+			await process_frame
+			min_k = minf(min_k, game.drama_k)
+		_check(game.drama_seen and min_k < 0.6 and game.ball.state == BallPhysics.State.HOLED,
+			"a 4 m putt tracking at the cup slows to %.2f speed for its last feet, then drops" % min_k)
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
