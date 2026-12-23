@@ -855,7 +855,7 @@ func _aim_update(dt: float) -> void:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
 		_start_backswing()
-	if autoplay and not hold_aim and not cam.gliding() and state_t > (2.0 if human_pace else 0.6):
+	if autoplay and not hold_aim and not _conceding and not cam.gliding() and state_t > (2.0 if human_pace else 0.6):
 		_auto_shot()
 
 
@@ -1612,6 +1612,7 @@ func _match_setup() -> void:
 	match_up = 0
 	match_played = 0
 	match_over = false
+	conceded = 0
 	rival_scores = []
 	rival_scores.resize(holes.size())
 
@@ -2420,6 +2421,39 @@ func _after_result() -> void:
 		var dur := cam.glide_to_aim()
 		golfer.fade_in(dur * 0.45, dur * 0.1)
 		_block_input(maxf(0.2, dur - 0.25))
+	if match_level >= 0 and not match_over and lie == HoleLayout.Surf.GREEN and _dist_to_pin() <= CONCEDE_M:
+		_concede_later()
+
+
+## Round 61: in match play the rival gives you a putt inside 3 feet.
+const CONCEDE_M := 0.92
+var conceded := 0
+
+
+var _conceding := false
+
+
+func _concede_later() -> void:
+	_conceding = true
+	await _concede_wait()
+	_conceding = false
+
+
+func _concede_wait() -> void:
+	var k := hole_k
+	var s := strokes
+	await get_tree().create_timer(0.7).timeout
+	if state != S.AIM or hole_k != k or strokes != s or paused:
+		return
+	hud.toast("%s gives you the putt" % rival_name.split(" ")[0], "%d ft  ·  that's good" % maxi(1, roundi(_dist_to_pin() * 3.281)), Hud.TEXT, 2.0)
+	_block_input(1.3)
+	await get_tree().create_timer(1.2).timeout
+	if state != S.AIM or hole_k != k or strokes != s:
+		return
+	while paused:
+		await get_tree().process_frame
+	conceded += 1
+	_take_gimme()
 
 
 ## Round 11 dipped to dark and cut for any big move between shots; round 13

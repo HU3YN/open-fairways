@@ -29,6 +29,17 @@ func _run(main: Node, saved_before: Dictionary) -> void:
 		if game and game.state == Game.S.AIM:
 			break
 	_check(game.match_level >= 0 and game.rival_name != "" and not game.save_progress, "match play vs %s (%s)" % [game.rival_name, Game.MATCH_RIVALS[game.match_level][0]])
+	# Round 61: a putt inside 3 feet is given.
+	var lay: HoleLayout = game.layout
+	var back := (lay.tee_pos - lay.pin).normalized()
+	var spot := lay.pin + back * 0.6
+	game.ball_pos = Vector3(spot.x, game.world.terrain.height(spot.x, spot.y) + BallPhysics.RADIUS, spot.y)
+	game.strokes = 2
+	game._after_result()
+	var tc := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - tc < 4000 and game.state != Game.S.HOLE_DONE:
+		await process_frame
+	_check(game.state == Game.S.HOLE_DONE and game.conceded == 1 and int(game.scores[0]) == 3, "a 2 ft putt is given: holed in 3 (%s), %d conceded" % [game.scores[0], game.conceded])
 	var up := 0
 	var last_k := -1
 	var t0 := Time.get_ticks_msec()

@@ -82,6 +82,7 @@ const TIPS := [
 	"Tab shows the scorecard, with your putts on every hole.",
 	"The Records page on the start menu keeps all your bests in one place.",
 	"Settings, in the pause menu or on the start menu, sets each sound's volume.",
+	"In match play your rival gives you any putt inside 3 feet.",
 ]
 var help_panel: PanelContainer
 var score_panel: PanelContainer
