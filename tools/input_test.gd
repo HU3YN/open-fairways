@@ -199,5 +199,17 @@ func _run(main: Node) -> void:
 				"G taps it in for one stroke (strokes %d -> %d, state %s)" % [s0, game.strokes, Game.S.keys()[game.state]])
 		else:
 			print("SKIP gimme check: test spot is not on the green")
+	# 7. Round 32: the swing setting sizes the sweet spot.
+	var keep_level: int = game.swing_level
+	game.accuracy = 0.07
+	game.swing_level = 0
+	var easy_in: bool = game._in_zone()
+	game.swing_level = 1
+	var std_in: bool = game._in_zone()
+	game.accuracy = 0.04
+	game.swing_level = 2
+	var tour_in: bool = game._in_zone()
+	game.swing_level = keep_level
+	_check(easy_in and not std_in and not tour_in, "swing setting: a tap 0.07 off is in the zone on Easy only, 0.04 off is out on Tour")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)

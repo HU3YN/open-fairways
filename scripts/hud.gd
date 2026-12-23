@@ -992,6 +992,7 @@ class SwingMeter extends Control:
 	var show_result := false
 	var putter := false
 	const ZONE := 0.045      # half-height of the sweet spot (round 8: a little wider)
+	var zone_scale := 1.0    # round 32: the swing setting widens or narrows it
 	const LOW := -0.22       # bottom of the bar (the miss zone ends here)
 	const TOP_PAD := 58.0
 	const BOTTOM_PAD := 18.0
@@ -1057,8 +1058,8 @@ class SwingMeter extends Control:
 					draw_rect(Rect2(x0 - 6 - 10 * e, yp - 2 - 6 * e, W + 12 + 20 * e, 4 + 12 * e), Color(Hud.ACCENT, 0.45 * e))
 				draw_line(Vector2(x0 - 6, yp), Vector2(x0 + W + 6, yp), Hud.ACCENT, 3.0)
 		# The sweet spot: a gold band with the line through it.
-		var zy0 := bar_y(ZONE)
-		var zy1 := bar_y(-ZONE)
+		var zy0 := bar_y(ZONE * zone_scale)
+		var zy1 := bar_y(-ZONE * zone_scale)
 		draw_rect(Rect2(x0 - 4, zy0, W + 8, zy1 - zy0), Color(Hud.ACCENT, 0.55))
 		draw_line(Vector2(x0 - 10, y_zero), Vector2(x0 + W + 10, y_zero), Hud.ACCENT, 3.0)
 		# Pin flag: the power that would reach the hole with no wind.
@@ -1088,8 +1089,8 @@ class SwingMeter extends Control:
 		if show_result:
 			var txt := "PERFECT"
 			var col := Hud.GOOD
-			if absf(accuracy) > Hud.SwingMeter.ZONE:
-				var bad := absf(accuracy) > 0.12
+			if absf(accuracy) > Hud.SwingMeter.ZONE * zone_scale:
+				var bad := absf(accuracy) > 0.12 * zone_scale
 				if putter:
 					txt = ("PUSHED" if accuracy > 0 else "PULLED")
 				else:
