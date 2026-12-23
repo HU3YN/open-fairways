@@ -2881,6 +2881,9 @@ func _caddy_later() -> void:
 	_caddy_token += 1
 	var tok := _caddy_token
 	_show_caddy("")
+	await get_tree().process_frame     # round 42: let the shot finish setting up first
+	if tok != _caddy_token:
+		return
 	var txt: String = await _caddy_advice()
 	if tok == _caddy_token and is_instance_valid(self) and state <= S.BACKSWING:
 		_show_caddy(txt)
@@ -2945,6 +2948,11 @@ func _caddy_advice() -> String:
 	if club == Clubs.PUTTER or lie == HoleLayout.Surf.GREEN:
 		return _caddy_putt(dist, from2, right, dy)
 	var yds := roundi(dist * ShotMaker.YD)
+	# Round 42: a tree in the way or a short-sided pin over sand changes
+	# the shot, so the caddie says that first.
+	var trouble: String = await _caddy_trouble(from2, aim_dir, to_pin, dist)
+	if trouble != "":
+		return "%d to the pin. %s" % [yds, trouble]
 	# Shortest club that carries to the pin with this wind, lie and ground.
 	var pick := -1
 	var pick_carry := 0.0
@@ -3042,6 +3050,82 @@ func _caddy_advice() -> String:
 	if drift_yd >= 3:
 		aim = " Aim %d yards %s, the wind moves it." % [drift_yd, "left" if drift > 0.0 else "right"]
 	return "%s. %s.%s" % [head, tip, aim]
+
+
+## Round 42: trouble the caddie calls out before the yardage plan.
+## - No room to swing (a trunk or branches where you stand or swing back):
+##   suggest the unplayable drop.
+## - Branches across the normal flight: suggest a punch with a club that
+##   keeps it under them, if one does.
+## - A bunker between the ball and a pin tucked just behind it, close in:
+##   suggest a flop with the lob wedge.
+func _caddy_trouble(from2: Vector2, aim: Vector2, to_pin: Vector2, dist: float) -> String:
+	if lie == HoleLayout.Surf.TEE or lie == HoleLayout.Surf.GREEN or club == Clubs.PUTTER:
+		return ""
+	var g := world.terrain.height(from2.x, from2.y)
+	# Room to stand and swing.
+	var blocked := 0
+	var stance := from2 - aim.orthogonal() * 0.75
+	var sh := world.terrain.height(stance.x, stance.y)
+	for y in [0.5, 1.2, 1.7]:
+		if not world.tree_hit(Vector3(stance.x, sh + float(y), stance.y)).is_empty():
+			blocked += 1
+	for b in [0.5, 1.0]:
+		var bp: Vector2 = from2 - aim * float(b)
+		var bh := world.terrain.height(bp.x, bp.y)
+		for y in [0.6, 1.3]:
+			if not world.tree_hit(Vector3(bp.x, bh + float(y), bp.y)).is_empty():
+				blocked += 1
+	if blocked >= 2:
+		return "No room to swing here. Take an unplayable (U) and drop clear for a stroke."
+	# Branches across the flight, along the line you're aiming (which on a
+	# long hole follows the fairway, not the straight line to the pin).
+	if dist > 25.0 and not _flight_clear(club, 0, aim, dist):
+		await _spread()
+		for c in [club, club - 1, club - 2]:
+			if c < 1 or not Clubs.allowed(lie, c):
+				continue
+			if _flight_clear(c, ShotMaker.ShotType.PUNCH, aim, dist):
+				return "Branches in the way. Punch %s under them (F), it'll run out." % _a_club(c)
+			await _spread()
+		return "Branches in the way. Keep it low with a punch (F), or chip out to the fairway."
+	# A pin tucked just over a bunker, close in.
+	if dist > 12.0 and dist < 45.0 and lie != HoleLayout.Surf.SAND and Clubs.allowed(lie, 12):
+		var last_sand := -1.0
+		var t := 1.0
+		while t < dist - 1.0:
+			var q := from2 + to_pin * t
+			if layout.surface_at(q, world.terrain.height(q.x, q.y)) == HoleLayout.Surf.SAND:
+				last_sand = t
+			t += 0.75
+		if last_sand > 0.0 and dist - last_sand < 9.0:
+			return "Bunker in the way and the pin's tucked behind it. Flop it with the lob wedge (F)."
+	return ""
+
+
+## Whether a shot with this club and type, hit to carry about `dist` (or
+## as far as it goes), stays out of the trees for the first two thirds of
+## its flight.
+func _flight_clear(c: int, st: int, dir: Vector2, dist: float) -> bool:
+	var full := ShotMaker.params(c, 1.0, lie, 0, 0.0, 0, 0, Vector2.ZERO, lie_mod, st)
+	var r := BallPhysics.predict(world, ball_pos, dir, full["speed"], full["launch"], full["spin"], 0.0, Vector3.ZERO, 0.0)
+	var carry := Vector2(r["carry"].x - ball_pos.x, r["carry"].z - ball_pos.z).length()
+	var sp := full
+	if carry > dist * 1.05:
+		var pw := clampf(sqrt(dist / maxf(carry, 1.0)), 0.3, 1.0)
+		sp = ShotMaker.params(c, pw, lie, 0, 0.0, 0, 0, Vector2.ZERO, lie_mod, st)
+		r = BallPhysics.predict(world, ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], 0.0, Vector3.ZERO, 0.0)
+	var pts: PackedVector3Array = r["points"]
+	var n := int(pts.size() * 0.67)
+	for i in range(1, n):
+		if not world.tree_hit(pts[i]).is_empty():
+			return false
+	return true
+
+
+func _a_club(c: int) -> String:
+	var w: String = CLUB_WORDS[c]
+	return ("an " if w.begins_with("8") or w.begins_with("4") else "a ") + w
 
 
 func _cap(t: String) -> String:

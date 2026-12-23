@@ -363,5 +363,44 @@ func _run(main: Node) -> void:
 				break
 			await _key(KEY_Q)
 		_check(game.shot_type == 0, "no punch with the %s" % Clubs.get_club(game.club)["name"])
+	# 15. Round 42: the caddie calls out trees and tucked pins. Along the
+	# middle of the hole it should mostly stay quiet; right behind a tree
+	# it should say so.
+	var calls := 0
+	var spots := 0
+	var lt: Vector2 = game.layout.tee_pos
+	var lp: Vector2 = game.layout.pin
+	for k in range(3, 19):
+		var q: Vector2 = lt.lerp(lp, k / 20.0)
+		var sq := game.layout.surface_at(q, game.world.terrain.height(q.x, q.y))
+		if sq == HoleLayout.Surf.WATER or sq == HoleLayout.Surf.OOB or sq == HoleLayout.Surf.GREEN:
+			continue
+		game.ball_pos = Vector3(q.x, game.world.terrain.height(q.x, q.y) + BallPhysics.RADIUS, q.y)
+		game._set_state(Game.S.AIM)
+		game._new_shot()
+		game._caddy_token += 1
+		var tr: String = await game._caddy_trouble(q, game.aim_dir, (lp - q).normalized(), game._dist_to_pin())
+		spots += 1
+		if tr != "":
+			calls += 1
+			print("  caddie at %d m: %s" % [roundi(game._dist_to_pin()), tr])
+	_check(spots > 0 and calls * 4 <= spots, "caddie mostly quiet down the middle (%d calls from %d spots)" % [calls, spots])
+	var tb := Vector4.ZERO
+	var tbd := 1e9
+	for t in game.world.trunks:
+		var tq := Vector2(t.x, t.z) + (Vector2(t.x, t.z) - lp).normalized() * 3.0
+		var ssq := game.layout.surface_at(tq, game.world.terrain.height(tq.x, tq.y))
+		var dd := Vector2(t.x, t.z).distance_to(lt.lerp(lp, 0.5))
+		if dd < tbd and Vector2(t.x, t.z).distance_to(lp) > 60.0 and ssq != HoleLayout.Surf.WATER and ssq != HoleLayout.Surf.OOB and ssq != HoleLayout.Surf.GREEN and ssq != HoleLayout.Surf.TEE:
+			tbd = dd
+			tb = t
+	if tbd < 1e8:
+		var bq2 := Vector2(tb.x, tb.z) + (Vector2(tb.x, tb.z) - lp).normalized() * 3.0
+		game.ball_pos = Vector3(bq2.x, game.world.terrain.height(bq2.x, bq2.y) + BallPhysics.RADIUS, bq2.y)
+		game._set_state(Game.S.AIM)
+		game._new_shot()
+		var tr2: String = await game._caddy_trouble(bq2, (lp - bq2).normalized(), (lp - bq2).normalized(), game._dist_to_pin())
+		print("  caddie 3 m behind a tree: ", tr2)
+		_check(tr2.begins_with("Branches") or tr2.begins_with("No room"), "caddie calls the tree 3 m in front")
 	print("INPUT TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
