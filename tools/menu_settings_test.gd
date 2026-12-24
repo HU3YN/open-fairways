@@ -85,6 +85,43 @@ func _run(main: Node) -> void:
 	menu.change("menu_mode", 1)
 	await _frames(2)
 	_check(menu.menu_mode == 0 and menu.play_btn.visible, "next page is Free play again, with Play")
+	# Round 63: name boxes for two or more players.
+	var keep_p: int = menu.players
+	while menu.players != 0:
+		menu.change("players", 1)
+	await _frames(2)
+	var hidden1 := not menu.names_box.visible
+	menu.change("players", 1)
+	await _frames(2)
+	var shown2: int = menu.name_edits.filter(func(e): return e.is_visible_in_tree()).size()
+	menu.rows[5].grab_focus()
+	await _frames(1)
+	var down := Input.is_action_pressed("ui_down")
+	var ev := InputEventAction.new()
+	ev.action = "ui_down"
+	ev.pressed = true
+	menu.get_viewport().push_input(ev)
+	await _frames(2)
+	var e0: LineEdit = menu.name_edits[0]
+	var focused0 := e0.has_focus()
+	for ch in "Huey":
+		var k := InputEventKey.new()
+		k.pressed = true
+		k.unicode = ch.unicode_at(0)
+		k.keycode = OS.find_keycode_from_string(ch.to_upper())
+		menu.get_viewport().push_input(k)
+		await _frames(1)
+	print("  names: hidden1 %s shown %d focused %s text '%s'" % [hidden1, shown2, focused0, e0.text])
+	var saved_n := Game.player_name(Game.load_names(), 0)
+	e0.text_submitted.emit(e0.text)
+	await _frames(1)
+	var to_second: bool = menu.name_edits[1].has_focus()
+	menu.name_edits[1].text_submitted.emit("")
+	await _frames(1)
+	_check(hidden1 and shown2 == 2 and focused0 and saved_n == "Huey" and to_second and menu.play_btn.has_focus() and not down, "names: hidden for 1 player, 2 boxes for 2, down from PLAYERS reaches the first, typing saves (%s), Enter moves on to the next then Play" % saved_n)
+	Game.save_name(0, "")
+	while menu.players != keep_p:
+		menu.change("players", 1)
 	Sfx.save_volume("crowd", keep)
 	Game.save_rumble(keep_r)
 	Sfx.apply_volumes()

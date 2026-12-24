@@ -55,6 +55,8 @@ var resume_label: Label    # round 23: the round in progress, if there is one
 var resume_btn: Button
 var _saved := {}           # round 23: "play" / "champ" -> the saved round
 var _records := {}
+var names_box: HBoxContainer   # round 63: a name for each player
+var name_edits: Array[LineEdit] = []
 var play_btn: Button
 var cam: CameraRig
 var world: HoleWorld
@@ -159,6 +161,9 @@ func _build_ui() -> void:
 		r.setup()
 		rows.append(r)
 
+	_build_names(v)
+	v.move_child(names_box, rows[5].get_index() + 1)     # right under PLAYERS
+
 	var gap3 := Control.new()
 	gap3.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap3)
@@ -207,6 +212,60 @@ func _build_ui() -> void:
 	play_btn.grab_focus()
 
 
+## Round 63: a box for each player's name, under the PLAYERS row, shown on the
+## free play page for two or more players. Typing saves as you go; Enter
+## moves to the next box, and from the last back to Play.
+func _build_names(v: VBoxContainer) -> void:
+	names_box = HBoxContainer.new()
+	names_box.add_theme_constant_override("separation", 10)
+	names_box.custom_minimum_size = Vector2(580, 40)
+	v.add_child(names_box)
+	var cap := hud.label("NAMES", hud.f_cond_semi, 22, Hud.DIM)
+	cap.custom_minimum_size = Vector2(176, 0)
+	cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 24)
+	pad.add_child(cap)
+	names_box.add_child(pad)
+	var saved := Game.load_names()
+	for i in Game.PLAYER_COUNTS.size():
+		var e := LineEdit.new()
+		e.custom_minimum_size = Vector2(128, 38)
+		e.max_length = Game.NAME_MAX
+		e.placeholder_text = "Player %d" % (i + 1)
+		e.text = saved[i]
+		e.add_theme_font_override("font", hud.f_cond_semi)
+		e.add_theme_font_size_override("font_size", 21)
+		e.add_theme_color_override("font_color", Hud.TEXT)
+		e.add_theme_color_override("font_placeholder_color", Color(1, 1, 1, 0.38))
+		e.add_theme_color_override("caret_color", Hud.ACCENT)
+		for s in ["normal", "focus", "read_only"]:
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(1, 1, 1, 0.10 if s == "focus" else 0.05)
+			sb.set_corner_radius_all(5)
+			sb.content_margin_left = 10
+			sb.content_margin_right = 8
+			if s == "focus":
+				sb.border_width_bottom = 2
+				sb.border_color = Hud.ACCENT
+			e.add_theme_stylebox_override(s, sb)
+		var idx := i
+		e.text_changed.connect(func(t: String): Game.save_name(idx, t))
+		e.text_submitted.connect(func(_t: String): _name_submitted(idx))
+		e.focus_entered.connect(func(): sfx.play("ui_move", -10))
+		names_box.add_child(e)
+		name_edits.append(e)
+
+
+func _name_submitted(i: int) -> void:
+	var next := i + 1
+	if next <= players and next < name_edits.size():
+		name_edits[next].grab_focus()
+		name_edits[next].caret_column = name_edits[next].text.length()
+	else:
+		play_btn.grab_focus()
+
+
 ## Only the rows that belong to the current page are shown; up/down skips the rest.
 func _row_visible(key: String) -> bool:
 	if menu_mode == RECORDS_PAGE:
@@ -237,6 +296,11 @@ func _update_focus() -> void:
 			vis.append(r)
 	play_btn.visible = menu_mode != RECORDS_PAGE
 	var first_btn: Control = play_btn if play_btn.visible else settings_btn
+	names_box.visible = menu_mode == 0 and players > 0
+	for i in name_edits.size():
+		name_edits[i].visible = i <= players
+		if not name_edits[i].visible and name_edits[i].has_focus():
+			rows[5].grab_focus()
 	if not play_btn.visible and play_btn.has_focus():
 		vis[0].grab_focus()
 	for i in vis.size():
@@ -244,6 +308,18 @@ func _update_focus() -> void:
 		var next: Control = vis[i + 1] if i < vis.size() - 1 else first_btn
 		vis[i].focus_neighbor_top = vis[i].get_path_to(prev)
 		vis[i].focus_neighbor_bottom = vis[i].get_path_to(next)
+	if names_box.visible:
+		# Down from PLAYERS goes to the first name, down from a name to the row after.
+		var pi := vis.find(rows[5])
+		if pi >= 0 and pi < vis.size() - 1:
+			vis[pi].focus_neighbor_bottom = vis[pi].get_path_to(name_edits[0])
+			vis[pi + 1].focus_neighbor_top = vis[pi + 1].get_path_to(name_edits[0])
+			for i in players + 1:
+				var e: LineEdit = name_edits[i]
+				e.focus_neighbor_top = e.get_path_to(vis[pi])
+				e.focus_neighbor_bottom = e.get_path_to(vis[pi + 1])
+				e.focus_next = e.get_path_to(name_edits[i + 1] if i < players else vis[pi + 1])
+				e.focus_previous = e.get_path_to(name_edits[i - 1] if i > 0 else vis[pi])
 	play_btn.focus_neighbor_top = play_btn.get_path_to(vis[-1])
 	quit_btn.focus_neighbor_top = quit_btn.get_path_to(vis[-1])
 	play_btn.focus_neighbor_bottom = play_btn.get_path_to(vis[0])
@@ -605,7 +681,8 @@ class MenuRow extends Button:
 		var empty := StyleBoxEmpty.new()
 		for s in ["normal", "hover", "pressed", "focus", "disabled"]:
 			add_theme_stylebox_override(s, empty)
-		mouse_entered.connect(func(): grab_focus())
+		# Round 63: hovering a row doesn't pull the cursor out of a name being typed.
+		mouse_entered.connect(func(): if not get_viewport().gui_get_focus_owner() is LineEdit: grab_focus())
 		focus_entered.connect(func(): queue_redraw())
 		focus_exited.connect(func(): queue_redraw())
 
