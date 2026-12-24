@@ -173,3 +173,11 @@ godot --windowed --resolution 800x450 --rendering-method forward_plus --script n
 ```
 
 [Balanced and Ultra pond captures](lighting/lakeside.jpg) from Godot 4.7.2 on llvmpipe. The test reported zero mirror passes on Balanced and one on Ultra. The reflections include the opposite treeline and the yellow stake. These captures verify rendering only. Hardware frame times remain unmeasured.
+
+## Lakeside integration (Claude)
+
+Tested art/lakeside (0172b35) on astra/lakeside-integration, on top of main at round 63. Code-side answers:
+
+- Photo mode: the reflection node now runs with `PROCESS_MODE_ALWAYS` (set in `scripts/hole_world.gd`), so the mirror keeps following the free camera while the game is paused.
+- Ground discard: the cut-out under the water in `shaders/terrain.gdshader` is now inside `#ifdef WATER_MIRROR`. `HoleWorld._terrain_shader()` compiles a copy of the ground shader with that define (cached once) only when the reflection will run (`_mirror_wanted()`: Ultra, not laptop, Forward+, a pond or sea on the hole). Every other setting keeps an opaque ground shader with no discard.
+- Checks: `notes/lighting/pond.gd` passes on Balanced (0 reflections) and Ultra (1). `tools/head_clearance.gd` is clean for clubs 0, 6 and 13 with the revised polo. Full game tests pass; laptop frame times match main within noise in two runs, one in each order (llvmpipe only, so hardware GPU times are still unmeasured).

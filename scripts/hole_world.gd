@@ -100,7 +100,7 @@ static func _cos_sin(angles) -> PackedVector2Array:
 
 func _build_ground() -> void:
 	terrain_mat = ShaderMaterial.new()
-	terrain_mat.shader = load("res://shaders/terrain.gdshader")
+	terrain_mat.shader = _terrain_shader()
 	var fair_arr: Array[Vector4] = []
 	for f in layout.fair:
 		fair_arr.append(Vector4(f.x, f.y, f.z, 0.0))
@@ -182,6 +182,29 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 	return m
 
 
+## Claude: the water reflection (Ultra on Forward+) needs the ground to cut
+## away below the water for the mirror camera. That cut-out is a discard,
+## which can cost a weak graphics chip even when unused, so it is compiled
+## in a copy of the ground shader used only when the reflection will run.
+static var _mirror_terrain: Shader
+
+
+func _mirror_wanted() -> bool:
+	return quality >= 2 and not Perf.laptop and (layout.has_sea or layout.pond_count > 0) and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+func _terrain_shader() -> Shader:
+	var base: Shader = load("res://shaders/terrain.gdshader")
+	if not _mirror_wanted():
+		return base
+	if _mirror_terrain == null:
+		var code := base.code
+		var e := code.find(";", code.find("shader_type")) + 1
+		_mirror_terrain = Shader.new()
+		_mirror_terrain.code = code.left(e) + "\n#define WATER_MIRROR\n" + code.substr(e)
+	return _mirror_terrain
+
+
 func _build_water() -> void:
 	var pools: Array[MeshInstance3D] = []
 	if layout.has_sea:
@@ -218,8 +241,11 @@ func _build_water() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 		pools.append(mi)
-	if quality >= 2 and not Perf.laptop and not pools.is_empty() and RenderingServer.get_current_rendering_method() == "forward_plus":
+	if _mirror_wanted() and not pools.is_empty():
 		var reflection := preload("res://shaders/planar.gd").new()
+		# Claude: keep following the camera while the game is paused, so the
+		# reflection is right in photo mode.
+		reflection.process_mode = Node.PROCESS_MODE_ALWAYS
 		reflection.setup(pools, terrain_mat)
 		add_child(reflection)
 
