@@ -14,16 +14,35 @@ uniform float fade_end = 110.0;
 
 varying vec3 fl_wpos;
 varying float petal;
+varying flat float part;
+varying flat float lobes;
+varying float close_detail;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	fl_wpos = wp;
 	petal = COLOR.a;
+	// Landscape._flower_mesh emits five unindexed quads per stalk.
+	// Imported FieldDaisy has negative UVs and already has sculpted petals.
+	part = -1.0;
+	lobes = 0.0;
+	if (UV.x == 0.5) {
+		int corner = VERTEX_ID % 6;
+		part = float((VERTEX_ID / 6) % 5);
+		UV = vec2(corner == 1 || corner == 2 || corner == 4 ? 1.0 : -1.0,
+				corner == 2 || corner >= 4 ? 1.0 : -1.0);
+		// Narrow daisy rays, buttercup lobes, or broad violet petals.
+		lobes = COLOR.b < 0.48 ? 5.0 : (COLOR.g > 0.77 ? 11.0 : 6.0);
+		if (part == 3.0) {
+			COLOR.rgb *= vec3(0.85, 0.81, 0.83);
+		}
+	}
 	float growth = smoothstep(0.01, 0.32, VERTEX.y);
 	COLOR.rgb *= mix(vec3(0.71, 0.78, 0.67), vec3(1.0), max(growth, petal));
 	COLOR.rgb *= mix(vec3(1.0), vec3(1.0, 0.95, 0.84), petal * (1.0 - growth));
 	float h = clamp(VERTEX.y / 0.35, 0.0, 1.0);
 	float d = length(wp - CAMERA_POSITION_WORLD);
+	close_detail = 1.0 - smoothstep(3.5, 13.0, d);
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
 	float ph = wp.x * 0.4 + wp.z * 0.31;
 	float sway = sin(TIME * 2.3 + ph) * 0.6 + sin(TIME * 4.1 + ph * 1.9) * 0.25 + 0.4;
@@ -44,12 +63,47 @@ vec3 srgb_to_linear(vec3 c) {
 
 void fragment() {
 	vec3 c = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
+	float coverage = 1.0;
+	if (part >= 0.0) {
+		float r = length(UV);
+		if (part > 3.5) {
+			// Seed disk with a darker edge and small flecks of pollen.
+			coverage = step(r, 0.87);
+			float grain = fract(52.982 * fract(dot(floor(UV * 8.0), vec2(0.0671, 0.00584))));
+			c *= vec3(0.79, 0.59, 0.36) * (1.0 - 0.47 * smoothstep(0.42, 0.88, r));
+			c *= 1.0 + close_detail * (grain - 0.5) * 0.48;
+		} else if (part > 1.5) {
+			float reach = part < 2.5 ? 0.98 : 0.78;
+			float outline = 0.81;
+			float vein = 0.0;
+			if (close_detail > 0.0) {
+				float angle = atan(UV.y, UV.x + 0.00001);
+				float ray = fract(angle * lobes / TAU + 0.5) - 0.5;
+				float width = abs(ray) * 2.0;
+				float tip = sqrt(max(0.0, 1.0 - width * width));
+				float scallop = mix(0.27, reach, tip) + 0.042 * sin(angle * 3.0);
+				outline = mix(outline, scallop, close_detail);
+				vein = close_detail * (0.13 * cos(ray * TAU) - 0.09 * exp(-width * 14.0));
+			}
+			coverage = step(r, outline);
+			float throat = smoothstep(0.20, 0.83, r);
+			c *= mix(vec3(0.46, 0.34, 0.20), vec3(0.78, 0.79, 0.80), throat) * (1.0 + vein);
+		} else if (part > 0.5) {
+			float width = 1.0 - UV.x * UV.x;
+			coverage = step(abs(UV.y), width);
+			c *= 0.70 + 0.20 * UV.x + 0.24 * exp(-abs(UV.y) * 15.0);
+		} else {
+			c *= 0.78 + 0.20 * (1.0 - UV.x * UV.x);
+		}
+	}
+	ALPHA = coverage;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	c *= cloud_light(fl_wpos);
 	ALBEDO = c;
 	ROUGHNESS = mix(0.91, 0.81, petal);
 	SPECULAR = 0.11;
 	// Petals are thin and glow when backlit.
-	BACKLIGHT = c * mix(0.35, 0.7, petal);
+	BACKLIGHT = c * mix(0.27, 0.37, petal);
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}
