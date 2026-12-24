@@ -143,3 +143,31 @@ The 1K path maps tile every 1.2 metres. The colour map uses lossless import beca
 [Compare the fallback and aggregate on the parkland path](clearance/path.jpg). The shader preserves the course tint by dividing the sampled colour by its mean. This limits light and dark variation on the stones, especially at a distance.
 
 [Round 26 driver after the torso correction](clearance/driver-round26.jpg) uses the same camera angles and times as the earlier driver sheet. The upper row faces the chest and the lower row faces the back. Both the production mesh and the revised polo passed the full-power head and torso checks for clubs 0 through 13 using the Round 26 poses. The revised polo retains the same joints and weights.
+
+## Lakeside
+
+The course camera uses Godot ACES with an exposure of 0.96 and a white point of 6.0. Glow draws only from highlights above the HDR threshold. A zero glow_bloom keeps midtones out of the additive pass. The directional sun uses filtered shadows and a 0.53 degree angular diameter on Forward+.
+
+| Surface or effect | Where to check |
+| --- | --- |
+| Procedural cloud noise, terrain normals and roughness | Existing terrain layers and cloud shadows on the fairway |
+| Bark normal, colour, roughness and cavity shading | High and Ultra near trunks. Two vertical projections fade to vertex colour by 32 m |
+| Fresnel rim and transmitted light | Grazing leaf edges and low-angle water |
+| Ambient occlusion | High and Ultra on Forward+. Ultra also uses indirect lighting |
+| Subsurface scattering | Existing golfer and caddie skin shader on Forward+ |
+| Animated caustics | High and Ultra in sunlit shallow water, fading by 58 m |
+| Volumetric fog and planar reflection | Ultra on Forward+ |
+
+Laptop mode skips the mirror, bark maps, caustics, screen-space occlusion and volumetric fog. It keeps ordinary haze, wind ripples, procedural trunk grain and sky reflection.
+
+The water pass reserves visual layer 20. Keep it visible on the main camera and excluded on the mirror. The terrain shader clips submerged ground for the mirror. Other props straddling the waterline may extend below it. One reduced resolution viewport tracks the nearest water mesh in the frustum within 180 m of its bounds. Other surfaces retain sky reflections. The cap is 640 pixels wide. Check GPU times on a discrete card before making Ultra the default.
+
+### Repeatable pond check
+
+Run after importing the project in Godot. The scene uses the first pond on course index 1. Each command writes a course capture and checks the active lighting options. Ultra also saves the separate reflection buffer. Use an existing directory for the second argument. The capture tool reduces the shadow atlas to 1024 and sky radiance to 64 on llvmpipe to limit software rendering cost. Those overrides apply only to this test.
+
+```sh
+mkdir -p /tmp/of-balanced /tmp/of-ultra
+godot --windowed --resolution 800x450 --rendering-method gl_compatibility --script notes/lighting/pond.gd -- 0 /tmp/of-balanced
+godot --windowed --resolution 800x450 --rendering-method forward_plus --script notes/lighting/pond.gd -- 2 /tmp/of-ultra
+```
