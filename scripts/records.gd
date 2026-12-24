@@ -28,6 +28,76 @@ static func load_all() -> Dictionary:
 	return d
 
 
+## Round 53: the best result in a challenge on a course: Closest to the pin
+## in inches (0 is a hole in one), Long drive in yards; -1 when none yet.
+static func challenge_best(kind: int, course_i: int) -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	return _int(cfg.get_value("records", "ch%d_%d" % [kind, course_i], -1), -1)
+
+
+static func set_challenge_best(kind: int, course_i: int, v: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("records", "ch%d_%d" % [kind, course_i], v)
+	cfg.save(SETTINGS)
+
+
+static func challenge_text(kind: int, v: int) -> String:
+	if kind == 0:
+		return "in the hole" if v == 0 else "%d ft %d in" % [v / 12, v % 12]
+	return "%d yds" % v
+
+
+## Round 62: achievements, kept in the [achievements] section as a list of
+## the keys earned. [key, name, how you earn it].
+const ACHIEVEMENTS := [
+	["birdie", "Birdie", "Make a birdie"],
+	["eagle", "Eagle", "Make an eagle"],
+	["ace", "Hole in one", "Hole your tee shot"],
+	["long_putt", "From downtown", "Hole a putt from 40 feet or more"],
+	["chip_in", "Chip-in", "Hole out from off the green with a club other than the putter"],
+	["break_80", "Breaking 80", "Finish 18 holes in fewer than 80 strokes"],
+	["under_par", "Under par", "Finish 18 holes under par"],
+	["clean_card", "Clean card", "Finish 9 or 18 holes without a bogey"],
+	["match_win", "Match winner", "Win a match"],
+	["beat_champ", "Club champion beaten", "Win a match against the club champion"],
+	["beat_pro", "Tour pro beaten", "Win a match against the tour pro"],
+	["dart", "Darts", "Finish inside 10 feet in Closest to the pin"],
+	["big_hitter", "Big hitter", "Hit a 300 yard drive in the Long drive challenge"],
+	["champion", "Champion", "Win a championship"],
+	["four_crowns", "The Four Crowns", "Win all four championships"],
+]
+
+
+static func achievements() -> Array:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	var v = cfg.get_value("achievements", "earned", [])
+	return v if v is Array else []
+
+
+## Marks one earned; true when it is new.
+static func earn(key: String) -> bool:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	var v = cfg.get_value("achievements", "earned", [])
+	var got: Array = v if v is Array else []
+	if got.has(key):
+		return false
+	got.append(key)
+	cfg.set_value("achievements", "earned", got)
+	cfg.save(SETTINGS)
+	return true
+
+
+static func achievement(key: String) -> Array:
+	for a in ACHIEVEMENTS:
+		if a[0] == key:
+			return a
+	return [key, key, ""]
+
+
 static func _int(v, dflt: int) -> int:
 	return int(v) if (v is int or v is float) else dflt
 

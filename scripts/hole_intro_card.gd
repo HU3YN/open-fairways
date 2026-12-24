@@ -12,6 +12,10 @@ extends Control
 ##     hud.play_ui.add_child(card)
 ##     card.present(layout, terrain, hole_no, true, {"wind": 9.0})
 ##     card.dismiss()   # e.g. when the first shot is struck
+##
+## Round 27: the same card comes back when the hole is finished as a shot
+## tracker (present_tracker): every shot's path on the hole map, numbered,
+## with a line per shot (club, distance, where it finished) and the score.
 
 const BIG := Vector2(470, 500)
 const SMALL := Vector2(380, 404)
@@ -35,6 +39,10 @@ var leaving := false
 var out_t := 0.0
 var slide_px := 0.0
 var _tip_lines: PackedStringArray = []
+var tracker := false
+var shots: Array = []          # tracker: [{"n", "club", "track", "dist", "res", "pen"}, ...]
+var result := ""
+var result_col := Color.WHITE
 
 
 func setup(p_hud: Hud) -> void:
@@ -54,7 +62,7 @@ func present(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool
 	hole_no = p_hole_no
 	hole_name = layout.hole_name
 	par = layout.par
-	yards = layout.yards
+	yards = int(extra.get("yards", layout.yards))     # round 46: from the tees you chose
 	var sz := BIG if big else SMALL
 	var mw := 150 if big else 118
 	var mh := 296 if big else 228
@@ -72,8 +80,20 @@ func present(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool
 	leaving = false
 	out_t = 0.0
 	_tip_lines = PackedStringArray()
+	tracker = false
 	visible = true
 	modulate.a = 0.0
+	queue_redraw()
+
+
+## Round 27: the shot tracker for a finished hole. p_shots as in `shots`;
+## p_result is the line under the map (e.g. "BIRDIE  ·  3 STROKES").
+func present_tracker(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool, p_shots: Array, p_result: String, p_col: Color) -> void:
+	present(p_layout, terrain, p_hole_no, p_big, {"hold": 60.0})
+	tracker = true
+	shots = p_shots
+	result = p_result
+	result_col = p_col
 	queue_redraw()
 
 
@@ -297,6 +317,10 @@ func _draw() -> void:
 	var fx := mp.x + msz.x + 20.0
 	var fy := hh + 18.0
 	var fw := W - fx - 14.0
+	if tracker:
+		_draw_shot_list(fx, fy, fw, mp.y + msz.y, s)
+		_draw_result(W, mp.y + msz.y + 16.0, s)
+		return
 	for f in facts:
 		draw_string(hud.f_cond_semi, Vector2(fx, fy + 16 * s), String(f[0]), HORIZONTAL_ALIGNMENT_LEFT, fw, int(17 * s), Hud.DIM)
 		var vs := int(25 * s)
@@ -318,9 +342,82 @@ func _draw() -> void:
 		ly += 22.0 * s
 
 
+## Round 27: one line per shot beside the map: number, club, distance and
+## where it finished. Long holes switch to one short line per shot.
+func _draw_shot_list(fx: float, fy: float, fw: float, bottom: float, s: float) -> void:
+	var rows := shots.size()
+	var two_line := rows * 54.0 * s <= bottom - fy
+	var row_h := 54.0 * s if two_line else minf(30.0 * s, (bottom - fy) / maxf(rows, 1.0))
+	var fs_small := int(clampf(row_h * 0.62, 12.0, 18.0 * s)) if not two_line else int(17 * s)
+	for sh in shots:
+		var n := str(int(sh["n"]))
+		var tail := "%s  ·  %s" % [String(sh["dist"]), String(sh["res"])]
+		var bad: bool = int(sh["pen"]) > 0
+		var col := Hud.BAD if bad else Hud.TEXT
+		if two_line:
+			draw_string(hud.f_cond, Vector2(fx, fy + 22 * s), n, HORIZONTAL_ALIGNMENT_LEFT, -1, int(23 * s), Hud.ACCENT)
+			draw_string(hud.f_cond, Vector2(fx + 22 * s, fy + 22 * s), String(sh["club"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, fw - 22 * s, int(23 * s), Hud.TEXT)
+			draw_string(hud.f_cond_semi, Vector2(fx + 22 * s, fy + 43 * s), tail, HORIZONTAL_ALIGNMENT_LEFT, fw - 22 * s, fs_small, col if bad else Hud.DIM)
+		else:
+			draw_string(hud.f_cond_semi, Vector2(fx, fy + row_h * 0.72), n, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_small, Hud.ACCENT)
+			draw_string(hud.f_cond_semi, Vector2(fx + 18 * s, fy + row_h * 0.72), "%s  %s" % [String(sh["club_short"]), tail], HORIZONTAL_ALIGNMENT_LEFT, fw - 18 * s, fs_small, col)
+		fy += row_h
+		draw_line(Vector2(fx, fy - 3 * s), Vector2(fx + fw, fy - 3 * s), Color(1, 1, 1, 0.07), 1.0)
+
+
+func _draw_result(W: float, ty: float, s: float) -> void:
+	draw_rect(Rect2(16, ty - 2, 3, 30.0 * s), result_col)
+	var fs := int(28 * s)
+	while fs > 16 and hud.f_cond.get_string_size(result, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > W - 48.0:
+		fs -= 2
+	draw_string(hud.f_cond, Vector2(28, ty + 24 * s), result, HORIZONTAL_ALIGNMENT_LEFT, W - 44.0, fs, result_col)
+
+
+## Round 27: each shot's path on the map, numbered where it was struck.
+func _draw_tracks(mp: Vector2, s: float) -> void:
+	for sh in shots:
+		var tr: PackedVector2Array = sh["track"]
+		if tr.size() < 2:
+			continue
+		var pts := PackedVector2Array()
+		for p in tr:
+			pts.append(mp + map.to_map(p))
+		var putt: bool = String(sh["club_short"]) == "PT"
+		var col := Color(1, 1, 1, 0.95) if putt else Hud.ACCENT
+		if int(sh["pen"]) > 0:
+			col = Hud.BAD
+		draw_polyline(pts, Color(0, 0, 0, 0.45), 3.6, true)
+		draw_polyline(pts, col, 1.8, true)
+	# Numbers on top of the lines.
+	for sh in shots:
+		var tr: PackedVector2Array = sh["track"]
+		if tr.is_empty():
+			continue
+		var a := mp + map.to_map(tr[0])
+		var r := 7.5 * s
+		draw_circle(a, r + 1.2, Color(0, 0, 0, 0.55))
+		draw_circle(a, r, Color(0.05, 0.06, 0.06))
+		draw_arc(a, r, 0.0, TAU, 20, Hud.ACCENT, 1.2, true)
+		var fsz := int(12 * s)
+		draw_string(hud.f_cond, Vector2(a.x - r, a.y + fsz * 0.38), str(int(sh["n"])), HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fsz, Hud.TEXT)
+	if not shots.is_empty():
+		var tr: PackedVector2Array = shots[-1]["track"]
+		if not tr.is_empty():
+			var e := mp + map.to_map(tr[-1])
+			draw_circle(e, 3.4, Color(0, 0, 0, 0.6))
+			draw_circle(e, 2.4, Color.WHITE)
+
+
 ## Line of play, yardage of each leg, the tee and the flag, on the map.
 func _draw_overlay(mp: Vector2, s: float) -> void:
 	var white := Color(1, 1, 1, 0.92)
+	if tracker:
+		_draw_tracks(mp, s)
+		var pp0 := mp + map.to_map(layout.pin)
+		draw_line(pp0, pp0 - Vector2(0, 16), Color(0, 0, 0, 0.5), 3.0)
+		draw_line(pp0, pp0 - Vector2(0, 16), white, 1.6)
+		draw_colored_polygon(PackedVector2Array([pp0 - Vector2(0, 16), pp0 - Vector2(-10, 12.5), pp0 - Vector2(0, 9)]), Color(0.92, 0.25, 0.2))
+		return
 	for lg in legs:
 		var a: Vector2 = mp + map.to_map(lg[0])
 		var b: Vector2 = mp + map.to_map(lg[1])

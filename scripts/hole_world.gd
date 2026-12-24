@@ -918,7 +918,7 @@ func _cloud_params(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("cloud_shadow_amount", float(theme.get("clouds", 0.3)))
 
 
-func set_wind(dir: Vector2, mph: float) -> void:
+func set_wind(dir: Vector2, mph: float, clouds := true) -> void:
 	var strength := clampf(mph / 15.0, 0.0, 1.2)
 	# Clouds drift with the wind (they move faster than the breeze on the
 	# ground, so give them a head start).
@@ -926,8 +926,10 @@ func set_wind(dir: Vector2, mph: float) -> void:
 	var mats: Array = [terrain_mat, foliage_mat, grass_mat]
 	if landscape:
 		mats.append_array([landscape.fescue_mat, landscape.flower_mat])
+	# Round 58: a shift between shots leaves the clouds alone (their
+	# shadows move by time x speed, so a new speed would make them jump).
 	for m in mats:
-		if m:
+		if m and clouds:
 			m.set_shader_parameter("cloud_shadow_vel", vel)
 	if landscape:
 		for m in [landscape.fescue_mat, landscape.flower_mat]:

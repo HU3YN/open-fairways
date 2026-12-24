@@ -10,6 +10,9 @@ extends Node3D
 ## Gamepad: D-pad or stick, A to play. Mouse: click the arrows or rows.
 
 signal play(course: int, mode: int, quality: int, light: int)
+signal practice(course: int, quality: int, light: int)     # round 43
+signal challenge(course: int, quality: int, light: int, kind: int)   # round 53
+signal match_play(course: int, mode: int, quality: int, light: int, rival: int)   # round 47
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 signal resume(kind: String, quality: int)   # round 23: carry on the saved round
 
@@ -17,7 +20,8 @@ const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship"]
+const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges", "Records"]
+const RECORDS_PAGE := 5
 
 var course_i := 0
 var mode := 0
@@ -27,11 +31,19 @@ var menu_mode := 0            # 0 free play, 1 championship
 var champ_event := 0
 var champ_length := 0
 var champ_level := 1
+var swing := 1                # round 32: swing setting, see Game.SWING_LEVELS
+var wind := 1                 # round 36: free play wind, see Game.WIND_LEVELS
+var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
+var rival := 1                # round 47: match play rival, see Game.MATCH_RIVALS
+var scoring := 0              # round 49: stroke play or Stableford (free play)
+var players := 0              # round 50: 1 to 4 players taking turns (free play)
+var ch_kind := 0              # round 53: which challenge
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
 var crowns_panel: PanelContainer
 var crowns_view: CrownsCard
 var quit_btn: Button
+var settings_btn: Button        # round 54: sound and rumble before a round
 var hud: Hud           # only used for fonts and button styling
 var ui: CanvasLayer
 var rows: Array[MenuRow] = []
@@ -55,6 +67,11 @@ var sfx: Sfx
 
 
 func _ready() -> void:
+	swing = Game.load_swing_level()
+	wind = Game.load_wind_level()
+	tees = Game.load_tee_level()
+	scoring = Game.load_scoring()
+	players = Game.load_players()
 	sfx = Sfx.new()
 	add_child(sfx)
 	hud = Hud.new()
@@ -95,10 +112,10 @@ func _build_ui() -> void:
 	v.anchor_top = 0.5
 	v.anchor_bottom = 0.5
 	v.offset_left = 110
-	v.offset_top = -450
+	v.offset_top = -470
 	v.offset_right = 860
 	v.offset_bottom = 400
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 6)
 	ui.add_child(v)
 
 	var kicker := hud.label("A GOLF GAME", hud.f_cond_semi, 24, Hud.ACCENT)
@@ -132,12 +149,12 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["HOLES", "mode"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
 		r.caption = spec[0]
-		r.custom_minimum_size = Vector2(580, 54)
+		r.custom_minimum_size = Vector2(580, 36)     # rounds 46, 49, 50: 36 (was 54) so ten rows fit with records and a saved round showing
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
@@ -151,9 +168,11 @@ func _build_ui() -> void:
 	play_btn = hud.button("Play", "play", hb, true)
 	play_btn.custom_minimum_size = Vector2(280, 62)
 	resume_btn = hud.button("Resume", "resume", hb)
-	resume_btn.custom_minimum_size = Vector2(200, 62)
+	resume_btn.custom_minimum_size = Vector2(180, 62)
+	settings_btn = hud.button("Settings", "settings", hb)
+	settings_btn.custom_minimum_size = Vector2(180, 62)
 	quit_btn = hud.button("Quit", "quit", hb)
-	quit_btn.custom_minimum_size = Vector2(160, 62)
+	quit_btn.custom_minimum_size = Vector2(140, 62)
 	hud.menu_action.connect(_on_action)
 
 	# The Four Crowns card (championship page only), bottom right.
@@ -190,9 +209,21 @@ func _build_ui() -> void:
 
 ## Only the rows that belong to the current page are shown; up/down skips the rest.
 func _row_visible(key: String) -> bool:
+	if menu_mode == RECORDS_PAGE:
+		return key == "menu_mode"     # round 56: the Records page only reads
 	match key:
-		"course", "mode":
+		"course", "wind", "tees":
+			return menu_mode == 0 or menu_mode >= 2
+		"mode":
+			return menu_mode == 0 or menu_mode == 3
+		"rival":
+			return menu_mode == 3
+		"ch_kind":
+			return menu_mode == 4
+		"players":
 			return menu_mode == 0
+		"scoring":
+			return menu_mode == 0 and players == 0     # Stableford is for one player
 		"event", "length", "level":
 			return menu_mode == 1
 	return true
@@ -204,9 +235,13 @@ func _update_focus() -> void:
 		r.visible = _row_visible(r.key)
 		if r.visible:
 			vis.append(r)
+	play_btn.visible = menu_mode != RECORDS_PAGE
+	var first_btn: Control = play_btn if play_btn.visible else settings_btn
+	if not play_btn.visible and play_btn.has_focus():
+		vis[0].grab_focus()
 	for i in vis.size():
 		var prev: Control = vis[i - 1] if i > 0 else quit_btn
-		var next: Control = vis[i + 1] if i < vis.size() - 1 else play_btn
+		var next: Control = vis[i + 1] if i < vis.size() - 1 else first_btn
 		vis[i].focus_neighbor_top = vis[i].get_path_to(prev)
 		vis[i].focus_neighbor_bottom = vis[i].get_path_to(next)
 	play_btn.focus_neighbor_top = play_btn.get_path_to(vis[-1])
@@ -214,6 +249,9 @@ func _update_focus() -> void:
 	play_btn.focus_neighbor_bottom = play_btn.get_path_to(vis[0])
 	resume_btn.focus_neighbor_top = resume_btn.get_path_to(vis[-1])
 	resume_btn.focus_neighbor_bottom = resume_btn.get_path_to(vis[0])
+	settings_btn.focus_neighbor_top = settings_btn.get_path_to(vis[-1])
+	settings_btn.focus_neighbor_bottom = settings_btn.get_path_to(vis[0])
+	quit_btn.focus_neighbor_bottom = quit_btn.get_path_to(vis[0])
 	crowns_panel.visible = menu_mode == 1
 	_refresh_resume()
 
@@ -221,7 +259,7 @@ func _update_focus() -> void:
 ## Round 23: a Resume button and a line about the round when one is saved
 ## for this page (free play or championship).
 func _refresh_resume() -> void:
-	var d: Dictionary = _saved.get("champ" if menu_mode == 1 else "play", {})
+	var d: Dictionary = {} if menu_mode >= 2 else _saved.get("champ" if menu_mode == 1 else "play", {})
 	resume_btn.visible = not d.is_empty()
 	resume_label.visible = not d.is_empty()
 	if not d.is_empty():
@@ -241,6 +279,9 @@ func _refresh() -> void:
 	if menu_mode == 1:
 		_refresh_championship()
 		return
+	if menu_mode == RECORDS_PAGE:
+		_refresh_records()
+		return
 	detail.text = ""
 	detail.visible = false
 	var c := CourseCatalog.get_course(course_i)
@@ -255,6 +296,17 @@ func _refresh() -> void:
 		par += int(hs[i]["p"])
 		yds += int(hs[i]["y"])
 	course_info.text = ("PAR %d  ·  %s YARDS  ·  %s" % [par, _thousands(yds), MODES[mode]]).to_upper()
+	if menu_mode == 4:
+		# Round 53: the challenge's hole and your best there.
+		var hk := Game.challenge_hole(c, ch_kind)
+		course_info.text = ("Hole %d  ·  %s  ·  par %d  ·  %d yards" % [hk + 1, hs[hk]["n"], int(hs[hk]["p"]), int(hs[hk]["y"])]).to_upper()
+		var cb := Records.challenge_best(ch_kind, course_i)
+		detail.visible = true
+		detail.text = ("Five balls from the tee. The closest to the pin counts; a ball has to finish on the green or the fringe." if ch_kind == 0 else "Five drives. The longest counts; a drive has to finish in the fairway or the first cut.") + ("  Your best here: %s." % Records.challenge_text(ch_kind, cb) if cb >= 0 else "")
+		records_label.visible = false
+		for r in rows:
+			r.queue_redraw()
+		return
 	var lines: Array = []
 	var cl: String = Records.course_line(_records, course_i)
 	if cl != "":
@@ -266,6 +318,64 @@ func _refresh() -> void:
 	records_label.visible = not lines.is_empty()
 	for r in rows:
 		r.queue_redraw()
+
+
+## Round 56: everything you have done so far, on one page.
+func _refresh_records() -> void:
+	course_title.text = "RECORDS"
+	course_tag.text = "Your best on every course, your career and the championships"
+	var career: String = Records.career_line(_records)
+	course_info.text = ("Career: " + career).to_upper() if career != "" else "NO ROUNDS YET"
+	var lines: Array = []
+	for i in CourseCatalog.course_count():
+		var c := CourseCatalog.get_course(i)
+		var bits: Array = []
+		var cl: String = Records.course_line(_records, i)
+		if cl != "":
+			bits.append(cl)
+		for k in Game.CHALLENGES.size():
+			var cb := Records.challenge_best(k, i)
+			if cb >= 0:
+				bits.append("%s: %s" % [Game.CHALLENGES[k], Records.challenge_text(k, cb)])
+		lines.append("%s:  %s" % [c["name"], "  ·  ".join(bits) if not bits.is_empty() else "nothing yet"])
+	lines.append("")
+	var won: Array = progress.get("won", [])
+	var best: Array = progress.get("best", [])
+	for e in Championship.EVENTS.size():
+		var w := int(won[e]) if e < won.size() else 0
+		var b := int(best[e]) if e < best.size() else 0
+		var t := "not played yet"
+		if w > 0:
+			t = "won %s" % ("once" if w == 1 else "%d times" % w)
+		elif b == 999:
+			t = "missed the cut"
+		elif b > 0:
+			t = "best finish %s" % _ordinal(b)
+		lines.append("%s:  %s" % [Championship.EVENTS[e]["short"], t])
+	if bool(progress.get("four_crowns", false)):
+		lines.append("All Four Crowns won")
+	# Round 62: achievements, the ones earned first.
+	var got: Array = Records.achievements()
+	var have: Array = []
+	var todo: Array = []
+	for a in Records.ACHIEVEMENTS:
+		(have if got.has(a[0]) else todo).append(a[1])
+	lines.append("")
+	lines.append("Achievements: %d of %d" % [have.size(), Records.ACHIEVEMENTS.size()] + ("  ·  " + ", ".join(have) if not have.is_empty() else ""))
+	if not todo.is_empty():
+		lines.append("Still to earn: " + ", ".join(todo))
+	detail.visible = true
+	detail.text = "\n".join(lines)
+	records_label.visible = false
+	for r in rows:
+		r.queue_redraw()
+
+
+static func _ordinal(n: int) -> String:
+	var suf := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		suf = ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]
+	return "%d%s" % [n, suf]
 
 
 func _refresh_championship() -> void:
@@ -306,6 +416,20 @@ func value_text(key: String) -> String:
 			return QUALITY[quality]
 		"light":
 			return LIGHT[light]
+		"swing":
+			return Game.SWING_LEVELS[swing]
+		"wind":
+			return Game.WIND_LEVELS[wind]
+		"tees":
+			return ["Back (blue)", "Middle (white)", "Forward (red)"][tees]
+		"rival":
+			return Game.MATCH_RIVALS[rival][0]
+		"ch_kind":
+			return Game.CHALLENGES[ch_kind]
+		"scoring":
+			return Game.SCORING[scoring]
+		"players":
+			return Game.PLAYER_COUNTS[players]
 		"menu_mode":
 			return MENU_MODES[menu_mode]
 		"event":
@@ -326,12 +450,47 @@ func change(key: String, step: int) -> void:
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
 			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+		"rival":
+			rival = (rival + step + Game.MATCH_RIVALS.size()) % Game.MATCH_RIVALS.size()
+		"ch_kind":
+			ch_kind = (ch_kind + step + Game.CHALLENGES.size()) % Game.CHALLENGES.size()
+		"players":
+			players = (players + step + Game.PLAYER_COUNTS.size()) % Game.PLAYER_COUNTS.size()
+			var pcfg := ConfigFile.new()
+			pcfg.load(Championship.SETTINGS)
+			pcfg.set_value("play", "players", players)
+			pcfg.save(Championship.SETTINGS)
+			_update_focus()
+		"scoring":
+			scoring = (scoring + 1) % Game.SCORING.size()
+			var scfg := ConfigFile.new()
+			scfg.load(Championship.SETTINGS)
+			scfg.set_value("play", "scoring", scoring)
+			scfg.save(Championship.SETTINGS)
+		"tees":
+			tees = (tees + step + Game.TEE_LEVELS.size()) % Game.TEE_LEVELS.size()
+			var tcfg := ConfigFile.new()
+			tcfg.load(Championship.SETTINGS)
+			tcfg.set_value("play", "tees", tees)
+			tcfg.save(Championship.SETTINGS)
+		"wind":
+			wind = (wind + step + Game.WIND_LEVELS.size()) % Game.WIND_LEVELS.size()
+			var wcfg := ConfigFile.new()
+			wcfg.load(Championship.SETTINGS)
+			wcfg.set_value("play", "wind", wind)
+			wcfg.save(Championship.SETTINGS)
+		"swing":
+			swing = (swing + step + Game.SWING_LEVELS.size()) % Game.SWING_LEVELS.size()
+			var cfg := ConfigFile.new()
+			cfg.load(Championship.SETTINGS)
+			cfg.set_value("play", "swing", swing)
+			cfg.save(Championship.SETTINGS)
 		"light":
 			light = (light + step + LIGHT.size()) % LIGHT.size()
 			# The scenery behind the menu shows the chosen time of day.
 			rebuild_t = 0.7
 		"menu_mode":
-			menu_mode = (menu_mode + step + 2) % 2
+			menu_mode = (menu_mode + step + MENU_MODES.size()) % MENU_MODES.size()
 			_update_focus()
 			if _bg_course() != built_course:
 				rebuild_t = 0.7
@@ -349,9 +508,17 @@ func change(key: String, step: int) -> void:
 
 func _on_action(id: String) -> void:
 	if id == "play":
+		if menu_mode == RECORDS_PAGE:
+			return
 		sfx.play("ui_select", -4)
 		if menu_mode == 1:
 			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
+		elif menu_mode == 2:
+			practice.emit(course_i, quality, light)
+		elif menu_mode == 3:
+			match_play.emit(course_i, mode, quality, light, rival)
+		elif menu_mode == 4:
+			challenge.emit(course_i, quality, light, ch_kind)
 		else:
 			play.emit(course_i, mode, quality, light)
 	elif id == "resume":
@@ -359,6 +526,27 @@ func _on_action(id: String) -> void:
 		resume.emit("champ" if menu_mode == 1 else "play", quality)
 	elif id == "quit":
 		get_tree().quit()
+	elif id == "settings":
+		sfx.play("ui_select", -4)
+		hud.show_settings(true, true)
+	elif id == "settings_back":
+		sfx.play("ui_select", -4)
+		hud.show_settings(false, true)
+		settings_btn.grab_focus()
+	elif id == "rumble":
+		var on := not Game.load_rumble()
+		Game.save_rumble(on)
+		hud.set_rumble_label(on)
+		sfx.play("ui_select", -4)
+	elif id.begins_with("vol:"):
+		sfx.change_volume(id, hud)
+
+
+## Round 54: Esc (or B / Back on a pad) leaves the Settings page.
+func _unhandled_input(e: InputEvent) -> void:
+	if hud.settings_open and (e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause")):
+		_on_action("settings_back")
+		get_viewport().set_input_as_handled()
 
 
 func _process(dt: float) -> void:

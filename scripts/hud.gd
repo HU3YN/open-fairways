@@ -44,11 +44,46 @@ var toast_sub: Label
 var toast_t := 0.0
 var hint_label: Label
 var replay_badge: Label
+var book_panel: PanelContainer
+var book_grid: GridContainer
+var book_sub: Label
 var mulligan_btn: Button
+var settings_box: VBoxContainer          # round 51: the pause menu's Settings page
+var volume_btns := {}                    # key -> VolumeButton
+var settings_open := false
+var rumble_btn: Button
+var unplayable_btn: Button
+var prac_spot_btn: Button
+var prac_hole_btn: Button
 var loading: ColorRect
 var loading_title: Label
 var loading_sub: Label
 var loading_info: Label
+var loading_tip: Label        # round 60: a tip at the foot of the loading screen
+var _tip_k := -1
+
+## Round 60: one at a time on the loading screen, in turn.
+const TIPS := [
+	"Hold V for the yardage book: every club's carry from this lie, in today's wind.",
+	"Press C twice for a low look at how the ball is sitting.",
+	"F switches to a low punch, or to a high, soft flop with the wedges.",
+	"Stuck behind a tree or in a bush? U takes an unplayable drop for one stroke.",
+	"The flag on the power bar marks the power that reaches the pin, wind included.",
+	"Missed your power? Wait: the marker comes round again.",
+	"From the rough a flier lie has little spin: it flies further and runs out.",
+	"The wind shifts a little between shots, so check the dial before each one.",
+	"Hold Space while the ball flies to speed it up.",
+	"R plays your last shot back as a replay, even after you hole out.",
+	"Inside 2 feet in free play, G taps the putt in for one stroke.",
+	"Pause and pick Photo mode to freeze the moment and fly the camera round.",
+	"On a slope the ball goes left when it's above your feet, right when it's below.",
+	"T turns the caddie's tips on and off in free play.",
+	"The Challenges page has Closest to the pin and Long drive, with your best saved.",
+	"Tab shows the scorecard, with your putts on every hole.",
+	"The Records page on the start menu keeps all your bests in one place.",
+	"Settings, in the pause menu or on the start menu, sets each sound's volume.",
+	"In match play your rival gives you any putt inside 3 feet.",
+]
 var help_panel: PanelContainer
 var score_panel: PanelContainer
 var score_view: ScorecardView
@@ -107,6 +142,7 @@ func _ready() -> void:
 	_build_shot_strip()
 	_build_intro_card()
 	_build_help()
+	_build_book()
 	_build_scorecard()
 	_build_pause()
 	_build_end()
@@ -158,6 +194,13 @@ func panel(col := PANEL, radius := 6, pad := 18, stripe := false) -> PanelContai
 func button(text: String, id: String, parent: Control, primary := false) -> Button:
 	var b := Button.new()
 	b.text = text.to_upper()
+	_style_button(b, primary)
+	b.pressed.connect(func(): menu_action.emit(id))
+	parent.add_child(b)
+	return b
+
+
+func _style_button(b: Button, primary: bool) -> void:
 	b.focus_mode = Control.FOCUS_ALL
 	b.custom_minimum_size = Vector2(320, 56)
 	b.add_theme_font_override("font", f_cond_semi)
@@ -179,9 +222,6 @@ func button(text: String, id: String, parent: Control, primary := false) -> Butt
 	b.add_theme_color_override("font_hover_color", tc)
 	b.add_theme_color_override("font_focus_color", tc)
 	b.add_theme_color_override("font_pressed_color", tc)
-	b.pressed.connect(func(): menu_action.emit(id))
-	parent.add_child(b)
-	return b
 
 
 # ---------------------------------------------------------------------------
@@ -407,6 +447,61 @@ func show_replay(on: bool) -> void:
 		replay_badge.modulate.a = 1.0
 
 
+## Round 31: the yardage book. While V is held during aim, a card lists
+## each club's full-swing carry from the current lie in the current wind,
+## how far that is past (+) or short of (-) the pin, and the club in hand.
+func _build_book() -> void:
+	book_panel = panel(Color(0.05, 0.06, 0.065, 0.92), 8, 22, true)
+	# In the middle of the screen: it only shows while V is held.
+	book_panel.anchor_left = 0.5
+	book_panel.anchor_right = 0.5
+	book_panel.anchor_top = 0.5
+	book_panel.anchor_bottom = 0.5
+	book_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	book_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	book_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	play_ui.add_child(book_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	book_panel.add_child(v)
+	v.add_child(label("YARDAGE BOOK", f_cond, 28, ACCENT))
+	book_sub = label("", f_cond_semi, 18, DIM)
+	v.add_child(book_sub)
+	book_grid = GridContainer.new()
+	book_grid.columns = 3
+	book_grid.add_theme_constant_override("h_separation", 26)
+	book_grid.add_theme_constant_override("v_separation", 2)
+	v.add_child(book_grid)
+	book_panel.visible = false
+
+
+## rows: [[club name, carry yds, carry minus the pin yds, in hand]]; sub:
+## the line under the title.
+func show_book(on: bool, rows: Array = [], sub := "") -> void:
+	book_panel.visible = on
+	if not on:
+		return
+	for c in book_grid.get_children():
+		c.queue_free()
+	book_sub.text = sub
+	for h in ["CLUB", "CARRY", "VS PIN"]:
+		book_grid.add_child(label(h, f_cond_semi, 16, DIM))
+	for r in rows:
+		var col := ACCENT if bool(r[3]) else TEXT
+		book_grid.add_child(label(String(r[0]).to_upper(), f_cond, 21, col))
+		book_grid.add_child(label("%d" % int(r[1]), f_cond, 21, col))
+		var dv := int(r[2])
+		book_grid.add_child(label(("+%d" % dv) if dv > 0 else str(dv), f_cond_semi, 21, col if bool(r[3]) else DIM))
+	# Centre it on its new size once the rows have been laid out.
+	await get_tree().process_frame
+	if book_panel.visible:
+		var sz := book_panel.get_combined_minimum_size()
+		book_panel.offset_left = -sz.x * 0.5
+		book_panel.offset_right = sz.x * 0.5
+		book_panel.offset_top = -sz.y * 0.5
+		book_panel.offset_bottom = sz.y * 0.5
+
+
 func _build_help() -> void:
 	help_panel = panel(Color(0.05, 0.06, 0.065, 0.94), 8, 34, true)
 	help_panel.anchor_left = 0.5
@@ -434,10 +529,15 @@ func _build_help() -> void:
 		["Club", "Q / E or mouse wheel", "LB / RB"],
 		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
 		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
-		["Landing view", "C", "Y"],
+		["Shot type", "F  (normal, low punch, or a high flop with the wedges)", "Right stick up"],
+		["Landing view", "C (press again for a close look at the ball)", "Y"],
 		["Caddie tips", "T  (free play)", "Right stick click"],
 		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
 		["Replay", "R  (the last shot, also after holing out)", "B"],
+		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
+		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", "Hold right stick down"],
+		["Unplayable", "U  (one-stroke drop, no nearer the hole)", "Pause menu"],
+		["Pick up", "K  (Stableford, once a hole can't score)", ""],
 		["Scorecard", "Tab", "Back / View"],
 		["Speed up ball", "Hold Space while it flies", "Hold A"],
 		["Pause", "Esc", "Start / Menu"],
@@ -489,6 +589,10 @@ func _build_pause() -> void:
 	pause_box = VBoxContainer.new()
 	pause_box.add_theme_constant_override("separation", 12)
 	c.add_child(pause_box)
+	settings_box = VBoxContainer.new()
+	settings_box.add_theme_constant_override("separation", 12)
+	settings_box.visible = false
+	c.add_child(settings_box)
 	var t := label("PAUSED", f_cond, 64)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_box.add_child(t)
@@ -499,10 +603,105 @@ func _build_pause() -> void:
 	button("Restart hole", "restart_hole", pause_box)
 	button("Restart round", "restart_round", pause_box)
 	button("Controls", "controls", pause_box)
+	button("Photo mode", "photo", pause_box)      # round 59
 	mulligan_btn = button("Mulligan", "mulligan", pause_box)   # round 24: free play only
+	unplayable_btn = button("Unplayable lie", "unplayable", pause_box)   # round 39
+	prac_spot_btn = button("Next practice spot", "prac_spot", pause_box)   # round 43: practice only
+	prac_hole_btn = button("Next hole", "prac_hole", pause_box)
+	prac_spot_btn.visible = false
+	prac_hole_btn.visible = false
+	button("Settings", "settings", pause_box)     # round 51: sound and rumble
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
+	var st := label("SETTINGS", f_cond, 64)
+	st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_box.add_child(st)
+	var sp2 := Control.new()
+	sp2.custom_minimum_size = Vector2(0, 10)
+	settings_box.add_child(sp2)
+	for i in Sfx.VOLUME_KEYS.size():
+		var vb := VolumeButton.new()
+		vb.hud = self
+		vb.key = Sfx.VOLUME_KEYS[i]
+		vb.caption = Sfx.VOLUME_NAMES[i]
+		_style_button(vb, false)
+		vb.custom_minimum_size = Vector2(420, 56)
+		settings_box.add_child(vb)
+		volume_btns[vb.key] = vb
+		set_volume_label(vb.key, Sfx.load_volume(vb.key))
+	rumble_btn = button("Rumble: on", "rumble", settings_box)     # round 38: controller rumble
+	rumble_btn.custom_minimum_size = Vector2(420, 56)
+	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_box.add_child(hint)
+	button("Back", "settings_back", settings_box, true)
 	pause_panel.visible = false
+
+
+func set_volume_label(key: String, v: int) -> void:
+	var b: Button = volume_btns.get(key)
+	if b:
+		b.text = "%s     <  %d%%  >" % [String(b.get("caption")).to_upper(), v * 10]
+
+
+func show_settings(on: bool, from_menu := false) -> void:
+	settings_open = on
+	settings_box.visible = on
+	pause_box.visible = not on and not from_menu
+	if from_menu:
+		# Round 54: the start menu opens the same page on its own.
+		pause_panel.visible = on
+		layer = 20 if on else 5      # above the start menu's own layer (10)
+		(pause_panel as ColorRect).color.a = 0.88 if on else 0.6   # the menu's rows don't show through
+		if on:
+			set_rumble_label(Game.load_rumble())
+	if on:
+		(volume_btns["master"] as Button).grab_focus()
+	elif not from_menu:
+		(pause_box.get_child(pause_box.get_child_count() - 3) as Button).grab_focus()
+
+
+## Round 51: a volume level as a button: left and right (keys, pad or
+## stick) step it, a click raises it and a right-click lowers it.
+class VolumeButton extends Button:
+	var hud: Hud
+	var key := ""
+	var caption := ""
+
+	func _ready() -> void:
+		focus_mode = Control.FOCUS_ALL
+		button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
+		pressed.connect(func(): hud.menu_action.emit("vol:%s:%d" % [key, -1 if _right else 1]))
+
+	var _right := false
+
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed:
+			_right = (e as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
+		elif e is InputEventKey or e is InputEventJoypadButton:
+			_right = false
+		if e.is_action_pressed("ui_left", true):
+			hud.menu_action.emit("vol:%s:-1" % key)
+			accept_event()
+		elif e.is_action_pressed("ui_right", true):
+			hud.menu_action.emit("vol:%s:1" % key)
+			accept_event()
+
+
+## Round 43: the pause menu in practice: spot and hole buttons instead of
+## the round's restart, mulligan and unplayable.
+func set_practice(on: bool) -> void:
+	prac_spot_btn.visible = on
+	prac_hole_btn.visible = on
+	mulligan_btn.visible = not on
+	unplayable_btn.visible = not on
+	(pause_box.get_child(4) as Button).visible = not on      # Restart round
+	(pause_box.get_child(3) as Button).text = "RESTART SPOT" if on else "RESTART HOLE"
+
+
+func set_rumble_label(on: bool) -> void:
+	if rumble_btn:
+		rumble_btn.text = "RUMBLE: ON" if on else "RUMBLE: OFF"
 
 
 func _build_end() -> void:
@@ -565,6 +764,13 @@ func _build_loading() -> void:
 	loading_info = label("", f_cond_semi, 26, DIM)
 	loading_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(loading_info)
+	loading_tip = label("", f_reg, 22, DIM)
+	loading_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading_tip.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	loading_tip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	loading_tip.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	loading_tip.position.y -= 70
+	loading.add_child(loading_tip)
 	loading.visible = false
 
 
@@ -591,7 +797,7 @@ static func to_par_text(v: int) -> String:
 	return ("+%d" % v) if v > 0 else str(v)
 
 
-func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0, shape_mode := 0, slope_text := "") -> void:
+func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mode: int, putt_range_ft := 0, shape_mode := 0, slope_text := "", shot_type_name := "") -> void:
 	club_name.text = String(club["name"]).to_upper()
 	if club["kind"] == "putter":
 		club_sub.text = "UP TO %d FT" % putt_range_ft
@@ -600,6 +806,8 @@ func set_club(club: Dictionary, carry_yds: int, lie: int, lie_pct: int, spin_mod
 		club_sub.text = "CARRY %d YDS" % carry_yds
 		# Round 18: the shot shape shows next to the spin.
 		var bits: Array = []
+		if shot_type_name != "":
+			bits.append(shot_type_name)     # round 41
 		var sp: String = ["TOP SPIN", "", "BACK SPIN"][spin_mode + 1]
 		if sp != "":
 			bits.append(sp)
@@ -641,6 +849,11 @@ func show_loading(top: String, title: String, info: String) -> void:
 	loading_sub.text = top
 	loading_title.text = title
 	loading_info.text = info
+	if _tip_k < 0:
+		_tip_k = randi() % TIPS.size()
+	else:
+		_tip_k = (_tip_k + 1) % TIPS.size()
+	loading_tip.text = "TIP   " + TIPS[_tip_k]
 
 
 ## Fades the dark dip to `a` (0 clear, 1 dark) over `t` seconds.
@@ -675,6 +888,9 @@ func show_scorecard(on: bool, data: Dictionary = {}) -> void:
 
 func show_pause(on: bool) -> void:
 	pause_panel.visible = on
+	settings_open = false
+	settings_box.visible = false
+	pause_box.visible = true
 	if on:
 		(pause_box.get_child(2) as Button).grab_focus()
 
@@ -685,15 +901,23 @@ func show_end(on: bool, data: Dictionary = {}) -> void:
 	if on:
 		var total: int = data.get("total", 0)
 		var to_par: int = data.get("to_par", 0)
-		end_title.text = "ROUND COMPLETE"
+		end_title.text = "ROUND COMPLETE" if not data.has("challenge_lines") else "CHALLENGE COMPLETE"
 		end_sub.text = "%s  ·  %d strokes  ·  %s" % [data.get("title", ""), total, to_par_text(to_par)]
+		if data.has("others"):
+			end_sub.text = String(data.get("title", ""))     # round 50: each player's total is on the next lines
+		if data.has("challenge_lines"):
+			end_sub.text = String(data.get("title", "")) + "\n" + "\n".join(data["challenge_lines"])
 		# Round 20: new personal records, one to a line.
 		var news: Array = data.get("records", [])
 		if not news.is_empty():
 			end_sub.text += "\n" + "\n".join(news)
 		end_card.data = data
+		# Round 57: with a putts row, points or more players, and lines about
+		# records above it, the card shrinks to keep the buttons on screen.
+		end_card.max_h = 516.0 - 38.0 * maxf(0.0, end_sub.text.count("\n") - 1)
 		end_card.update_size()
 		end_card.queue_redraw()
+		(end_card.get_parent() as Control).visible = not data.has("challenge_lines")   # round 53: no card for a challenge
 		end_stats.show_stats(data.get("stats", {}))
 		end_stats_panel.visible = end_stats.visible
 		(end_buttons.get_child(0) as Button).grab_focus()
@@ -931,6 +1155,7 @@ class SwingMeter extends Control:
 	var show_result := false
 	var putter := false
 	const ZONE := 0.045      # half-height of the sweet spot (round 8: a little wider)
+	var zone_scale := 1.0    # round 32: the swing setting widens or narrows it
 	const LOW := -0.22       # bottom of the bar (the miss zone ends here)
 	const TOP_PAD := 58.0
 	const BOTTOM_PAD := 18.0
@@ -996,8 +1221,8 @@ class SwingMeter extends Control:
 					draw_rect(Rect2(x0 - 6 - 10 * e, yp - 2 - 6 * e, W + 12 + 20 * e, 4 + 12 * e), Color(Hud.ACCENT, 0.45 * e))
 				draw_line(Vector2(x0 - 6, yp), Vector2(x0 + W + 6, yp), Hud.ACCENT, 3.0)
 		# The sweet spot: a gold band with the line through it.
-		var zy0 := bar_y(ZONE)
-		var zy1 := bar_y(-ZONE)
+		var zy0 := bar_y(ZONE * zone_scale)
+		var zy1 := bar_y(-ZONE * zone_scale)
 		draw_rect(Rect2(x0 - 4, zy0, W + 8, zy1 - zy0), Color(Hud.ACCENT, 0.55))
 		draw_line(Vector2(x0 - 10, y_zero), Vector2(x0 + W + 10, y_zero), Hud.ACCENT, 3.0)
 		# Pin flag: the power that would reach the hole with no wind.
@@ -1027,8 +1252,8 @@ class SwingMeter extends Control:
 		if show_result:
 			var txt := "PERFECT"
 			var col := Hud.GOOD
-			if absf(accuracy) > Hud.SwingMeter.ZONE:
-				var bad := absf(accuracy) > 0.12
+			if absf(accuracy) > Hud.SwingMeter.ZONE * zone_scale:
+				var bad := absf(accuracy) > 0.12 * zone_scale
 				if putter:
 					txt = ("PUSHED" if accuracy > 0 else "PULLED")
 				else:
@@ -1137,32 +1362,56 @@ class ScorecardView extends Control:
 	## eagle or better, square = bogey, two squares = double bogey or worse.
 	var hud: Hud
 	var data := {}
+	var max_h := 0.0     # round 57: shrink to fit this height (0 = never)
+	var zoom := 1.0
 	const CW := 56.0
 	const RH := 42.0
 	const LW := 100.0
+
+	func _nrows() -> int:
+		if data.has("others"):
+			return 4 + (data["others"] as Array).size()   # round 50: one row per other player
+		if data.has("rival_name"):
+			return 6        # round 48: match play adds the rival and the match
+		return 4 + (1 if data.has("putts_row") else 0) + (1 if data.has("points") else 0)     # rounds 49, 57: points, putts
 
 	func update_size() -> void:
 		var holes: Array = data.get("holes", [])
 		var halves := 2 if holes.size() > 9 else 1
 		var per := mini(holes.size(), 9)
-		custom_minimum_size = Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * 4 * halves + (12.0 if halves == 2 else 0.0))
+		var natural := Vector2(LW + (per + 1) * CW + (CW if halves == 2 else 0.0), RH * _nrows() * halves + (12.0 if halves == 2 else 0.0))
+		zoom = minf(1.0, max_h / natural.y) if max_h > 0.0 and natural.y > 0.0 else 1.0
+		custom_minimum_size = natural * zoom
 		size = custom_minimum_size
 
 	func _draw() -> void:
 		var holes: Array = data.get("holes", [])
 		if holes.is_empty():
 			return
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(zoom, zoom))
 		var halves := 2 if holes.size() > 9 else 1
 		for half in halves:
 			var part := holes.slice(half * 9, half * 9 + 9)
-			var y0 := half * (RH * 4 + 12.0)
+			var y0 := half * (RH * _nrows() + 12.0)
 			_draw_half(part, y0, "OUT" if half == 0 else "IN", halves == 2 and half == 1, holes)
 
 	func _draw_half(part: Array, y0: float, sum_name: String, with_total: bool, all: Array) -> void:
 		var f: Font = hud.f_cond_semi
 		var fb: Font = hud.f_cond
-		var rows := ["HOLE", "YDS", "PAR", "SCORE"]
-		for r in 4:
+		var rows := ["HOLE", "YDS", "PAR", String(data.get("me_name", "SCORE"))]
+		var others: Array = data.get("others", [])
+		for o in others:
+			rows.append(String(o["name"]))
+		if data.has("rival_name"):
+			rows.append(String(data["rival_name"]).substr(0, 9))
+			rows.append("MATCH")
+		else:
+			if data.has("putts_row"):
+				rows.append("PUTTS")     # round 57
+			if data.has("points"):
+				rows.append("POINTS")
+		var pts_row := 5 if data.has("putts_row") else 4
+		for r in rows.size():
 			var y := y0 + r * RH
 			if r % 2 == 0:
 				draw_rect(Rect2(0, y, LW + (part.size() + 1 + (1 if with_total else 0)) * CW, RH), Color(1, 1, 1, 0.04))
@@ -1201,11 +1450,79 @@ class ScorecardView extends Control:
 				all_played = false
 				if hd.get("current", false):
 					draw_rect(Rect2(x + 4, y0 + RH * 3 + 6, CW - 8, RH - 12), Color(Hud.ACCENT, 0.25))
+			for oi in others.size():
+				var osc = others[oi]["scores"][all.find(hd)]
+				if osc != null:
+					var od := int(osc) - int(hd["par"])
+					_text(str(osc), Vector2(x, y0 + RH * (4 + oi)), CW, f, 23, Hud.GOOD if od < 0 else (Hud.DIM if od == 0 else Hud.ACCENT))
+			if data.has("putts_row") and others.is_empty() and not data.has("rival_name") and hd.has("putts"):
+				var pu := int(hd["putts"])
+				_text(str(pu), Vector2(x, y0 + RH * 4), CW, f, 21, Hud.GOOD if pu <= 1 else (Hud.DIM if pu == 2 else Hud.ACCENT))
+			if data.has("points") and not data.has("rival_name") and hd.has("points"):
+				var pt := int(hd["points"])
+				_text(str(pt), Vector2(x, y0 + RH * pts_row), CW, f, 23, Hud.GOOD if pt >= 3 else (Hud.TEXT if pt >= 1 else Hud.BAD))
+			if data.has("rival_name"):
+				var rv = hd.get("rival", null)
+				if rv != null:
+					_text(str(rv), Vector2(x, y0 + RH * 4), CW, f, 23, Hud.DIM)
+				var ms: String = hd.get("match", "")
+				if ms != "":
+					var mcol := Hud.GOOD if ms.ends_with("UP") else (Hud.BAD if ms.ends_with("DN") else Hud.TEXT)
+					_text(ms, Vector2(x, y0 + RH * 5), CW, f, 17, mcol)
 		var sx := LW + part.size() * CW
 		_text(sum_name, Vector2(sx, y0), CW, fb, 20, Hud.ACCENT)
 		_text(str(sum_y), Vector2(sx, y0 + RH), CW, f, 19, Hud.DIM)
 		_text(str(sum_p), Vector2(sx, y0 + RH * 2), CW, f, 23, Hud.TEXT)
 		_text(str(sum_s) if sum_s > 0 else "-", Vector2(sx, y0 + RH * 3), CW, fb, 25, Hud.TEXT)
+		for oi in others.size():
+			var osc: Array = others[oi]["scores"]
+			var so := 0
+			for hd in part:
+				var v = osc[all.find(hd)]
+				if v != null:
+					so += int(v)
+			_text(str(so) if so > 0 else "-", Vector2(sx, y0 + RH * (4 + oi)), CW, f, 23, Hud.DIM)
+			if with_total:
+				var to := 0
+				for v in osc:
+					if v != null:
+						to += int(v)
+				_text(str(to) if to > 0 else "-", Vector2(sx + CW, y0 + RH * (4 + oi)), CW, f, 23, Hud.DIM)
+		if data.has("putts_row") and others.is_empty() and not data.has("rival_name"):
+			var sum_pu := 0
+			var any_pu := false
+			for hd in part:
+				if hd.has("putts"):
+					sum_pu += int(hd["putts"])
+					any_pu = true
+			_text(str(sum_pu) if any_pu else "-", Vector2(sx, y0 + RH * 4), CW, f, 21, Hud.DIM)
+			if with_total:
+				var tot_pu := 0
+				var any_t := false
+				for hd in all:
+					if hd.has("putts"):
+						tot_pu += int(hd["putts"])
+						any_t = true
+				_text(str(tot_pu) if any_t else "-", Vector2(sx + CW, y0 + RH * 4), CW, f, 21, Hud.DIM)
+		if data.has("points") and not data.has("rival_name"):
+			var sum_pt := 0
+			for hd in part:
+				sum_pt += int(hd.get("points", 0))
+			_text(str(sum_pt), Vector2(sx, y0 + RH * pts_row), CW, f, 23, Hud.TEXT)
+			if with_total:
+				_text(str(int(data["points"])), Vector2(sx + CW, y0 + RH * pts_row), CW, fb, 25, Hud.GOOD)
+		if data.has("rival_name"):
+			var sum_r := 0
+			for hd in part:
+				if hd.get("rival", null) != null:
+					sum_r += int(hd["rival"])
+			_text(str(sum_r) if sum_r > 0 else "-", Vector2(sx, y0 + RH * 4), CW, f, 23, Hud.DIM)
+			if with_total:
+				var tr := 0
+				for hd in all:
+					if hd.get("rival", null) != null:
+						tr += int(hd["rival"])
+				_text(str(tr) if tr > 0 else "-", Vector2(sx + CW, y0 + RH * 4), CW, f, 23, Hud.DIM)
 		if with_total:
 			var tx := sx + CW
 			var ty := 0

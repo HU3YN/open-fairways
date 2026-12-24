@@ -7,6 +7,9 @@ render_mode unshaded, cull_disabled, fog_disabled;
 uniform sampler2D land_noise : filter_linear_mipmap, repeat_enable;
 uniform vec3 haze : source_color = vec3(0.72, 0.80, 0.86);
 uniform bool dry = false;
+// Round 29: Ultra thins the distance fog, so it lets a little more of the
+// hills' own relief through as well.
+uniform float haze_base = 0.50;
 varying vec3 point;
 
 void vertex() {
@@ -25,5 +28,5 @@ void fragment() {
 	float valley = 1.0 - smoothstep(0.0, 134.0, point.y + 33.0 * (fold - 0.5));
 	float warmth = smoothstep(0.0, 0.25, haze.r - haze.b);
 	base = mix(base, base * vec3(1.23, 0.88, 0.71), warmth);
-	ALBEDO = mix(base, haze, 0.50 + 0.20 * valley);
+	ALBEDO = mix(base, haze, haze_base + 0.20 * valley);
 }

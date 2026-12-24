@@ -493,6 +493,8 @@ func _build_far_hills() -> void:
 	mat.set_shader_parameter("land_noise", Textures.noise_tex)
 	mat.set_shader_parameter("haze", theme["fog"])
 	mat.set_shader_parameter("dry", kind == "desert")
+	if quality >= 2 and not Perf.laptop:
+		mat.set_shader_parameter("haze_base", 0.42)
 	var mi := MeshInstance3D.new()
 	mi.tree_entered.connect(_match_hill_haze.bind(mat), CONNECT_DEFERRED)
 	var st := SurfaceTool.new()

@@ -92,4 +92,9 @@ void fragment() {
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}
+	// Round 29: keep the colours in range. Some GPUs produced a stray bad
+	// value on a few blade pixels, which edge smoothing (MSAA) turned into
+	// scattered black specks across the rough.
+	ALBEDO = clamp(ALBEDO, vec3(0.0), vec3(1.0));
+	BACKLIGHT = clamp(BACKLIGHT, vec3(0.0), vec3(1.0));
 }

@@ -72,6 +72,14 @@ var plugged := false              # round 19: came to rest buried in a bunker
 var _cup_touch := false           # round 22: already lipped or hopped on this pass of the cup
 var _lip_pending := {}            # round 22: a lip that becomes a "lip" event if the ball comes back out
 var _surf_cache_pos := Vector2(1e9, 1e9)
+## Round 37: the flagstick is in play. A ball that flies or rolls into the
+## pole bounces off it (a fibreglass pole soaks up most of the speed), so
+## a firm putt or a pitch can hit the pin and drop, or kick away. A ball
+## that lands on the fly inside the cup drops in (it wedges against the
+## pole). The aiming preview leaves the pole out, as it does the trees.
+const POLE_R := 0.008
+const POLE_REST := 0.25
+var pin_hit := false              # this shot hit the flagstick
 
 
 func _init(p_world: HoleWorld) -> void:
@@ -95,6 +103,7 @@ func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backsp
 	start_pos = from
 	_cup_touch = false
 	_lip_pending = {}
+	pin_hit = false
 	var a := deg_to_rad(launch_deg)
 	var d3 := Vector3(dir.x, 0.0, dir.y)
 	vel = d3 * cos(a) * speed + Vector3.UP * sin(a) * speed
@@ -164,6 +173,7 @@ func _fly(h: float) -> void:
 		var hit := world.tree_hit(pos)
 		if not hit.is_empty():
 			_hit_tree(hit)
+		_check_pole()
 
 	var g := ground(pos)
 	if pos.y <= g:
@@ -221,6 +231,14 @@ func _land() -> void:
 	var p: Dictionary = _surf(s)
 	var vn := vel.dot(n)
 	if vn >= 0.0:
+		return
+	# Round 37: dropped straight into the cup (a dunk, or off the pin).
+	if use_trees and Vector2(pos.x - layout.pin.x, pos.z - layout.pin.y).length() < HoleLayout.CUP_RADIUS - RADIUS * 0.25:
+		state = State.HOLED
+		pos = Vector3(layout.pin.x, terrain.height(layout.pin.x, layout.pin.y) - 0.07, layout.pin.y)
+		vel = Vector3.ZERO
+		_lip_pending = {}
+		events.append({"type": "holed", "pos": pos})
 		return
 	# Round 19: a high, fast shot that drops steeply into a bunker can bury
 	# itself where it lands (a "fried egg"). About one in three of those
@@ -308,6 +326,8 @@ func _roll(h: float) -> void:
 		state = State.FLYING
 	else:
 		pos.y = gnew
+	if use_trees:
+		_check_pole()
 	_check_cup()
 	if state != State.ROLLING:
 		return
@@ -391,6 +411,39 @@ func _check_cup() -> void:
 		vel.x = h2.x
 		vel.z = h2.y
 		_lip_pending = {"type": "lip", "pos": pos, "hop": false, "speed": speed}
+
+
+func _check_pole() -> void:
+	var dx := pos.x - layout.pin.x
+	var dz := pos.z - layout.pin.y
+	var reach := RADIUS + POLE_R
+	if dx * dx + dz * dz > reach * reach:
+		return
+	var g := terrain.height(layout.pin.x, layout.pin.y)
+	if pos.y > g + Props.FLAG_HEIGHT or pos.y < g - 0.05:
+		return
+	var r := sqrt(dx * dx + dz * dz)
+	var n := Vector2(dx, dz) / r if r > 0.0001 else -Vector2(vel.x, vel.z).normalized()
+	var h := Vector2(vel.x, vel.z)
+	var vn := h.dot(n)
+	if vn >= 0.0:
+		return
+	var t := h - n * vn
+	var rest := POLE_REST
+	var keep := 0.65
+	if state == State.FLYING and vel.y < 0.0 and pos.y < g + 0.15:
+		# Coming down onto the bottom of the pole, right over the cup: it
+		# deadens the ball, which mostly drops into the hole.
+		rest = 0.0
+		keep = 0.15
+	h = t * keep - n * vn * rest
+	vel.x = h.x
+	vel.z = h.y
+	spin *= 0.4
+	pos.x = layout.pin.x + n.x * reach
+	pos.z = layout.pin.y + n.y * reach
+	pin_hit = true
+	events.append({"type": "pin", "pos": pos, "speed": -vn})
 
 
 ## Quick simulation without trees or wind, used for the aiming preview.

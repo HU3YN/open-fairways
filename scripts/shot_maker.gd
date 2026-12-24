@@ -20,7 +20,27 @@ const PUTT_DECEL := 0.065 * 9.81  # how fast a putt slows on a flat green
 ##  lie_mod  round 19: "" normal, "flier" (grass between ball and face in
 ##           the rough: less spin, little loss of distance, it flies and
 ##           runs), "buried" (plugged in a bunker: much shorter, no spin).
-static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy: float, putt_range: int, shape := 0, slope := Vector2.ZERO, lie_mod := "") -> Dictionary:
+## Round 41: shot types. Punch: a low, three-quarter swing that keeps the
+## ball under branches and wind and runs out. Flop: wedges only, an open
+## face and a full swing for a high, soft shot that stops quickly.
+enum ShotType { NORMAL, PUNCH, FLOP }
+const SHOT_TYPE_NAMES := ["", "PUNCH", "FLOP"]
+## Carry compared with a normal shot (for the club panel; the flight itself
+## comes from the physics). Measured with tools/shot_type_probe.gd.
+const SHOT_TYPE_CARRY := [1.0, 0.86, 0.74]
+
+
+static func shot_type_ok(st: int, club_i: int) -> bool:
+	var kind: String = Clubs.get_club(club_i)["kind"]
+	match st:
+		ShotType.PUNCH:
+			return kind != "putter" and club_i != Clubs.DRIVER
+		ShotType.FLOP:
+			return kind == "wedge"
+	return true
+
+
+static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy: float, putt_range: int, shape := 0, slope := Vector2.ZERO, lie_mod := "", stype := 0) -> Dictionary:
 	var c: Dictionary = Clubs.get_club(club_i)
 	var p := clampf(power, 0.0, 1.0)
 	if c["kind"] == "putter":
@@ -73,6 +93,18 @@ static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy
 		speed *= 1.0 - minf(absf(above) * 0.2, 0.05)
 		side -= rad_to_deg(above) * 90.0 * (0.45 + 0.55 * p)
 		dir_deg -= rad_to_deg(above) * 0.2
+	if stype == ShotType.PUNCH:
+		launch *= 0.68
+		# Round 46: keep enough spin for the ball to hold its flight, also
+		# from the rough (where the lie has already taken most of it).
+		spin = maxf(spin * 0.5, float(c["spin"]) * 0.55 * (0.5 + 0.5 * p))
+		speed *= 0.95
+		side *= 0.75        # a shorter, firmer swing curves less
+	elif stype == ShotType.FLOP:
+		launch += 16.0
+		spin *= 1.12
+		speed *= 0.84
+		side *= 1.15
 	return {"speed": speed, "launch": launch, "spin": spin, "side": side, "dir_deg": dir_deg}
 
 
@@ -186,12 +218,12 @@ static func carry_point(world: HoleWorld, from: Vector3, dir: Vector2, sp: Dicti
 
 ## Power (0..1) that carries the ball `dist` metres (flat-ish), or > 1 if
 ## even a full swing comes up short. Found by bisection on the real flight.
-static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int, lie: int, spin_mode: int, dist: float, putt_range: int, shape := 0, slope := Vector2.ZERO, lie_mod := "", wind := Vector3.ZERO) -> float:
+static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int, lie: int, spin_mode: int, dist: float, putt_range: int, shape := 0, slope := Vector2.ZERO, lie_mod := "", wind := Vector3.ZERO, stype := 0) -> float:
 	var c: Dictionary = Clubs.get_club(club_i)
 	if c["kind"] == "putter":
 		var reach: float = Clubs.PUTT_RANGES[putt_range]
 		return dist / reach
-	var full := carry_point(world, from, dir, params(club_i, 1.0, lie, spin_mode, 0.0, 0, shape, slope, lie_mod), wind)
+	var full := carry_point(world, from, dir, params(club_i, 1.0, lie, spin_mode, 0.0, 0, shape, slope, lie_mod, stype), wind)
 	var full_d := Vector2(full.x - from.x, full.z - from.z).length()
 	if full_d < dist:
 		return 1.0 + (dist - full_d) / maxf(full_d, 1.0)
@@ -199,7 +231,7 @@ static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int
 	var hi := 1.0
 	for i in 7:
 		var mid := (lo + hi) * 0.5
-		var cp := carry_point(world, from, dir, params(club_i, mid, lie, spin_mode, 0.0, 0, shape, slope, lie_mod), wind)
+		var cp := carry_point(world, from, dir, params(club_i, mid, lie, spin_mode, 0.0, 0, shape, slope, lie_mod, stype), wind)
 		var d := Vector2(cp.x - from.x, cp.z - from.z).length()
 		if d < dist:
 			lo = mid

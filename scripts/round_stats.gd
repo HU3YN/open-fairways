@@ -115,6 +115,18 @@ static func category(s: Dictionary) -> String:
 
 
 ## Everything the results screens show.
+## Round 57: putts (strokes played from the green) on each hole finished.
+func putts_per_hole() -> Dictionary:
+	var d := {}
+	for hk in holes:
+		d[hk] = 0
+	for s in shots:
+		var hk := int(s["hole"])
+		if holes.has(hk) and int(s["lie"]) == HoleLayout.Surf.GREEN:
+			d[hk] = int(d[hk]) + 1
+	return d
+
+
 func summary() -> Dictionary:
 	var sg := {"ott": 0.0, "app": 0.0, "arg": 0.0, "putt": 0.0}
 	var fw_hit := 0

@@ -8,7 +8,7 @@ extends Camera3D
 ##   ORBIT   - slow circle used behind the start menu
 ##   REPLAY  - round 26: fixed broadcast-style cameras for a shot replay
 
-enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY }
+enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY, LIE }
 
 var mode := Mode.AIM
 var terrain: Terrain
@@ -239,7 +239,17 @@ func flyover_done() -> bool:
 	return fly_t >= fly_len
 
 
+## Round 59: photo mode moves the camera itself; the rig keeps still.
+var frozen := false
+
+
+func set_frozen(on: bool) -> void:
+	frozen = on
+
+
 func _process(dt: float) -> void:
+	if frozen:
+		return
 	_update_targets(dt)
 	# Round 11: keep the target itself above the ground, so the spring eases
 	# the camera up over a rise instead of the hard clamp below shoving it
@@ -247,6 +257,8 @@ func _process(dt: float) -> void:
 	# one going into water).
 	if terrain != null and mode != Mode.ORBIT:
 		var gmin := terrain.height(target_pos.x, target_pos.z) + (0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.6)
+		if mode == Mode.LIE:
+			gmin = terrain.height(target_pos.x, target_pos.z) + 0.12     # round 55: down at the ball
 		target_pos.y = maxf(target_pos.y, gmin)
 		if water_y > -1e5:
 			target_pos.y = maxf(target_pos.y, water_y + 1.6)
@@ -288,9 +300,13 @@ func _process(dt: float) -> void:
 			_g_off += cp - global_position
 			global_position = cp
 		_keep_above_ground()
-	elif (mode == Mode.AIM or mode == Mode.FLIGHT) and _anchor != Vector3.INF:
-		var cp := _clear_of_trees(_anchor, global_position, 1.6)
-		if cp != global_position:
+	elif (mode == Mode.AIM or mode == Mode.FLIGHT or mode == Mode.ORBIT) and _anchor != Vector3.INF:
+		# Round 34: the slow circle at the end of a hole or round too: the
+		# spring could carry it into a crown between two cleared targets.
+		var cp := _clear_of_trees(_anchor, global_position, 3.0 if mode == Mode.ORBIT else 1.6)
+		if cp != global_position and mode == Mode.ORBIT:
+			global_position = global_position.lerp(cp, 1.0 - exp(-h * 12.0))
+		elif cp != global_position:
 			global_position = cp
 			_pos_vel *= 0.5
 	# Round 26: in a replay the fixed camera zooms in as the ball goes
@@ -337,6 +353,8 @@ func _keep_above_ground() -> void:
 		return
 	var g := terrain.height(global_position.x, global_position.z)
 	var min_h := 0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.2
+	if mode == Mode.LIE:
+		min_h = 0.12
 	if global_position.y < g + min_h:
 		global_position.y = g + min_h
 		_pos_vel.y = maxf(_pos_vel.y, 0.0)
@@ -366,6 +384,13 @@ func _update_targets(dt: float) -> void:
 			follow_speed = 3.0
 			target_pos = landing - d3 * 22.0 + Vector3.UP * 14.0
 			target_look = landing
+		Mode.LIE:
+			# Round 55: down at the ball from the side away from the golfer,
+			# low enough to see how it's sitting.
+			follow_speed = 4.0
+			var rl := Vector3(-d3.z, 0.0, d3.x)
+			target_pos = ball + rl * 0.95 + d3 * 0.25 + Vector3.UP * 0.16
+			target_look = ball - rl * 0.15 + Vector3.UP * 0.03
 		Mode.FLIGHT:
 			flight_t += dt
 			var hv := Vector3(ball_vel.x, 0.0, ball_vel.z)
@@ -420,7 +445,15 @@ func _update_targets(dt: float) -> void:
 				target_look -= right * orbit_look_side
 			# Round 12: the slow circle round the green at the end of a
 			# hole or round could pass through a tree's leaves.
-			target_pos = _clear_of_trees(orbit_center + Vector3(0, orbit_look_h, 0), target_pos, 3.0)
+			_anchor = orbit_center + Vector3(0, orbit_look_h, 0)
+			# Round 34: a tree in the way lifts the circle over it (a crane
+			# move) rather than pulling the camera in through the leaves.
+			var lifted := target_pos
+			for k in 12:
+				if _clear_of_trees(_anchor, lifted, 3.0) == lifted:
+					break
+				lifted.y += 2.0
+			target_pos = _clear_of_trees(_anchor, lifted, 3.0)
 			follow_speed = 2.0
 
 
@@ -432,8 +465,25 @@ func _clear_of_trees(from: Vector3, to: Vector3, min_d: float) -> Vector3:
 		return to
 	var seg := to - from
 	var L := seg.length()
-	if L < min_d or not world.tree_hit(from).is_empty():
+	if L < min_d:
 		return to
+	if not world.tree_hit(from).is_empty():
+		# Round 35: the point the camera keeps its view to is itself in a
+		# tree (a ball resting against a trunk or under a low crown). Start
+		# the check from the first clear spot on the way out to the camera,
+		# so the camera still stops short of the leaves.
+		var dir := seg / L
+		var moved := false
+		for k in range(1, 7):
+			var q := from + dir * (0.25 * k)
+			if world.tree_hit(q).is_empty():
+				from = q
+				seg = to - from
+				L = seg.length()
+				moved = true
+				break
+		if not moved or L < 0.5:
+			return to
 	var steps := int(ceil(L / 0.5))
 	for i in range(1, steps + 1):
 		var u := float(i) / steps
