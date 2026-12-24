@@ -142,3 +142,7 @@ shading on the credited MakeHuman-based golfer. No new external assets.
 Cart path — original seamless paving maps with mineral chips, binder
 and surface pits, generated offline for Open Fairways. The binder uses
 FastNoise Lite, credited above. No imported imagery or runtime library.
+
+Lakeside — original water reflection, caustic, leaf rim and bark projection
+shaders and lighting grade. Reuses the existing Open Fairways bark and
+ripple maps. No new third-party assets.
