@@ -173,3 +173,11 @@ godot --windowed --resolution 800x450 --rendering-method forward_plus --script n
 ```
 
 [Balanced and Ultra pond captures](lighting/lakeside.jpg) from Godot 4.7.2 on llvmpipe. The test reported zero mirror passes on Balanced and one on Ultra. The reflections include the opposite treeline and the yellow stake. These captures verify rendering only. Hardware frame times remain unmeasured.
+
+## Meadow
+
+[Matched flower and fescue close-ups](meadow/comparison.jpg) from Godot Compatibility show the parkland palette on a test patch. The camera, light, mesh seeds and plant positions are the same in both views. This is a material study. The course planting density is unchanged.
+
+The flower shader reads Landscape._flower_mesh's five unindexed quads per stalk using constant U of 0.5. The clump still costs 70 triangles. Petal shapes and pollen detail simplify between 3.5 and 13 metres. The procedural fescue uses four six-corner segments per blade with an outward tilt of 0.3. Each tuft still costs 128 triangles. Seed heads and blade variation fade between 6 and 16 metres.
+
+If changing either procedural mesh to indexed geometry, supply explicit UVs and part IDs first. Keep the imported FieldDaisy's negative UV sentinel. These changes require no new textures or placement code.
