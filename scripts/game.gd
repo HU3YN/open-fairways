@@ -1465,10 +1465,11 @@ var _party_told_k := -1
 
 func _party_setup() -> void:
 	players.clear()
+	var names := load_names()
 	for i in party_size:
 		var sc: Array = []
 		sc.resize(holes.size())
-		players.append({"name": "Player %d" % (i + 1), "scores": sc, "stats": RoundStats.new()})
+		players.append({"name": player_name(names, i), "scores": sc, "stats": RoundStats.new()})
 	cur_player = 0
 	_party_told_k = -1
 	scores = players[0]["scores"]
@@ -1557,6 +1558,41 @@ var stableford := false
 
 
 const PLAYER_COUNTS := ["1 player", "2 players", "3 players", "4 players"]
+
+
+## Round 63: the names typed on the start menu for a round with several
+## players (play/names, four strings); an empty one reads "Player N".
+const NAME_MAX := 12
+
+
+static func load_names() -> Array:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	var v = cfg.get_value("play", "names", [])
+	var out: Array = []
+	for i in PLAYER_COUNTS.size():
+		out.append(String(v[i]).strip_edges().left(NAME_MAX) if v is Array and i < v.size() else "")
+	return out
+
+
+static func save_name(i: int, text: String) -> void:
+	var names := load_names()
+	names[i] = text.strip_edges().left(NAME_MAX)
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "names", names)
+	cfg.save(Championship.SETTINGS)
+
+
+static func player_name(names: Array, i: int) -> String:
+	var n: String = String(names[i]) if i < names.size() else ""
+	return n if n != "" else "Player %d" % (i + 1)
+
+
+## The short form on the scorecard: P2 for Player 2, otherwise the name
+## in capitals, cut to fit the card's first column.
+static func card_name(n: String) -> String:
+	return n.to_upper().replace("PLAYER ", "P").left(9)
 
 
 static func load_players() -> int:
@@ -2804,9 +2840,9 @@ func _score_data() -> Dictionary:
 		var others: Array = []
 		for p in players.size():
 			if p != cur_player:
-				others.append({"name": String(players[p]["name"]).to_upper().replace("PLAYER ", "P"), "scores": players[p]["scores"]})
+				others.append({"name": card_name(String(players[p]["name"])), "scores": players[p]["scores"]})
 		d["others"] = others
-		d["me_name"] = String(players[cur_player]["name"]).to_upper().replace("PLAYER ", "P")
+		d["me_name"] = card_name(String(players[cur_player]["name"]))
 	if match_level < 0 and party_size <= 1:
 		# Round 57: putts on each hole, like a real card.
 		var pph := round_stats.putts_per_hole()

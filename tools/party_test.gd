@@ -18,6 +18,9 @@ func _check(ok: bool, what: String) -> void:
 func _init() -> void:
 	var saved_before := SavedRound.load_round("play")
 	var rec_before := JSON.stringify(Records.load_all())
+	# Round 63: player 1 has a long typed name; player 2 left blank.
+	Game.save_name(0, "  Bartholomew Q.  ")
+	Game.save_name(1, "")
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	_run(main, saved_before, rec_before)
@@ -31,6 +34,8 @@ func _run(main: Node, saved_before: Dictionary, rec_before: String) -> void:
 		if game and game.state == Game.S.AIM:
 			break
 	_check(game.party_size == 2 and game.players.size() == 2 and not game.save_progress, "two players, round not saved to resume")
+	var cn := Game.card_name(String(game.players[0]["name"]))
+	_check(game.players[0]["name"] == "Bartholomew" and game.players[1]["name"] == "Player 2" and cn == "BARTHOLOM" and Game.card_name("Player 2") == "P2", "names: a typed name is trimmed to 12 letters (%s, card %s), a blank one reads Player 2" % [game.players[0]["name"], cn])
 	game.holes.resize(3)      # keep the test short: three holes each
 	var order: Array = []
 	var turn_ok := true
@@ -72,5 +77,6 @@ func _run(main: Node, saved_before: Dictionary, rec_before: String) -> void:
 	_check(game.hud.end_panel.visible and game.hud.end_sub.text.contains(res[0]) and game.hud.end_sub.text.contains(res[1]), "end screen ranks the players")
 	_check(JSON.stringify(Records.load_all()) == rec_before, "nothing went into the records")
 	_check(SavedRound.load_round("play").hash() == saved_before.hash(), "the free-play round in progress is untouched")
+	Game.save_name(0, "")
 	print("PARTY TEST DONE, fails: %d" % fails)
 	quit()
