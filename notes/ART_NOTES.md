@@ -171,3 +171,5 @@ mkdir -p /tmp/of-balanced /tmp/of-ultra
 godot --windowed --resolution 800x450 --rendering-method gl_compatibility --script notes/lighting/pond.gd -- 0 /tmp/of-balanced
 godot --windowed --resolution 800x450 --rendering-method forward_plus --script notes/lighting/pond.gd -- 2 /tmp/of-ultra
 ```
+
+[Balanced and Ultra pond captures](lighting/lakeside.jpg) from Godot 4.7.2 on llvmpipe. The test reported zero mirror passes on Balanced and one on Ultra. The reflections include the opposite treeline and the yellow stake. These captures verify rendering only. Hardware frame times remain unmeasured.
