@@ -133,7 +133,13 @@ void art_mix(inout float w[7], int layer, float amt) {
 	w[layer] += amt;
 }
 
+uniform float reflection_level = -10000.0;
 void fragment() {
+	// Only the mirror camera excludes layer 20. Hide the submerged
+	// ground that would otherwise block its view of the far shore.
+	if ((CAMERA_VISIBLE_LAYERS & 524288u) == 0u && wpos.y < reflection_level) {
+		discard;
+	}
 	vec2 p = wpos.xz;
 	float aw[7] = float[7](0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
 	// Screen-space derivatives, taken here so textures read inside the

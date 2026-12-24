@@ -156,6 +156,7 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/water.gdshader")
 	m.set_shader_parameter("ripple_nm", Textures.ripple_nm)
+	m.set_shader_parameter("use_caustics", quality >= 1 and not Perf.laptop)
 	m.set_shader_parameter("noise_tex", Textures.noise_tex)
 	if ocean:
 		m.set_shader_parameter("deep_col", Color(0.02, 0.10, 0.17))
@@ -182,6 +183,7 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 
 
 func _build_water() -> void:
+	var pools: Array[MeshInstance3D] = []
 	if layout.has_sea:
 		var sea := MeshInstance3D.new()
 		var pm := PlaneMesh.new()
@@ -193,6 +195,7 @@ func _build_water() -> void:
 		sea.material_override = _water_material(true)
 		sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sea)
+		pools.append(sea)
 	for k in layout.pond_count:
 		var r := Rect2()
 		var first := true
@@ -214,6 +217,11 @@ func _build_water() -> void:
 		mi.material_override = _water_material(false)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		pools.append(mi)
+	if quality >= 2 and not Perf.laptop and not pools.is_empty() and RenderingServer.get_current_rendering_method() == "forward_plus":
+		var reflection := preload("res://shaders/planar.gd").new()
+		reflection.setup(pools, terrain_mat)
+		add_child(reflection)
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +233,10 @@ func _build_trees() -> void:
 	foliage_mat.shader = load("res://shaders/foliage.gdshader")
 	Textures.ensure()
 	foliage_mat.set_shader_parameter("leaf_tex", Textures.leaf_tex)
+	if quality >= 1 and not Perf.laptop:
+		for channel in ["albedo", "normal", "roughness"]:
+			foliage_mat.set_shader_parameter("bark_" + channel, load("res://assets/terrain/bark/%s.png" % channel))
+		foliage_mat.set_shader_parameter("bark_detail", true)
 	_cloud_params(foliage_mat)
 	if Perf.laptop:
 		foliage_mat.set_shader_parameter("core_detail", Vector2(25.0, 70.0))

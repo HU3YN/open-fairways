@@ -35,6 +35,9 @@ uniform vec2 wind_dir = vec2(0.8, 0.6);
 uniform float wind_strength = 0.4;
 // 0 Balanced, 1 High, 2 Ultra.
 uniform int sparkle_detail = 1;
+uniform bool use_caustics = false;
+uniform bool use_planar = false;
+uniform sampler2D planar_tex : filter_linear, repeat_disable;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 
@@ -117,7 +120,9 @@ void fragment() {
 
 	// How much water is behind this pixel.
 	float raw = texture(depth_tex, SCREEN_UV).r;
-	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, raw, 1.0);
+	// Compatibility uses -1..1 clip depth, Forward+ uses 0..1.
+	float clip_z = mix(CLIP_SPACE_FAR, 1.0, raw);
+	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, clip_z, 1.0);
 	float scene_z = -v.z / v.w;
 	float water_z = -VERTEX.z;
 	float depth = max(scene_z - water_z, 0.0);
@@ -127,6 +132,22 @@ void fragment() {
 	vec3 behind = textureLod(screen_tex, refr_uv, 0.0).rgb;
 	vec3 tint = mix(shallow_col, deep_col, deep);
 	vec3 col = mix(behind * shallow_col * 2.2, tint, clamp(deep * 1.15, 0.0, 1.0));
+
+	// Sunlight focused by crossing waves. Anchor the pattern on the
+	// submerged ground so it stays put as the shot camera moves.
+	if (use_caustics && depth < 4.0 && water_z < 58.0 && sun_dir.y > 0.0) {
+		vec3 bed = (INV_VIEW_MATRIX * vec4(v.xyz / v.w, 1.0)).xyz;
+		float column = max(0.0, wpos.y - bed.y);
+		vec2 q = bed.xz + column * sun_dir.xz / max(0.4, sun_dir.y);
+		vec2 drift = wd * TIME * 0.043;
+		vec2 bend = slope(q * 0.19 + drift) * 0.055;
+		float a = texture(noise_tex, q * 0.34 + bend - drift).r;
+		float b = texture(noise_tex, q.yx * 0.47 - bend + drift * 0.63).r;
+		float lace = 1.0 - smoothstep(0.0, 0.054, min(abs(a - 0.5), abs(b - 0.5)));
+		float focus = smoothstep(0.02, 0.22, column) * (1.0 - smoothstep(0.45, 2.4, column));
+		focus *= (1.0 - smoothstep(24.0, 58.0, water_z)) * (1.0 - smoothstep(2.0, 4.0, depth));
+		col *= 1.0 + (lace - 0.18) * focus * 0.46 * sun_dir.y * cloud_light(bed);
+	}
 
 	// Foam right at the water's edge.
 	float foam_n = texture(noise_tex, wpos.xz * 0.15 + vec2(t * 0.02, 0.0)).r;
@@ -184,5 +205,15 @@ void fragment() {
 	// Fresnel: looking across the water at a low angle it turns into a
 	// mirror of the sky, looking straight down you see into it.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	if (use_planar) {
+		vec2 uv = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y);
+		vec2 border = min(uv, 1.0 - uv);
+		float edge = smoothstep(0.0, 0.045, min(border.x, border.y));
+		uv += s * vec2(0.015, 0.033) * edge;
+		float weight = edge * (1.0 - foam) * mix(0.055, 0.68, fres);
+		ALBEDO *= 1.0 - weight;
+		SPECULAR *= 1.0 - weight;
+		EMISSION += texture(planar_tex, uv).rgb * weight;
+	}
 	ALPHA = clamp(mix(0.65, 1.0, deep) + foam + fres * 0.45, 0.0, 1.0);
 }
