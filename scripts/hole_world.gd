@@ -28,6 +28,23 @@ var _grass_nodes := {}
 var _grass_clump_mesh: Mesh
 var _grass_view := Vector2.ZERO
 var grass_cleared := 0
+## Claude (lakeside integration): Astra's BentFescue model stands in for
+## about one rough clump in seven close to the camera, in small cells so
+## the swap distance is per cell; past ACCENT_NEAR the same spots draw the
+## simple clump. See ART_NOTES "Vegetation integration".
+const ACCENT_CELL := 8.0
+const ACCENT_NEAR := 12.0
+const ACCENT_SHARE := 0.14
+var _accent_chunks := {}
+var _accent_nodes := {}
+var _accent_mesh: Mesh
+
+
+func accent_total() -> int:
+	var n := 0
+	for key in _accent_chunks:
+		n += (_accent_chunks[key][0] as Array).size()
+	return n
 var furniture: CourseFurniture
 
 # Tree collision data in world space.
@@ -538,6 +555,10 @@ func _build_grass() -> void:
 	var count := 0
 	var b := layout.bbox
 	var max_count: int = [50000, 140000, 220000][q]
+	_accent_mesh = Botany.plant("BentFescue")
+	var arng := RandomNumberGenerator.new()
+	arng.seed = layout.rng.seed + 78
+	var accents := {}
 	var z := b.position.y
 	while z < b.end.y and count < max_count:
 		var x := b.position.x
@@ -560,15 +581,19 @@ func _build_grass() -> void:
 				continue
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.0, rng.randf_range(0.75, 1.35), 1.0) * rng.randf_range(0.8, 1.2))
 			var key := Vector2i(floori(px / CHUNK), floori(pz / CHUNK))
-			if not chunks.has(key):
-				chunks[key] = [[], PackedFloat32Array()]
-			chunks[key][0].append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
+			var into := chunks
+			if _accent_mesh and arng.randf() < ACCENT_SHARE:
+				into = accents
+				key = Vector2i(floori(px / ACCENT_CELL), floori(pz / ACCENT_CELL))
+			if not into.has(key):
+				into[key] = [[], PackedFloat32Array()]
+			into[key][0].append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
 			# Tint follows the same patch noise, so colour comes in clumps
 			# rather than as random speckle.
-			chunks[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
+			into[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
 			count += 1
 		z += spacing
-	if chunks.is_empty():
+	if chunks.is_empty() and accents.is_empty():
 		return
 	var clump := _grass_clump()
 	var view_end: float = [90.0, 150.0, 210.0][q]
@@ -582,6 +607,25 @@ func _build_grass() -> void:
 	for key in chunks:
 		_grass_chunks[key] = chunks[key]
 		_add_grass_chunk(key)
+	for key in accents:
+		_accent_chunks[key] = accents[key]
+		_add_accent_chunk(key)
+
+
+## The model near the camera, the simple clump in the same spots further out.
+func _add_accent_chunk(key: Vector2i) -> void:
+	var xforms: Array = _accent_chunks[key][0]
+	var tints: PackedFloat32Array = _accent_chunks[key][1]
+	if xforms.is_empty():
+		return
+	# The model's vertex colour is 0.9 grey; lift the tint to match the clump.
+	var lifted := PackedFloat32Array()
+	for t in tints:
+		lifted.append(t / 0.9)
+	_accent_nodes[key] = [
+		_grass_chunk(_accent_mesh, xforms, lifted, 1, 0.0, ACCENT_NEAR, 3.0),
+		_grass_chunk(_grass_clump_mesh, xforms, tints, 1, ACCENT_NEAR, _grass_view.y, 25.0, 3.0),
+	]
 
 
 func _add_grass_chunk(key: Vector2i) -> void:
@@ -601,20 +645,28 @@ func _add_grass_chunk(key: Vector2i) -> void:
 ## Takes the grass clumps off a strip around a line (the cart path, built a
 ## frame after the grass), so blades don't grow up through the paving.
 func clear_grass_along(line: PackedVector2Array, half_w: float) -> void:
-	if _grass_chunks.is_empty() or line.size() < 2:
+	if line.size() < 2:
 		return
-	const CHUNK := 40.0
+	grass_cleared = _clear_cells(_grass_chunks, _grass_nodes, 40.0, line, half_w, _add_grass_chunk)
+	grass_cleared += _clear_cells(_accent_chunks, _accent_nodes, ACCENT_CELL, line, half_w, _add_accent_chunk)
+
+
+## Removes the clumps within half_w of the line from one set of cells and
+## rebuilds the cells that changed; returns how many went.
+func _clear_cells(cells: Dictionary, nodes: Dictionary, CHUNK: float, line: PackedVector2Array, half_w: float, rebuild: Callable) -> int:
+	if cells.is_empty():
+		return 0
 	var hit := {}
 	for p in line:
 		for dx in [-1, 0, 1]:
 			for dz in [-1, 0, 1]:
 				var k := Vector2i(floori((p.x + dx * half_w) / CHUNK), floori((p.y + dz * half_w) / CHUNK))
-				if _grass_chunks.has(k):
+				if cells.has(k):
 					hit[k] = true
 	var removed := 0
 	for key in hit:
-		var xforms: Array = _grass_chunks[key][0]
-		var tints: PackedFloat32Array = _grass_chunks[key][1]
+		var xforms: Array = cells[key][0]
+		var tints: PackedFloat32Array = cells[key][1]
 		var keep_x: Array = []
 		var keep_t := PackedFloat32Array()
 		for i in xforms.size():
@@ -625,11 +677,12 @@ func clear_grass_along(line: PackedVector2Array, half_w: float) -> void:
 		if keep_x.size() == xforms.size():
 			continue
 		removed += xforms.size() - keep_x.size()
-		for n in _grass_nodes.get(key, []):
+		for n in nodes.get(key, []):
 			(n as Node).queue_free()
-		_grass_chunks[key] = [keep_x, keep_t]
-		_add_grass_chunk(key)
-	grass_cleared = removed
+		nodes.erase(key)
+		cells[key] = [keep_x, keep_t]
+		rebuild.call(key)
+	return removed
 
 
 static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
@@ -645,7 +698,7 @@ static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
 
 ## One chunk of grass, keeping every `every`-th clump, drawn between the
 ## given distances from the camera.
-func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float) -> MultiMeshInstance3D:
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float, begin_margin := 0.0) -> MultiMeshInstance3D:
 	var n := ceili(float(xforms.size()) / every)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -662,6 +715,7 @@ func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: 
 	mmi.material_override = grass_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_begin = from
+	mmi.visibility_range_begin_margin = begin_margin
 	mmi.visibility_range_end = to
 	mmi.visibility_range_end_margin = margin
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF

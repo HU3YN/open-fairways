@@ -17,7 +17,8 @@ func _init() -> void:
 
 
 func _go() -> void:
-	for club in [0, 6, 13]:
+	# Lakeside integration: ALL_CLUBS=1 runs the whole bag (0 to 13).
+	for club in (range(14) if OS.get_environment("ALL_CLUBS") == "1" else [0, 6, 13]):
 		for on in [false, true]:
 			var g := Golfer.new()
 			root.add_child(g)

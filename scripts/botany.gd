@@ -21,6 +21,14 @@ static var _cache := {}    # key -> recoloured ArrayMesh
 static var _tried := false
 
 
+## Claude (lakeside integration): one of the small plant models
+## (BentFescue, FieldDaisy) as imported, for the grass and flower
+## MultiMeshes; null if the art isn't there.
+static func plant(name: String) -> ArrayMesh:
+	_load()
+	return _src.get(name)
+
+
 static func has(type: String) -> bool:
 	return STAND_IN.has(type) and _load()
 
