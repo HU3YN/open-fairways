@@ -156,3 +156,7 @@ assets, textures or libraries.
 Clubhouse lounges — original window openings, glazing, seating, service
 counters, framed landscapes, woodwork, lighting and other furniture.
 All geometry and colour work created for Open Fairways.
+
+Clubhouse finishes (assets/life.glb and assets/architecture/lounge.png)
+Original furniture, lamps, plants, wood grain, woven textiles and eight
+procedural landscape prints created for Open Fairways. No external artwork.
