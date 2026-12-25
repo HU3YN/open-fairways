@@ -149,3 +149,7 @@ ripple maps. No new third-party assets.
 
 Meadow — original procedural wildflower silhouettes, petal veins, pollen
 disks and fescue seed heads. No additional textures or external assets.
+
+Club Lounge — original spectator sculpting, facial shading, garment folds
+and canopy variations on the existing Open Fairways models. No new source
+assets, textures or libraries.

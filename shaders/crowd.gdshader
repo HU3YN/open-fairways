@@ -71,6 +71,10 @@ varying flat vec3 v_col;
 varying flat float v_rough;
 varying flat float v_rim;
 varying float v_shade;
+varying vec3 pattern_pos;
+varying flat float detail_kind;
+varying flat float personality;
+varying float detail_fade;
 
 mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1, 0, 0), vec3(0, c, s), vec3(0, -s, c)); }
 mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0, -s), vec3(0, 1, 0), vec3(s, 0, c)); }
@@ -142,6 +146,20 @@ void vertex() {
 		col = COLOR.rgb;
 		rough = COLOR.a;
 		rim = 0.1;
+	}
+	// Rest-space features stay registered while the head turns or the arms move.
+	pattern_pos = VERTEX + vec3(0.0, body_drop, 0.0);
+	detail_kind = -1.0;
+	personality = seed;
+	detail_fade = 1.0 - smoothstep(5.0, 13.0, distance(CAMERA_POSITION_WORLD, origin));
+	if (item_mode < 0.5) {
+		if (part == 1 && (region == 0 || region == 4 || region == 6)) {
+			detail_kind = float(region);
+		}
+		if (region == 1 || region == 2) {
+			detail_kind = float(region);
+			col = mix(col, vec3(dot(col, vec3(0.24, 0.64, 0.12))), 0.17) * 0.76;
+		}
 	}
 	v_col = col;
 	v_rough = rough;
@@ -277,7 +295,49 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = v_col * v_shade * 0.91;
+	vec3 dye = v_col;
+	if (detail_fade > 0.0 && detail_kind >= 0.0) {
+		vec3 p = pattern_pos;
+		float x = abs(p.x);
+		float y = p.y;
+		vec3 c = dye;
+		if (detail_kind == 1.0 || detail_kind == 2.0) {
+			// Gather the shirt above the belt and pull the cloth towards the armholes.
+			float pull = sin(26.0 * p.x + 9.0 * p.z + personality * 4.0);
+			float waist = exp(-pow(abs(y - 1.136) * 9.2, 2.0));
+			float axilla = smoothstep(0.06, 0.16, x) * exp(-pow(abs(y - 1.34) * 10.0, 2.0));
+			float crease = sin(89.0 * y + 2.2 * pull + 12.0 * p.y * p.x + 0.8 * sin(43.0 * p.x));
+			float shade = waist * crease * smoothstep(0.018, 0.14, x) + axilla * sin(68.0 * y - 47.0 * x + pull);
+			if (detail_kind == 2.0) {
+				float knee = exp(-pow(abs(y - 0.53) * 8.0, 2.0));
+				shade = (knee + 0.5 * waist) * sin(76.0 * y + 30.0 * p.z + pull);
+			}
+			c *= 0.95 + 0.079 * shade - 0.071 * shade * shade;
+		} else if (p.z > 0.045 && y > 1.55) {
+			vec2 eye = vec2(x - 0.029, y - 1.650);
+			vec2 mouth = vec2(p.x, y - 1.598 - 7.0 * p.x * p.x);
+			if (detail_kind == 0.0) {
+				vec2 socket = eye / vec2(0.021, 0.012);
+				vec2 cheek = (eye + vec2(-0.009, 0.027)) / vec2(0.021, 0.016);
+				c *= 1.0 - 0.25 * exp(-dot(socket,socket));
+				c *= mix(vec3(1.0), vec3(1.01, 0.92, 0.91), exp(-dot(cheek,cheek)));
+				c *= 1.0 - 0.4 * (1.0 - smoothstep(0.001, 0.004, length(vec2(x-0.006, y-1.618))));
+				vec2 lips = mouth / vec2(0.023, 0.006);
+				c *= mix(vec3(1.0), vec3(0.83, 0.62, 0.62), 1.0 - smoothstep(0.4,1.3,length(lips)));
+				float chin = 1.0 - smoothstep(1.58, 1.635, y);
+				c *= 1.0 - chin * smoothstep(0.57, 0.96, personality) * 0.24;
+			} else if (detail_kind == 4.0 && abs(mouth.y) < 0.006 && x < 0.023) {
+				c = vec3(0.24, 0.13, 0.105) * (OUTPUT_IS_SRGB ? 1.0 : 0.33);
+			} else if (detail_kind == 6.0 && abs(eye.y) < 0.005 && abs(eye.x) < 0.012 && p.z > 0.09) {
+				float iris = smoothstep(0.0033, 0.0054, length(eye));
+				float lid = smoothstep(0.0014, 0.0039, abs(eye.y));
+				c = mix(c, vec3(OUTPUT_IS_SRGB ? 0.53 : 0.26), iris * (1.0 - lid));
+				c += 0.56 * (1.0 - smoothstep(0.0004, 0.0014, length(eye - vec2(0.001, 0.001))));
+			}
+		}
+		dye = mix(dye, c, detail_fade);
+	}
+	ALBEDO = dye * v_shade * 0.91;
 	ROUGHNESS = v_rough;
 	SPECULAR = 0.16;
 	RIM = v_rim;
