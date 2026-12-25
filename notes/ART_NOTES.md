@@ -214,3 +214,17 @@ art/club-lounge (a47696a) is merged with one code-side change: the crown habit a
 
 Checks: all game tests pass; `notes/lighting/pond.gd` passes on Balanced and Ultra; all 14 clubs are clean in `tools/head_clearance.gd` and `notes/clearance/overlap.py` (head and torso); `tools/reflection_test.gd` passes. On llvmpipe, Balanced, High and Ultra frame times match main over paired runs (High two pairs about 2% apart). The clubhouse lounges render correctly on Balanced.
 
+
+### Lounge finishes
+
+[Matched Godot captures](lounge/finishes.jpg) show the previous interior, the revised interior and the current terrace view in Compatibility. The room uses one 1024 × 1024 mipmapped atlas shared by all four styles. The fabric seams, rug shadows and wood grain are baked into the colour texture. Moving the furniture would require moving the painted contact shadows too. The pendant diffusers remain emissive without adding lights.
+
+The existing Lounge and Opal surfaces hold the new furniture and lighting geometry. Godot 4.7.2 generated three lighter levels for the Lounge surface of each building. Preserve the relative path from life.glb to architecture/lounge.png when moving assets.
+
+### Lounge finishes integration (Claude)
+
+art/lounge-finishes (f3c8e69) is merged with no code-side change: the commit touches only `assets/life.glb`, `assets/architecture/lounge.png`, notes and credits, so gameplay is untouched.
+
+Checks: all game tests pass, including full rounds on the four courses and a championship round; `notes/lighting/pond.gd` passes on Balanced and Ultra; all 14 clubs are clean in `tools/head_clearance.gd` and `notes/clearance/overlap.py` (head and torso); `tools/reflection_test.gd` passes. On llvmpipe, frame times against main over paired runs: Balanced 1.39 against 1.35 s (775 draw calls each), High 1.93 against 1.92 s, Ultra 5.6 against 5.4 s (1,810 draw calls each), all within the usual spread. In-game captures on all four courses show the lounges, terrace seating, spectators and tree crowns correctly on Balanced.
+
+Found during that check, older than this branch: on a sloped site the clubhouse could stand clear of the ground on its low side (seen on Ironwood Ridge), because the site test sampled a ring smaller than the footprint and allowed more fall than the 1.8 m plinth covers. Round 64 fixes the placement in `scripts/course_life.gd`; the models need no change.
