@@ -58,6 +58,10 @@ const TERRACE_Z0 := 6.4
 const TERRACE_Z1 := 12.0
 const CLUB_TABLES := [Vector2(-11.5, 8.8), Vector2(-7.0, 9.8), Vector2(6.0, 8.8), Vector2(9.8, 9.8)]
 const CLUB_R := 22.0
+## The clubhouse models' footprint (local x, z) and how far their plinth
+## goes below the floor (life.glb's Club_* meshes).
+const CLUB_FOOT := Rect2(-16.0, -7.0, 32.0, 23.5)
+const CLUB_SKIRT := 1.8
 ## Where riders sit (seated meshes' origin), local to each vehicle.
 const CART_SEATS := [Vector3(0.26, 0.96, -0.12), Vector3(-0.26, 0.96, -0.12)]
 const UTIL_SEAT := Vector3(0.27, 1.02, 0.25)
@@ -617,6 +621,23 @@ func _site(p: Vector2, r: float, max_rise: float) -> float:
 	if hi - lo > max_rise or lo < 1.0:
 		return NAN
 	return hi - 0.35
+
+
+## Lowest and highest ground (x, y) under the clubhouse's footprint at p,
+## facing fdir: the same local frame _build_clubhouse places it in.
+func _club_span(p: Vector2, fdir: Vector2) -> Vector2:
+	var ax := Vector2(fdir.y, -fdir.x)
+	var lo := 1e9
+	var hi := -1e9
+	for ix in 5:
+		var lx := lerpf(CLUB_FOOT.position.x, CLUB_FOOT.end.x, ix / 4.0)
+		for iz in 5:
+			var lz := lerpf(CLUB_FOOT.position.y, CLUB_FOOT.end.y, iz / 4.0)
+			var q := p + ax * lx + fdir * lz
+			var h := _gy(q.x, q.y)
+			lo = minf(lo, h)
+			hi = maxf(hi, h)
+	return Vector2(lo, hi)
 
 
 ## Lateral distance from this hole's centre line (route).
@@ -1369,10 +1390,20 @@ func _build_clubhouse(near_tee: bool) -> void:
 		var y := _site(p, CLUB_R * 0.8, 2.3)
 		if is_nan(y):
 			continue
+		var fdir := (layout.route_point(layout.route_project(p).x) - p).normalized()
+		# The ground under the building itself: its plinth goes CLUB_SKIRT
+		# below the floor, so a spot that falls away more than that under
+		# the footprint would leave it standing in the air on the low side.
+		var span := _club_span(p, fdir)
+		var level := span.y - span.x <= CLUB_SKIRT - 0.35 - 0.1
+		if level:
+			y = span.y - 0.35
 		var base := Vector3(p.x, y, p.y)
 		var sc := _view_score(base, 9.0, [], 55.0) * (0.3 if not key_cams.is_empty() else 1.0) - minf(p.distance_to(anchor), p.distance_to(from)) / 400.0
+		# A level spot beats any view from one that leaves a gap.
+		if not level:
+			sc -= 1000.0
 		# Both ends and the middle, from the key views.
-		var fdir := (layout.route_point(layout.route_project(p).x) - p).normalized()
 		var across := Vector3(fdir.y, 0.0, -fdir.x) * 11.0
 		for o in [Vector3.ZERO, across, -across]:
 			sc += _view_score(base + o, 7.0, key_cams, 55.0)
