@@ -627,6 +627,11 @@ func _on_action(id: String) -> void:
 		sfx.play("ui_select", -4)
 		hud.show_settings(false, true)
 		settings_btn.grab_focus()
+	elif id == "rides":
+		var ron := not Game.load_rides()
+		Game.save_rides(ron)
+		hud.set_rides_label(ron)
+		sfx.play("ui_select", -4)
 	elif id == "rumble":
 		var on := not Game.load_rumble()
 		Game.save_rumble(on)
