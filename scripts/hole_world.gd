@@ -37,6 +37,8 @@ var grass_cleared := 0
 const ACCENT_NEAR := 12.0
 const ACCENT_SHARE := 0.14
 const ACCENT_CELL := 10.0      # the models' own batches, so few are drawn
+const STANDIN_CELL := 80.0     # the stand-in clumps' batches: few, large
+var _standin_nodes: Array = []
 ## Visual layer 19 holds the grass and flowers, which the Ultra water
 ## reflection leaves out (they barely show in it and cost most of its pass).
 const PLANT_LAYER := 1 << 18
@@ -608,6 +610,34 @@ func _build_grass() -> void:
 	for key in chunks:
 		_grass_chunks[key] = chunks[key]
 		_add_grass_chunk(key)
+	_rebuild_standins()
+
+
+## Lakeside integration: the procedural clumps that BentFescue replaces up
+## close, in a few large batches with the swap marker (one per 40 m chunk
+## cost High about 130 draw calls). Drawn a little further than the rest
+## because a batch's distance is taken from its centre; the grass shader's
+## own fade still shrinks far clumps away.
+func _rebuild_standins() -> void:
+	for n in _standin_nodes:
+		(n as Node).queue_free()
+	_standin_nodes.clear()
+	var cells := {}
+	for key in _grass_chunks:
+		var xforms: Array = _grass_chunks[key][0]
+		var tints: PackedFloat32Array = _grass_chunks[key][1]
+		var flags: PackedByteArray = _grass_chunks[key][2]
+		for i in flags.size():
+			if flags[i] != 1:
+				continue
+			var o: Vector3 = (xforms[i] as Transform3D).origin
+			var ck := Vector2i(floori(o.x / STANDIN_CELL), floori(o.z / STANDIN_CELL))
+			if not cells.has(ck):
+				cells[ck] = [[], PackedFloat32Array()]
+			cells[ck][0].append(xforms[i])
+			cells[ck][1].append(tints[i])
+	for ck in cells:
+		_standin_nodes.append(_grass_chunk(_grass_clump_mesh, cells[ck][0], cells[ck][1], 1, 0.0, _grass_view.y + STANDIN_CELL * 0.71, 25.0, 0.0, 1))
 
 
 func _add_grass_chunk(key: Vector2i) -> void:
@@ -641,7 +671,8 @@ func _add_grass_chunk(key: Vector2i) -> void:
 		else:
 			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.y, 25.0))
 	if not sx.is_empty():
-		nodes.append(_grass_chunk(_grass_clump_mesh, sx, st, 1, 0.0, _grass_view.y, 25.0, 0.0, 1))
+		# (The stand-in clumps themselves are batched across chunks in
+		# _rebuild_standins, so they add only a few draw calls.)
 		# The models in small cells drawn only near the camera (the shader
 		# hides each one beyond ACCENT_NEAR anyway).
 		var cells := {}
@@ -665,6 +696,8 @@ func clear_grass_along(line: PackedVector2Array, half_w: float) -> void:
 	if line.size() < 2:
 		return
 	grass_cleared = _clear_cells(_grass_chunks, _grass_nodes, 40.0, line, half_w, _add_grass_chunk)
+	if grass_cleared > 0:
+		_rebuild_standins()
 
 
 ## Removes the clumps within half_w of the line from one set of cells and

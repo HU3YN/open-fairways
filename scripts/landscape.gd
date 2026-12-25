@@ -154,6 +154,7 @@ func _build_fescue_and_flowers() -> void:
 	# "Vegetation integration".
 	var daisy: Mesh = Botany.plant("FieldDaisy") if kind != "desert" else null
 	var daisy_chunks := {}
+	var standin_chunks := {}    # the flower clumps a daisy replaces up close, in big batches
 	flower_mat.set_shader_parameter("accent_near", DAISY_NEAR)
 	var drng := RandomNumberGenerator.new()
 	drng.seed = layout.rng.seed + 912
@@ -193,21 +194,27 @@ func _build_fescue_and_flowers() -> void:
 				var basis2 := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s2)
 				var t2 := rng.randf_range(0.9, 1.08)
 				var as_daisy := daisy != null and pi == 0 and drng.randf() < DAISY_SHARE
-				_put(flo_chunks[pi], pos, Transform3D(basis2, pos), Color(t2, t2, t2), 1 if as_daisy else 0)
 				if as_daisy:
+					_put(standin_chunks, pos, Transform3D(basis2, pos), Color(t2, t2, t2), 1, STANDIN_CELL)
 					_put(daisy_chunks, pos, Transform3D(basis2, pos), Color(t2, t2, t2), 2, DAISY_CELL)
+				else:
+					_put(flo_chunks[pi], pos, Transform3D(basis2, pos), Color(t2, t2, t2))
 				# Flowers spread in little drifts of the same kind.
 				for k in 2:
 					var q := p + Vector2(rng.randf_range(-0.9, 0.9), rng.randf_range(-0.9, 0.9))
 					var qp := Vector3(q.x, terrain.height(q.x, q.y) - 0.03, q.y)
 					var qx := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), qp)
-					_put(flo_chunks[pi], qp, qx, Color(t2, t2, t2), 1 if as_daisy else 0)
 					if as_daisy:
+						_put(standin_chunks, qp, qx, Color(t2, t2, t2), 1, STANDIN_CELL)
 						_put(daisy_chunks, qp, qx, Color(t2, t2, t2), 2, DAISY_CELL)
+					else:
+						_put(flo_chunks[pi], qp, qx, Color(t2, t2, t2))
 		z += step
 	_add_chunked(fes_chunks, _fescue_mesh(), fescue_mat, [110.0, 170.0, 240.0][quality], false)
 	for i in palette.size():
 		_add_chunked(flo_chunks[i], flower_meshes[i], flower_mat, [70.0, 110.0, 150.0][quality], false)
+	if not standin_chunks.is_empty():
+		_add_chunked(standin_chunks, flower_meshes[0], flower_mat, [70.0, 110.0, 150.0][quality] + STANDIN_CELL * 0.71, false)
 	daisy_count = 0
 	for key in daisy_chunks:
 		daisy_count += (daisy_chunks[key] as Array).size()
@@ -218,6 +225,7 @@ func _build_fescue_and_flowers() -> void:
 
 const DAISY_NEAR := 16.0
 const DAISY_CELL := 10.0     # the models' own small batches
+const STANDIN_CELL := 80.0   # their stand-in clumps: few, large batches
 const DAISY_SHARE := 0.5
 var daisy_count := 0
 
