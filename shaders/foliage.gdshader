@@ -54,6 +54,17 @@ void vertex() {
 	vec2 seed = MODEL_MATRIX[3].xz;
 	vec2 lean = sin(vec2(dot(seed, vec2(0.33, 0.72)), dot(seed, vec2(0.57, -0.23))));
 	float crown_height = max(0.0, VERTEX.y - 1.6);
+	// Keep each tree's growing habit stable across the near/far swap.
+	// Move branches and leaf cards together while leaving the trunk base fixed.
+	float habit = sin(dot(seed, vec2(1.73, 0.814)) + 1.1);
+	float crown = smoothstep(0.0, 3.8, crown_height);
+	vec2 branch = VERTEX.xz;
+	float lobe = sin(dot(branch, vec2(0.86, 0.41)) + lean.x * 3.0)
+			* cos(dot(branch, vec2(0.26, -0.77)) + lean.y * 2.8);
+	VERTEX.xz *= 1.0 + crown * (vec2(0.12, -0.065) * habit + lobe * 0.065);
+	VERTEX.y += crown * (0.57 * lobe - 0.085 * habit * (VERTEX.y - 4.8));
+	float underside = smoothstep(2.0, 8.0, VERTEX.y + 1.1 * lobe);
+	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.67, 0.73, 0.72), vec3(1.03, 1.01, 0.92), underside), leaf * smoothstep(1.7, 3.6, VERTEX.y));
 	VERTEX.xz += lean * (0.084 * crown_height);
 	VERTEX.y += 0.067 * dot(lean, VERTEX.xz) * smoothstep(0.0, 2.0, crown_height);
 	float hfac = max(VERTEX.y, 0.0);

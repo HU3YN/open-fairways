@@ -75,6 +75,27 @@ static var _ico_cache := {}
 
 
 ## Collision description in unit scale: {trunk_r, trunk_h, spheres: [Vector4(x,y,z,r)]}
+## Club-lounge integration (Claude): shaders/foliage.gdshader bends each
+## crown by the tree's position (its lean, and Astra's growing habit and
+## lobes). This is the same bend on the CPU, so the ball's crown spheres
+## sit where the leaves are drawn. v is in the tree's own (unscaled,
+## unrotated) space, seed its world x/z. Returns [new centre, radius scale].
+## Keep in step with the foliage shader's vertex() if that changes.
+static func crown_bend(v: Vector3, seed: Vector2) -> Array:
+	var lean := Vector2(sin(seed.dot(Vector2(0.33, 0.72))), sin(seed.dot(Vector2(0.57, -0.23))))
+	var ch := maxf(0.0, v.y - 1.6)
+	var habit := sin(seed.dot(Vector2(1.73, 0.814)) + 1.1)
+	var crown := smoothstep(0.0, 3.8, ch)
+	var lobe := sin(Vector2(v.x, v.z).dot(Vector2(0.86, 0.41)) + lean.x * 3.0) * cos(Vector2(v.x, v.z).dot(Vector2(0.26, -0.77)) + lean.y * 2.8)
+	var sx := 1.0 + crown * (0.12 * habit + lobe * 0.065)
+	var sz := 1.0 + crown * (-0.065 * habit + lobe * 0.065)
+	var o := Vector3(v.x * sx, v.y + crown * (0.57 * lobe - 0.085 * habit * (v.y - 4.8)), v.z * sz)
+	o.x += lean.x * 0.084 * ch
+	o.z += lean.y * 0.084 * ch
+	o.y += 0.067 * lean.dot(Vector2(o.x, o.z)) * smoothstep(0.0, 2.0, ch)
+	return [o, (sx + sz) * 0.5]
+
+
 static func collision(type: String) -> Dictionary:
 	var parts: Array = TEMPLATES[type]
 	var trunk_r := 0.0

@@ -464,8 +464,10 @@ func _register_tree_collision(type: String, base: Vector3, s: float, rot: float)
 		trunk_tops.append(base.y + float(col["trunk_h"]) * s)
 		_hash_add(Vector2(base.x, base.z), 1.0, -trunks.size())
 	for sp in col["spheres"]:
-		var c: Vector3 = base + basis * (Vector3(sp.x, sp.y, sp.z) * s)
-		crowns.append(Vector4(c.x, c.y, c.z, sp.w * s))
+		# Where the foliage shader draws this crown (see TreeFactory.crown_bend).
+		var bent: Array = TreeFactory.crown_bend(Vector3(sp.x, sp.y, sp.z), Vector2(base.x, base.z))
+		var c: Vector3 = base + basis * ((bent[0] as Vector3) * s)
+		crowns.append(Vector4(c.x, c.y, c.z, sp.w * float(bent[1]) * s))
 		solid_crown.append(1 if col["solid"] else 0)
 		_hash_add(Vector2(c.x, c.z), sp.w * s, crowns.size() - 1)
 
