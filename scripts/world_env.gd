@@ -1,7 +1,7 @@
 class_name WorldEnv
 extends Node3D
 ## Sun, sky, fog and colour grading for a course theme.
-## Kept matte and natural: filmic (AgX) tone mapping, soft shadows,
+## Kept matte and natural: filmic (ACES) tone mapping, soft shadows,
 ## a little ambient occlusion and a light haze that pushes the
 ## distance back.
 ## The time of day ("light") changes the sun, sky and haze:
@@ -147,28 +147,29 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.ambient_light_sky_contribution = 0.76
 	env.ambient_light_energy = float(t["ambient"])
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.05
-	env.tonemap_white = 9.0
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.96
+	env.tonemap_white = 6.0
 	# Ambient occlusion darkens creases and contact points (golfer's feet,
 	# under trees). Ultra adds indirect light bounce (SSIL): green light
 	# bouncing off the turf onto the golfer and tree trunks.
-	env.ssao_enabled = quality >= 1
+	var full := not Perf.laptop and RenderingServer.get_current_rendering_method() == "forward_plus"
+	env.ssao_enabled = full and quality >= 1
 	env.ssao_radius = 0.74
 	env.ssao_intensity = 1.32
 	env.ssao_power = 1.4
 	env.ssao_detail = 0.6
-	env.ssil_enabled = quality >= 2
+	env.ssil_enabled = full and quality >= 2
 	env.ssil_radius = 6.0
 	env.ssil_intensity = 0.7
 	env.ssil_sharpness = 0.98
 
 	env.glow_enabled = true
-	env.glow_intensity = 0.35
+	env.glow_intensity = 0.13
 	env.glow_strength = 0.9
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 1.4
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	env.glow_bloom = 0.0  # Only HDR highlights bleed, keeping matte surfaces clear.
+	env.glow_hdr_threshold = 1.18
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	var fc: Color = t["fog"]
@@ -185,7 +186,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.adjustment_contrast = 1.025
 	if light == 2:
 		env.adjustment_saturation = 1.01
-		env.glow_intensity = 0.45
+		env.glow_intensity = 0.18
 	_build_haze(t)
 	if quality >= 2 and not Perf.laptop:
 		_ultra_grade()
@@ -215,7 +216,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	sun.shadow_blur = 1.65
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 0.84
-	sun.light_angular_distance = 0.5
+	sun.light_angular_distance = 0.53 if full else 0.0
 	if float(t["sun_elev"]) < 15.0:
 		# A low sun grazes the ground: a touch more bias keeps the long
 		# shadows clean.
@@ -243,7 +244,7 @@ func _build_haze(t: Dictionary) -> void:
 	# The haze lights up toward the sun (a soft glow around it that
 	# washes over hills and trees on that side).
 	env.fog_sun_scatter = 0.45 + 0.25 * haze
-	if quality < 2:
+	if quality < 2 or Perf.laptop or RenderingServer.get_current_rendering_method() != "forward_plus":
 		return
 	env.volumetric_fog_enabled = true
 	env.volumetric_fog_density = 0.0016 + 0.0012 * haze
@@ -267,7 +268,6 @@ func _build_haze(t: Dictionary) -> void:
 ## washing the far hills out); a touch less flat fill light lets the sun
 ## shape the golfer, trees and slopes.
 func _ultra_grade() -> void:
-	env.tonemap_agx_contrast = ULTRA["agx_contrast"]
 	env.adjustment_contrast = ULTRA["contrast"]
 	env.adjustment_saturation = maxf(env.adjustment_saturation, ULTRA["saturation"])
 	env.fog_density *= ULTRA["fog"]
@@ -277,7 +277,7 @@ func _ultra_grade() -> void:
 	env.sky.radiance_size = Sky.RADIANCE_SIZE_512
 
 
-const ULTRA := {"agx_contrast": 1.42, "contrast": 1.03, "saturation": 0.97, "fog": 0.6, "vol_fog": 0.45, "aerial": 0.62, "ambient": 0.88}
+const ULTRA := {"contrast": 1.03, "saturation": 0.97, "fog": 0.6, "vol_fog": 0.45, "aerial": 0.62, "ambient": 0.88}
 
 
 static func _vec(c: Color) -> Vector3:

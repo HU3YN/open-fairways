@@ -9,6 +9,11 @@ uniform float wind_strength = 0.4;
 uniform sampler2D leaf_tex : source_color, filter_linear_mipmap;
 // Leaves closer than this to the camera dissolve so the view never ends up
 // inside a dark canopy.
+uniform bool bark_detail = false;
+uniform sampler2D bark_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D bark_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D bark_roughness : filter_linear_mipmap, repeat_enable;
+
 uniform float near_fade = 6.0;
 // Where the leaf texture on crown cores fades out (Claude, round 16: the
 // laptop renderer brings this in closer to save fill cost).
@@ -87,6 +92,8 @@ void fragment() {
 	vec3 base = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
 	// Leaf cards have UVs in 0..1; everything else has UV = -1 (solid).
 	float a = 1.0;
+	float rough = mix(0.95, 0.88, COLOR.a);
+	float cavity = 1.0;
 	if (UV.x >= 0.0) {
 		vec4 t = texture(leaf_tex, UV);
 		// Undo the black border in partially covered leaf mips.
@@ -113,6 +120,25 @@ void fragment() {
 		} else {
 			base *= 0.95;
 		}
+	} else if (bark_detail && cam_dist < 32.0) {
+		// Two vertical projections keep the grain upright around the trunk.
+		vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		float k = (1.0 - smoothstep(12.0, 32.0, cam_dist)) * (1.0 - smoothstep(0.77, 1.0, abs(n.y)));
+		float side = smoothstep(0.25, 0.75, n.x * n.x);
+		vec2 u = fwpos.xy * vec2(0.92, -0.64);
+		vec2 v = fwpos.zy * vec2(0.92, -0.64);
+		vec3 bark = mix(texture(bark_albedo, u).rgb, texture(bark_albedo, v).rgb, side);
+		vec3 mean = OUTPUT_IS_SRGB ? vec3(0.35, 0.27, 0.20) : vec3(0.105, 0.066, 0.038);
+		vec3 detail = clamp(bark / mean, vec3(0.28), vec3(1.85));
+		base *= mix(vec3(1.0), detail, k * 0.76);
+		cavity -= k * 0.31 * (1.0 - smoothstep(0.35, 0.97, detail.g));
+		vec2 a_xy = texture(bark_normal, u).rg * 2.0 - 1.0;
+		vec2 b_xy = texture(bark_normal, v).rg * 2.0 - 1.0;
+		vec3 slope = mix(vec3(a_xy, 0.0), vec3(0.0, b_xy.y, b_xy.x), side);
+		slope -= n * dot(n, slope);
+		NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * slope * (0.65 * k));
+		float r = mix(texture(bark_roughness, u).r, texture(bark_roughness, v).r, side);
+		rough = mix(rough, clamp(r, 0.73, 1.0), k);
 	} else if (cam_dist < 18.0) {
 		// Trunk-local fluting for unwrapped solid bark.
 		float phase = dot(plant_pos.xz, vec2(78.0, 51.0)) + 1.7 * sin(plant_pos.y * 3.0 + plant_pos.z * 9.0);
@@ -131,7 +157,12 @@ void fragment() {
 		base = vec3(0.05, 0.08, 0.04);
 	}
 	ALBEDO = base * cloud_light(fwpos);
-	ROUGHNESS = mix(0.95, 0.88, COLOR.a);
+	ROUGHNESS = rough;
+	AO = cavity;
+	// Light through thin leaves is strongest on the grazing edge.
+	float grazing = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
+	RIM = grazing * COLOR.a * 0.11;
+	RIM_TINT = 0.82;
 	SPECULAR = mix(0.09, 0.14, COLOR.a);
 	BACKLIGHT = base * 0.36 * COLOR.a;
 }

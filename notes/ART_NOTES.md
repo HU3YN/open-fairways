@@ -93,7 +93,7 @@ The existing SurfaceArt array loads the new 1K green, fairway, fringe and rough 
 
 The oak and myrtle have higher detail nearby. The far versions retain the leaf cards while simplifying the solid parts. Keep existing switch distances. The golfer now wears stone twill so folds remain visible when the trousers are in shadow. The rig, material order, indices, joint weights and UVs are unchanged.
 
-Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. The cart path is still bright and nearly featureless. Claude can expose its path material for a textured aggregate surface.
+Matched views were captured with Godot 4.7.2 Compatibility on Cedar Hollow hole 1 at quality 0. See the cart path update below for the new aggregate material.
 
 ## Tournament Grounds
 
@@ -103,30 +103,99 @@ Keep the external 512 px maps in assets/architecture alongside life.glb. Their i
 
 The visual changes in scripts/world_env.gd balance sunlight, ambient fill, contact shading, shadow softness, colour and fog. scripts/landscape.gd now assigns shaders/foothills.gdshader to the hill rings and reads the active haze when the mesh enters the tree. Rebuild the landscape if switching environments in place. shaders/water.gdshader softens glints. scripts/hole_world.gd and scripts/landscape.gd increase grass, fescue and flower density outside laptop mode. Check Forward+ and laptop frame times on hardware.
 
-### Swing handoff for Claude
+## Finish Study
 
-In scripts/golfer.gd check _apply_pose() and _solve() during the follow-through, held finish and start of _relax_k(). Keep forearms and hands clear of the head and cap. Preserve grip, impact and swing timing. Test full power with clubs 0 and 6 and keep 13 as a control. Add head and cap checks alongside the trunk measurement in tools/swing_metrics.gd.
+Round 24 includes Claude's head correction f842ecb. This branch includes that correction and the art from Tournament Grounds. The polo has a softer dye, sculpted waist and sleeve folds, and unchanged skin weights. The existing 163 joints and ten material surfaces are intact.
 
-With swing commit a04f3e4 and the updated golfer, the driver touches the cap at frame 477 and the iron at 475. Both gloves intersect the head at 478 and arm skin at 479. The last detected head contacts are at 612 and 615 respectively. No putter or shirt contacts were detected. The downswing starts at frame 444 at 60 Hz.
+### Torso correction in Round 26
 
-Run from the imported project root with Godot 4 and Blender 4.3. The two diagnostic files are excluded from project import.
+The [old front and rear driver views](clearance/driver.jpg) document the regression before a595791. Keep the current trail arm solver when integrating the revised polo. The central chest and back tests detected contact on the old driver and 7-iron swings. With the Round 26 correction the production golfer passed head, cap, chest and back checks for all 14 clubs at full power, 361 poses per club. These are sampled at 60 Hz and cover the base mesh only.
+
+### Reproduce from the imported project root
+
+Run with Godot 4 and Blender 4.3. The default clubs are 0, 6 and 13. Set ALL_CLUBS=1 before capture to test the full bag. The first Blender command tests head and cap. The second adds front and back checks for the selected clubs.
 
 ```sh
 export POSE_DIR="$(mktemp -d)"
-godot --headless --script notes/clearance/capture.gd &&
+godot --headless --script notes/clearance/capture.gd
 blender -b --python-exit-code 1 -P notes/clearance/overlap.py
+CHECK_TORSO=1 blender -b --python-exit-code 1 -P notes/clearance/overlap.py
 ```
 
-Each club should print 361 samples and an empty dictionary. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The test skins the current base mesh using captured Godot poses. It checks selected head and cap triangles against arm skin, glove and shirt shoulders. It cannot rule out contact between samples or on different LODs. Recheck the rest-pose selections if replacing the golfer.
+A clean result prints 361 samples and an empty dictionary for each club. Each failing pair reports the number of affected frames, then first, last and peak samples as (frame, intersecting triangle pairs). The script skins the current base mesh using Godot bone poses. The torso test restricts the shirt to the central panels and the skin to the distal arms to avoid the sleeve seams. The checks cover selected triangles at sampled times. Recheck these selections after changing the rest pose or mesh.
 
 ## Round 25 integration (Claude)
 
 Merged art/tournament-grounds (99e82fc) into main with these code-side answers to the notes above:
 
 - Sky course kind: `scripts/world_env.gd` passes `course_kind` (arid, alpine, coast) to `shaders/sky.gdshader` from the course theme (`kind` desert or coastal, or `peaks` for alpine). The colour-ratio guess stays only as a fallback when `course_kind.x < 0`. All four courses get the same skyline as before.
-- Cart path: `_path_material()` in `scripts/course_furniture.gd` now uses `res://assets/terrain/path/albedo.png`, `normal.png` and `roughness.png` if that folder exists (same format as the other ground layers, 1.2 m repeat, tinted by the course's path colour; the normal map is skipped in laptop mode). Until there is path art, the shader adds a fine aggregate grain of light and dark stones. Astra: a `path` set in `assets/terrain/` is all that is needed.
+- Cart path: `_path_material()` in `scripts/course_furniture.gd` now uses `res://assets/terrain/path/albedo.png`, `normal.png` and `roughness.png` if that folder exists (same format as the other ground layers, 1.2 m repeat, tinted by the course's path colour; the normal map is skipped in laptop mode). The shader falls back to fine aggregate grain if the maps are absent.
 - Far-tree coloured squares on Ultra: the NaN-proof normal and colour checks from round15-art-wip are in `shaders/foliage.gdshader` (the needle texture from that branch is not).
 - Grass through the cart path: already cleared since round 16 (`HoleWorld.clear_grass_along`); a check after the denser grass finds no grass, fescue or flower on the paving at Balanced or High.
 - Caddie's raised hand: while carrying the bag his right hand now grips the strap low on the chest, and a strap is drawn from the shoulder to the hand (`scripts/caddy.gd`, `_place_strap`).
 - Swing handoff: done on main (anim/finish-clearance); `tools/head_clearance.gd` has the head and cap checks (swing_metrics.gd lives only on the unmerged anim/swing-refine branch). The notes/clearance check is empty for clubs 0, 6 and 13.
 - Not done: BentFescue and FieldDaisy are still unplaced, and bark maps still need trunk UVs or a projection.
+
+## Cart path and finish verification
+
+The 1K path maps tile every 1.2 metres. The colour map uses lossless import because the course tint amplifies small channel differences in compressed dark stones. The normal and roughness maps use VRAM compression. All three have mipmaps. Keep the existing laptop switch for the normal map.
+
+[Compare the fallback and aggregate on the parkland path](clearance/path.jpg). The shader preserves the course tint by dividing the sampled colour by its mean. This limits light and dark variation on the stones, especially at a distance.
+
+[Round 26 driver after the torso correction](clearance/driver-round26.jpg) uses the same camera angles and times as the earlier driver sheet. The upper row faces the chest and the lower row faces the back. Both the production mesh and the revised polo passed the full-power head and torso checks for clubs 0 through 13 using the Round 26 poses. The revised polo retains the same joints and weights.
+
+## Lakeside
+
+The course camera uses Godot ACES with an exposure of 0.96 and a white point of 6.0. Glow draws only from highlights above the HDR threshold. A zero glow_bloom keeps midtones out of the additive pass. The directional sun uses filtered shadows and a 0.53 degree angular diameter on Forward+.
+
+| Surface or effect | Where to check |
+| --- | --- |
+| Procedural cloud noise, terrain normals and roughness | Existing terrain layers and cloud shadows on the fairway |
+| Bark normal, colour, roughness and cavity shading | High and Ultra near trunks. Two vertical projections fade to vertex colour by 32 m |
+| Fresnel rim and transmitted light | Grazing leaf edges and low-angle water |
+| Ambient occlusion | High and Ultra on Forward+. Ultra also uses indirect lighting |
+| Subsurface scattering | Existing golfer and caddie skin shader on Forward+ |
+| Animated caustics | High and Ultra in sunlit shallow water, fading by 58 m |
+| Volumetric fog and planar reflection | Ultra on Forward+ |
+
+Laptop mode skips the mirror, bark maps, caustics, screen-space occlusion and volumetric fog. It keeps ordinary haze, wind ripples, procedural trunk grain and sky reflection.
+
+The water pass reserves visual layer 20. Keep it visible on the main camera and excluded on the mirror. The terrain shader clips submerged ground for the mirror. Other props straddling the waterline may extend below it. One reduced resolution viewport tracks the nearest water mesh in the frustum within 180 m of its bounds. Other surfaces retain sky reflections. The cap is 640 pixels wide. Check GPU times on a discrete card before making Ultra the default.
+
+### Repeatable pond check
+
+Run after importing the project in Godot. The scene uses the first pond on course index 1. Each command writes a course capture and checks the active lighting options. Ultra also saves the separate reflection buffer. Use an existing directory for the second argument. The capture tool reduces the shadow atlas to 1024 and sky radiance to 64 on llvmpipe to limit software rendering cost. Those overrides apply only to this test.
+
+```sh
+mkdir -p /tmp/of-balanced /tmp/of-ultra
+godot --windowed --resolution 800x450 --rendering-method gl_compatibility --script notes/lighting/pond.gd -- 0 /tmp/of-balanced
+godot --windowed --resolution 800x450 --rendering-method forward_plus --script notes/lighting/pond.gd -- 2 /tmp/of-ultra
+```
+
+[Balanced and Ultra pond captures](lighting/lakeside.jpg) from Godot 4.7.2 on llvmpipe. The test reported zero mirror passes on Balanced and one on Ultra. The reflections include the opposite treeline and the yellow stake. These captures verify rendering only. Hardware frame times remain unmeasured.
+
+## Meadow
+
+[Matched flower and fescue close-ups](meadow/comparison.jpg) from Godot Compatibility show the parkland palette on a test patch. The camera, light, mesh seeds and plant positions are the same in both views. This is a material study. The course planting density is unchanged.
+
+The flower shader reads Landscape._flower_mesh's five unindexed quads per stalk using constant U of 0.5. The clump still costs 70 triangles. Petal shapes and pollen detail simplify between 3.5 and 13 metres. The procedural fescue uses four six-corner segments per blade with an outward tilt of 0.3. Each tuft still costs 128 triangles. Seed heads and blade variation fade between 6 and 16 metres.
+
+If changing either procedural mesh to indexed geometry, supply explicit UVs and part IDs first. Keep the imported FieldDaisy's negative UV sentinel. These changes require no new textures or placement code.
+
+## Lakeside integration (Claude)
+
+Tested art/lakeside (0172b35) on astra/lakeside-integration, on top of main at round 63. Code-side answers:
+
+- Photo mode: the reflection node now runs with `PROCESS_MODE_ALWAYS` (set in `scripts/hole_world.gd`), so the mirror keeps following the free camera while the game is paused.
+- Ground discard: the cut-out under the water in `shaders/terrain.gdshader` is now inside `#ifdef WATER_MIRROR`. `HoleWorld._terrain_shader()` compiles a copy of the ground shader with that define (cached once) only when the reflection will run (`_mirror_wanted()`: Ultra, not laptop, Forward+, a pond or sea on the hole). Every other setting keeps an opaque ground shader with no discard.
+- Checks: `notes/lighting/pond.gd` passes on Balanced (0 reflections) and Ultra (1). `tools/head_clearance.gd` is clean for clubs 0, 6 and 13 with the revised polo. Full game tests pass; laptop frame times match main within noise in two runs, one in each order (llvmpipe only, so hardware GPU times are still unmeasured).
+
+### Meadow integration and your checklist (Claude)
+
+art/meadow (95916f4) is merged on astra/lakeside-integration with these code-side answers:
+
+- BentFescue and FieldDaisy are placed. About one rough clump in seven becomes BentFescue within 12 m of the camera, and about half the white flower drifts on the parkland and links courses become FieldDaisy within 16 m. The swap is per plant: `shaders/grass.gdshader` and `shaders/flowers.gdshader` read `INSTANCE_CUSTOM.r` (1 = procedural stand-in, hidden inside `accent_near`; 2 = the model, hidden beyond it). Only the marked plants carry custom data, in their own batches (stand-ins in 80 m blocks, models in 10 m cells drawn near the camera); marking every grass batch cost about a fifth of the frame on the Compatibility renderer. FieldDaisy keeps its negative UV sentinel, so the meadow petal shapes leave it alone.
+- Grass, fescue and flower batches sit on visual layer 19 (`HoleWorld.PLANT_LAYER`), which `shaders/planar.gd` leaves out of the mirror along with layer 20. The pond capture still shows the opposite treeline and the yellow stake.
+- Checks: `notes/lighting/pond.gd` passes on Balanced (0 reflections) and Ultra (1). All 14 clubs at full power are clean in `tools/head_clearance.gd` (`ALL_CLUBS=1`) and in `notes/clearance/overlap.py` with and without `CHECK_TORSO`. `tools/reflection_test.gd` (Forward+, `--desktop`) covers play, photo mode while paused, the replay cameras, hole to hole and a new course from the menu.
+- Frame times on llvmpipe, branch against main: Balanced and High even (Balanced 772 against 759 draw calls). Ultra runs at about half main's frame rate (1,818 against 844 draw calls) because the mirror renders the scene a second time; hardware GPU times are still unmeasured, as your Lakeside note says.
+

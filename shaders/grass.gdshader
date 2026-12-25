@@ -18,6 +18,8 @@ varying vec3 gwpos;
 varying float gust;
 varying float tuft;
 varying float blade_seed;
+varying float plume;
+uniform float accent_near = 12.0;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -33,6 +35,22 @@ void vertex() {
 	// small fan up close. The four-segment fescue has upward normals.
 	tuft = 0.0;
 	blade_seed = 0.0;
+	plume = 0.0;
+	// The procedural fescue uses a 0.3 outward tilt, four six-corner
+	// segments and constant U. Leave indexed plants and short grass alone.
+	if (UV.x == 0.5 && abs(NORMAL.y - 0.957826) < 0.001 && d < 16.0) {
+		int corner = VERTEX_ID % 6;
+		float side = (corner == 1 || corner == 2 || corner == 4) ? 1.0 : -1.0;
+		float near_blade = 1.0 - smoothstep(6.0, 16.0, d);
+		float seed = fract(float(VERTEX_ID / 24) * 0.618 + MODEL_MATRIX[3].z * 0.33);
+		plume = step(0.67, seed) * near_blade;
+		vec2 across = normalize(vec2(-NORMAL.z, NORMAL.x));
+		float width = plume * smoothstep(0.62, 0.75, h) * 0.010;
+		VERTEX.xz += across * (side * width + (seed - 0.5) * 0.094 * h * h * near_blade);
+		VERTEX.y -= h * h * h * (1.0 - seed) * 0.12 * near_blade;
+		UV.x = 0.5 + 0.5 * side * near_blade;
+		COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.64, 0.76, 0.75), vec3(1.11, 1.03, 0.82), seed), near_blade);
+	}
 	if (NORMAL.y < 0.50 && UV.x == 0.5) {
 		int k = VERTEX_ID % 9;
 		float side = (k == 8) ? 0.0 : ((k == 0 || k == 3 || k == 5 || k == 6) ? -1.0 : 1.0);
@@ -56,6 +74,16 @@ void vertex() {
 	VERTEX.xz *= mix(0.3, 1.0, keep);
 	VERTEX.y = VERTEX.y * mix(0.52, 0.81, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8));
+	// Claude (lakeside integration): Astra's BentFescue / FieldDaisy swap in
+	// for some procedural plants close to the camera, per plant. The
+	// instance's custom data says which side it is: 1 = procedural stand-in
+	// (hidden inside accent_near), 2 = the model (hidden beyond it).
+	// Batches without custom data read 0 and are untouched.
+	if (INSTANCE_CUSTOM.r > 0.5) {
+		float ad = length(MODEL_MATRIX[3].xyz - CAMERA_POSITION_WORLD);
+		float far_side = smoothstep(accent_near - 1.5, accent_near, ad);
+		VERTEX *= INSTANCE_CUSTOM.r > 1.5 ? 1.0 - far_side : far_side;
+	}
 }
 
 void fragment() {
@@ -79,6 +107,19 @@ void fragment() {
 		float resolved = 1.0 - smoothstep(0.35, 1.1, fwidth(line));
 		coverage = mix(1.0, step(0.0, min(blade, 0.69 + 0.34 * seed - UV.y)), resolved * tuft);
 		c *= mix(1.0, 0.77 + seed * 0.42 + blade * 0.19, tuft * resolved);
+	}
+	// Stagger the seeds on opposite sides of a thin central stalk.
+	if (plume > 0.0 && UV.y > 0.62) {
+		float x = UV.x * 2.0 - 1.0;
+		float t = clamp((UV.y - 0.62) / 0.38, 0.0, 1.0);
+		float rows = t * 6.0 - 0.55 * abs(x) + step(0.0, x) * 0.5;
+		float spike = 1.0 - abs(fract(rows) * 2.0 - 1.0);
+		float taper = smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.48, 1.0, t));
+		float edge = 0.15 + taper * (0.25 + 0.6 * spike);
+		float resolved = 1.0 - smoothstep(0.035, 0.14, fwidth(t));
+		coverage = mix(1.0, step(abs(x), edge), plume * resolved);
+		vec3 straw = OUTPUT_IS_SRGB ? vec3(0.79, 0.63, 0.36) : vec3(0.49, 0.31, 0.10);
+		c = mix(c, straw * (0.72 + 0.35 * spike * resolved), plume * smoothstep(0.0, 0.26, t));
 	}
 	ALPHA = coverage;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;

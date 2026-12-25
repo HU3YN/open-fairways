@@ -28,6 +28,29 @@ var _grass_nodes := {}
 var _grass_clump_mesh: Mesh
 var _grass_view := Vector2.ZERO
 var grass_cleared := 0
+## Claude (lakeside integration): Astra's BentFescue model stands in for
+## about one rough clump in seven within ACCENT_NEAR of the camera; further
+## out the same spot draws the procedural clump. The swap is per plant in
+## the grass shader (instance custom data: 1 stand-in, 2 model), and the
+## models ride in one extra batch per nearby 40 m chunk, so the draw calls
+## stay close to what they were. See ART_NOTES "Vegetation integration".
+const ACCENT_NEAR := 12.0
+const ACCENT_SHARE := 0.14
+const ACCENT_CELL := 10.0      # the models' own batches, so few are drawn
+const STANDIN_CELL := 80.0     # the stand-in clumps' batches: few, large
+var _standin_nodes: Array = []
+## Visual layer 19 holds the grass and flowers, which the Ultra water
+## reflection leaves out (they barely show in it and cost most of its pass).
+const PLANT_LAYER := 1 << 18
+var _accent_mesh: Mesh
+
+
+func accent_total() -> int:
+	var n := 0
+	for key in _grass_chunks:
+		for f in (_grass_chunks[key][2] as PackedByteArray):
+			n += f
+	return n
 var furniture: CourseFurniture
 
 # Tree collision data in world space.
@@ -100,7 +123,7 @@ static func _cos_sin(angles) -> PackedVector2Array:
 
 func _build_ground() -> void:
 	terrain_mat = ShaderMaterial.new()
-	terrain_mat.shader = load("res://shaders/terrain.gdshader")
+	terrain_mat.shader = _terrain_shader()
 	var fair_arr: Array[Vector4] = []
 	for f in layout.fair:
 		fair_arr.append(Vector4(f.x, f.y, f.z, 0.0))
@@ -156,6 +179,7 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/water.gdshader")
 	m.set_shader_parameter("ripple_nm", Textures.ripple_nm)
+	m.set_shader_parameter("use_caustics", quality >= 1 and not Perf.laptop)
 	m.set_shader_parameter("noise_tex", Textures.noise_tex)
 	if ocean:
 		m.set_shader_parameter("deep_col", Color(0.02, 0.10, 0.17))
@@ -181,7 +205,31 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 	return m
 
 
+## Claude: the water reflection (Ultra on Forward+) needs the ground to cut
+## away below the water for the mirror camera. That cut-out is a discard,
+## which can cost a weak graphics chip even when unused, so it is compiled
+## in a copy of the ground shader used only when the reflection will run.
+static var _mirror_terrain: Shader
+
+
+func _mirror_wanted() -> bool:
+	return quality >= 2 and not Perf.laptop and (layout.has_sea or layout.pond_count > 0) and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+func _terrain_shader() -> Shader:
+	var base: Shader = load("res://shaders/terrain.gdshader")
+	if not _mirror_wanted():
+		return base
+	if _mirror_terrain == null:
+		var code := base.code
+		var e := code.find(";", code.find("shader_type")) + 1
+		_mirror_terrain = Shader.new()
+		_mirror_terrain.code = code.left(e) + "\n#define WATER_MIRROR\n" + code.substr(e)
+	return _mirror_terrain
+
+
 func _build_water() -> void:
+	var pools: Array[MeshInstance3D] = []
 	if layout.has_sea:
 		var sea := MeshInstance3D.new()
 		var pm := PlaneMesh.new()
@@ -193,6 +241,7 @@ func _build_water() -> void:
 		sea.material_override = _water_material(true)
 		sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sea)
+		pools.append(sea)
 	for k in layout.pond_count:
 		var r := Rect2()
 		var first := true
@@ -214,6 +263,14 @@ func _build_water() -> void:
 		mi.material_override = _water_material(false)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		pools.append(mi)
+	if _mirror_wanted() and not pools.is_empty():
+		var reflection := preload("res://shaders/planar.gd").new()
+		# Claude: keep following the camera while the game is paused, so the
+		# reflection is right in photo mode.
+		reflection.process_mode = Node.PROCESS_MODE_ALWAYS
+		reflection.setup(pools, terrain_mat)
+		add_child(reflection)
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +282,10 @@ func _build_trees() -> void:
 	foliage_mat.shader = load("res://shaders/foliage.gdshader")
 	Textures.ensure()
 	foliage_mat.set_shader_parameter("leaf_tex", Textures.leaf_tex)
+	if quality >= 1 and not Perf.laptop:
+		for channel in ["albedo", "normal", "roughness"]:
+			foliage_mat.set_shader_parameter("bark_" + channel, load("res://assets/terrain/bark/%s.png" % channel))
+		foliage_mat.set_shader_parameter("bark_detail", true)
 	_cloud_params(foliage_mat)
 	if Perf.laptop:
 		foliage_mat.set_shader_parameter("core_detail", Vector2(25.0, 70.0))
@@ -500,6 +561,10 @@ func _build_grass() -> void:
 	var count := 0
 	var b := layout.bbox
 	var max_count: int = [50000, 140000, 220000][q]
+	_accent_mesh = Botany.plant("BentFescue")
+	var arng := RandomNumberGenerator.new()
+	arng.seed = layout.rng.seed + 78
+	grass_mat.set_shader_parameter("accent_near", ACCENT_NEAR)
 	var z := b.position.y
 	while z < b.end.y and count < max_count:
 		var x := b.position.x
@@ -523,11 +588,12 @@ func _build_grass() -> void:
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.0, rng.randf_range(0.75, 1.35), 1.0) * rng.randf_range(0.8, 1.2))
 			var key := Vector2i(floori(px / CHUNK), floori(pz / CHUNK))
 			if not chunks.has(key):
-				chunks[key] = [[], PackedFloat32Array()]
+				chunks[key] = [[], PackedFloat32Array(), PackedByteArray()]
 			chunks[key][0].append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
 			# Tint follows the same patch noise, so colour comes in clumps
 			# rather than as random speckle.
 			chunks[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
+			chunks[key][2].append(1 if _accent_mesh and arng.randf() < ACCENT_SHARE else 0)
 			count += 1
 		z += spacing
 	if chunks.is_empty():
@@ -544,6 +610,34 @@ func _build_grass() -> void:
 	for key in chunks:
 		_grass_chunks[key] = chunks[key]
 		_add_grass_chunk(key)
+	_rebuild_standins()
+
+
+## Lakeside integration: the procedural clumps that BentFescue replaces up
+## close, in a few large batches with the swap marker (one per 40 m chunk
+## cost High about 130 draw calls). Drawn a little further than the rest
+## because a batch's distance is taken from its centre; the grass shader's
+## own fade still shrinks far clumps away.
+func _rebuild_standins() -> void:
+	for n in _standin_nodes:
+		(n as Node).queue_free()
+	_standin_nodes.clear()
+	var cells := {}
+	for key in _grass_chunks:
+		var xforms: Array = _grass_chunks[key][0]
+		var tints: PackedFloat32Array = _grass_chunks[key][1]
+		var flags: PackedByteArray = _grass_chunks[key][2]
+		for i in flags.size():
+			if flags[i] != 1:
+				continue
+			var o: Vector3 = (xforms[i] as Transform3D).origin
+			var ck := Vector2i(floori(o.x / STANDIN_CELL), floori(o.z / STANDIN_CELL))
+			if not cells.has(ck):
+				cells[ck] = [[], PackedFloat32Array()]
+			cells[ck][0].append(xforms[i])
+			cells[ck][1].append(tints[i])
+	for ck in cells:
+		_standin_nodes.append(_grass_chunk(_grass_clump_mesh, cells[ck][0], cells[ck][1], 1, 0.0, _grass_view.y + STANDIN_CELL * 0.71, 25.0, 0.0, 1))
 
 
 func _add_grass_chunk(key: Vector2i) -> void:
@@ -551,47 +645,96 @@ func _add_grass_chunk(key: Vector2i) -> void:
 	var tints: PackedFloat32Array = _grass_chunks[key][1]
 	if xforms.is_empty():
 		return
+	var flags: PackedByteArray = _grass_chunks[key][2]
+	# Lakeside integration: the clumps that swap for BentFescue go in a
+	# batch of their own with the swap marker; the rest stay as before.
+	# (Marking every batch cost about a fifth of the frame on the laptop
+	# renderer.)
+	var px: Array = []
+	var pt := PackedFloat32Array()
+	var sx: Array = []
+	var st := PackedFloat32Array()
+	var mt := PackedFloat32Array()
+	for i in xforms.size():
+		if i < flags.size() and flags[i] == 1:
+			sx.append(xforms[i])
+			st.append(tints[i])
+			mt.append(tints[i] / 0.9)     # the model's vertex colour is 0.9 grey
+		else:
+			px.append(xforms[i])
+			pt.append(tints[i])
 	var nodes: Array = []
-	if Perf.laptop:
-		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 1, 0.0, _grass_view.x, 0.0))
-		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 3, _grass_view.x, _grass_view.y, 25.0))
-	else:
-		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 1, 0.0, _grass_view.y, 25.0))
+	if not px.is_empty():
+		if Perf.laptop:
+			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.x, 0.0))
+			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 3, _grass_view.x, _grass_view.y, 25.0))
+		else:
+			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.y, 25.0))
+	if not sx.is_empty():
+		# (The stand-in clumps themselves are batched across chunks in
+		# _rebuild_standins, so they add only a few draw calls.)
+		# The models in small cells drawn only near the camera (the shader
+		# hides each one beyond ACCENT_NEAR anyway).
+		var cells := {}
+		for i in sx.size():
+			var o: Vector3 = (sx[i] as Transform3D).origin
+			var ck := Vector2i(floori(o.x / ACCENT_CELL), floori(o.z / ACCENT_CELL))
+			if not cells.has(ck):
+				cells[ck] = [[], PackedFloat32Array()]
+			cells[ck][0].append(sx[i])
+			cells[ck][1].append(mt[i])
+		for ck in cells:
+			var m := _grass_chunk(_accent_mesh, cells[ck][0], cells[ck][1], 1, 0.0, ACCENT_NEAR + ACCENT_CELL * 0.75, 0.0, 0.0, 2)
+			m.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+			nodes.append(m)
 	_grass_nodes[key] = nodes
 
 
 ## Takes the grass clumps off a strip around a line (the cart path, built a
 ## frame after the grass), so blades don't grow up through the paving.
 func clear_grass_along(line: PackedVector2Array, half_w: float) -> void:
-	if _grass_chunks.is_empty() or line.size() < 2:
+	if line.size() < 2:
 		return
-	const CHUNK := 40.0
+	grass_cleared = _clear_cells(_grass_chunks, _grass_nodes, 40.0, line, half_w, _add_grass_chunk)
+	if grass_cleared > 0:
+		_rebuild_standins()
+
+
+## Removes the clumps within half_w of the line from one set of cells and
+## rebuilds the cells that changed; returns how many went.
+func _clear_cells(cells: Dictionary, nodes: Dictionary, CHUNK: float, line: PackedVector2Array, half_w: float, rebuild: Callable) -> int:
+	if cells.is_empty():
+		return 0
 	var hit := {}
 	for p in line:
 		for dx in [-1, 0, 1]:
 			for dz in [-1, 0, 1]:
 				var k := Vector2i(floori((p.x + dx * half_w) / CHUNK), floori((p.y + dz * half_w) / CHUNK))
-				if _grass_chunks.has(k):
+				if cells.has(k):
 					hit[k] = true
 	var removed := 0
 	for key in hit:
-		var xforms: Array = _grass_chunks[key][0]
-		var tints: PackedFloat32Array = _grass_chunks[key][1]
+		var xforms: Array = cells[key][0]
+		var tints: PackedFloat32Array = cells[key][1]
+		var flags: PackedByteArray = cells[key][2]
 		var keep_x: Array = []
 		var keep_t := PackedFloat32Array()
+		var keep_f := PackedByteArray()
 		for i in xforms.size():
 			var o: Vector3 = (xforms[i] as Transform3D).origin
 			if _dist_to_line(Vector2(o.x, o.z), line) > half_w:
 				keep_x.append(xforms[i])
 				keep_t.append(tints[i])
+				keep_f.append(flags[i])
 		if keep_x.size() == xforms.size():
 			continue
 		removed += xforms.size() - keep_x.size()
-		for n in _grass_nodes.get(key, []):
+		for n in nodes.get(key, []):
 			(n as Node).queue_free()
-		_grass_chunks[key] = [keep_x, keep_t]
-		_add_grass_chunk(key)
-	grass_cleared = removed
+		nodes.erase(key)
+		cells[key] = [keep_x, keep_t, keep_f]
+		rebuild.call(key)
+	return removed
 
 
 static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
@@ -607,11 +750,15 @@ static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
 
 ## One chunk of grass, keeping every `every`-th clump, drawn between the
 ## given distances from the camera.
-func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float) -> MultiMeshInstance3D:
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float, begin_margin := 0.0, mark := 0) -> MultiMeshInstance3D:
 	var n := ceili(float(xforms.size()) / every)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
+	# Lakeside integration: custom data marks the BentFescue swap (see
+	# ACCENT_NEAR), only on the swap batches.
+	var marks := mark > 0
+	mm.use_custom_data = marks
 	mm.mesh = clump
 	mm.instance_count = n
 	for j in n:
@@ -619,11 +766,15 @@ func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: 
 		mm.set_instance_transform(j, xforms[i])
 		var t := tints[i]
 		mm.set_instance_color(j, Color(t, t, t * 0.95))
+		if marks:
+			mm.set_instance_custom_data(j, Color(float(mark), 0.0, 0.0, 0.0))
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = grass_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.layers = PLANT_LAYER
 	mmi.visibility_range_begin = from
+	mmi.visibility_range_begin_margin = begin_margin
 	mmi.visibility_range_end = to
 	mmi.visibility_range_end_margin = margin
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF

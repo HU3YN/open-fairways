@@ -135,3 +135,17 @@ offline with FastNoise Lite, credited above. Material Maker's brick node
 informed the mortar spacing, bevels and staggered courses. No code or
 texture data imported. Rodolphe Suescun and contributors, MIT
 https://github.com/RodZill4/material-maker/blob/8ab66fa760e241a125cfcacf54a204778d349f51/addons/material_maker/nodes/bricks.mmg
+
+Finish Study — original sea-glass polo dye, compression folds and seam
+shading on the credited MakeHuman-based golfer. No new external assets.
+
+Cart path — original seamless paving maps with mineral chips, binder
+and surface pits, generated offline for Open Fairways. The binder uses
+FastNoise Lite, credited above. No imported imagery or runtime library.
+
+Lakeside — original water reflection, caustic, leaf rim and bark projection
+shaders and lighting grade. Reuses the existing Open Fairways bark and
+ripple maps. No new third-party assets.
+
+Meadow — original procedural wildflower silhouettes, petal veins, pollen
+disks and fescue seed heads. No additional textures or external assets.
