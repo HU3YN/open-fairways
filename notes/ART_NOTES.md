@@ -207,3 +207,10 @@ art/meadow (95916f4) is merged on astra/lakeside-integration with these code-sid
 The crowd keeps the original 27 meshes, palette and part UVs, vertex colours, indices and three detail levels per spectator. Face and cloth shading uses the rest pose and fades between 5 and 13 metres. Keep the seated body offset when reusing the gallery material. Branch spread and crown lobes use the instance origin so the near and distant versions share the same silhouette variation. Tree collision volumes are unchanged.
 
 The front lounge occupies the ground floor behind the terrace windows. The four styles share a furniture layout with different finishes. The entrance remains closed. There is no player navigation or room simulation. The three added surfaces are Lounge, Glazing and Opal. The pendants are emissive meshes with no extra lights. Godot generated lighter lounge meshes on import. Retain LOD generation in life.glb.import and check transparency sorting if adding decals to the window glass.
+
+### Club Lounge integration (Claude)
+
+art/club-lounge (a47696a) is merged with one code-side change: the crown habit and lobes in `shaders/foliage.gdshader` (and the older lean) moved the leaves up to about 1 m from the ball's crown spheres. `TreeFactory.crown_bend` repeats the shader's crown bend on the CPU, and `HoleWorld._register_tree_collision` places and sizes the crown spheres with it. Keep the two in step if the foliage vertex bend changes.
+
+Checks: all game tests pass; `notes/lighting/pond.gd` passes on Balanced and Ultra; all 14 clubs are clean in `tools/head_clearance.gd` and `notes/clearance/overlap.py` (head and torso); `tools/reflection_test.gd` passes. On llvmpipe, Balanced, High and Ultra frame times match main over paired runs (High two pairs about 2% apart). The clubhouse lounges render correctly on Balanced.
+
