@@ -214,3 +214,9 @@ art/club-lounge (a47696a) is merged with one code-side change: the crown habit a
 
 Checks: all game tests pass; `notes/lighting/pond.gd` passes on Balanced and Ultra; all 14 clubs are clean in `tools/head_clearance.gd` and `notes/clearance/overlap.py` (head and torso); `tools/reflection_test.gd` passes. On llvmpipe, Balanced, High and Ultra frame times match main over paired runs (High two pairs about 2% apart). The clubhouse lounges render correctly on Balanced.
 
+
+### Lounge finishes
+
+[Matched Godot captures](lounge/finishes.jpg) show the previous interior, the revised interior and the current terrace view in Compatibility. The room uses one 1024 × 1024 mipmapped atlas shared by all four styles. The fabric seams, rug shadows and wood grain are baked into the colour texture. Moving the furniture would require moving the painted contact shadows too. The pendant diffusers remain emissive without adding lights.
+
+The existing Lounge and Opal surfaces hold the new furniture and lighting geometry. Godot 4.7.2 generated three lighter levels for the Lounge surface of each building. Preserve the relative path from life.glb to architecture/lounge.png when moving assets.
