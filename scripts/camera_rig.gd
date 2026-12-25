@@ -7,8 +7,9 @@ extends Camera3D
 ##   FLYOVER - a quick tour of the hole before you tee off
 ##   ORBIT   - slow circle used behind the start menu
 ##   REPLAY  - round 26: fixed broadcast-style cameras for a shot replay
+##   DRIVE   - round 66: behind the golf cart in Free roam
 
-enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY, LIE }
+enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY, LIE, DRIVE }
 
 var mode := Mode.AIM
 var terrain: Terrain
@@ -49,6 +50,13 @@ var fly_points: Array[Vector3] = []
 var fly_looks: Array[Vector3] = []
 var fly_t := 0.0
 var fly_len := 5.5
+
+# Drive (round 66): where the cart is and how fast it goes (m/s, negative
+# in reverse); the camera sits behind and above, a little further back at
+# speed, and swings round slowly so steering doesn't whip the view.
+var cart_xf := Transform3D()
+var cart_speed := 0.0
+var _drive_dir := Vector3.ZERO
 
 # Orbit
 var orbit_center := Vector3.ZERO
@@ -300,7 +308,7 @@ func _process(dt: float) -> void:
 			_g_off += cp - global_position
 			global_position = cp
 		_keep_above_ground()
-	elif (mode == Mode.AIM or mode == Mode.FLIGHT or mode == Mode.ORBIT) and _anchor != Vector3.INF:
+	elif (mode == Mode.AIM or mode == Mode.FLIGHT or mode == Mode.ORBIT or mode == Mode.DRIVE) and _anchor != Vector3.INF:
 		# Round 34: the slow circle at the end of a hole or round too: the
 		# spring could carry it into a crown between two cleared targets.
 		var cp := _clear_of_trees(_anchor, global_position, 3.0 if mode == Mode.ORBIT else 1.6)
@@ -428,6 +436,20 @@ func _update_targets(dt: float) -> void:
 				target_pos = _rp_cams[_rp_cam]
 			target_look = ball
 			follow_speed = 7.0
+		Mode.DRIVE:
+			var f := cart_xf.basis.z
+			f.y = 0.0
+			f = f.normalized() if f.length() > 0.01 else Vector3(0, 0, 1)
+			if _drive_dir == Vector3.ZERO:
+				_drive_dir = f
+			_drive_dir = _drive_dir.slerp(f, 1.0 - exp(-dt * 2.4)).normalized()
+			var o := cart_xf.origin
+			var back := 5.4 + clampf(absf(cart_speed) * 0.25, 0.0, 1.6)
+			target_pos = o - _drive_dir * back + Vector3.UP * 2.35
+			target_look = o + _drive_dir * 7.0 + Vector3.UP * 0.9
+			_anchor = o + Vector3.UP * 1.4
+			target_pos = _clear_of_trees(_anchor, target_pos, 1.8)
+			follow_speed = 5.0
 		Mode.FLYOVER:
 			fly_t += dt
 			var u := clampf(fly_t / fly_len, 0.0, 1.0)
@@ -509,3 +531,11 @@ func _sample(pts: Array[Vector3], u: float) -> Vector3:
 	var t2 := t * t
 	var t3 := t2 * t
 	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+
+
+## Round 66: follow the golf cart (Free roam).
+func start_drive(xf: Transform3D, speed: float) -> void:
+	cart_xf = xf
+	cart_speed = speed
+	_drive_dir = Vector3.ZERO
+	mode = Mode.DRIVE

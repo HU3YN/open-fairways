@@ -136,6 +136,7 @@ var _mat_seat: ShaderMaterial
 var _club_count := 0
 var _groups: Array = []
 var _vehicles: Array = []
+var _player_cart: Vehicle = null   # round 66
 var _mower = null
 
 # Small life.
@@ -187,6 +188,7 @@ class Vehicle:
 	var xf := Transform3D()
 	var moving := false
 	var lift := 0.03             # 0.1 on a drawn cart path or fairway
+	var driven := false          # round 66: the player's cart; Game sets xf
 
 
 class Group:
@@ -1135,6 +1137,45 @@ func _make_vehicle(mesh_name: String, line: PackedVector2Array, cum: PackedFloat
 		v.riders.append(pr)
 	_vehicles.append(v)
 	return v
+
+
+## Round 66: the cart the player drives in Free roam, with them at the
+## wheel. Game moves it (Vehicle.xf) and hides the rider while they play.
+func player_cart(xf: Transform3D) -> Vehicle:
+	var v := Vehicle.new()
+	v.node = Node3D.new()
+	v.node.name = "PlayerCart"
+	v.node.add_child(_mesh_node("GolfCart"))
+	add_child(v.node)
+	v.driven = true
+	_player_cart = v
+	v.xf = xf
+	v.node.global_transform = xf
+	var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true)
+	pr.vehicle = v
+	pr.seat = CART_SEATS[0]
+	v.riders.append(pr)
+	_vehicles.append(v)
+	return v
+
+
+## Round 66: is anything of the course's life in the way of the player's
+## cart at p? The clubhouse, a parked or moving cart, or a person on foot.
+func cart_blocked(p: Vector2, skip: Vehicle) -> String:
+	if _club_root:
+		var lp := _club_root.transform.affine_inverse() * Vector3(p.x, _club_root.position.y, p.y)
+		if CLUB_FOOT.grow(0.6).has_point(Vector2(lp.x, lp.z)):
+			return "clubhouse"
+	for v: Vehicle in _vehicles:
+		if v == skip:
+			continue
+		var o := v.xf.origin
+		if Vector2(o.x, o.z).distance_squared_to(p) < 2.0 * 2.0:
+			return "cart"
+	for pr: Person in _people:
+		if pr.vehicle == null and not pr.hidden and pr.p.distance_squared_to(p) < 0.9 * 0.9:
+			return "person"
+	return ""
 
 
 ## The greenkeeper mows stripes up and down the near part of the fairway.
@@ -2251,12 +2292,21 @@ func _update_stroll(g: Group) -> void:
 
 
 func _update_vehicle(v: Vehicle, dt: float) -> void:
+	if v.driven:
+		v.node.global_transform = v.xf
+		return
 	var total: float = v.cum[v.cum.size() - 1]
 	if v.park_t > 0.0:
 		v.park_t -= dt
 		v.v = 0.0
 	else:
 		v.v = move_toward(v.v, v.speed, dt * 1.5)
+		# Round 66: wait behind the player's cart rather than drive through it.
+		if _player_cart and _player_cart != v:
+			var ahead_p := _at(v.line, v.cum, v.s + v.dir * 3.0)
+			var po := _player_cart.xf.origin
+			if ahead_p.distance_to(Vector2(po.x, po.z)) < 3.2:
+				v.v = 0.0
 		v.s += v.dir * v.v * dt
 		if v.s <= 0.0 or v.s >= total:
 			v.s = clampf(v.s, 0.0, total)
