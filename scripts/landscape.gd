@@ -103,13 +103,15 @@ func _add_batch(list: Array, mark: int, mesh: Mesh, mat: Material, view_end: flo
 	mmi.material_override = mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_end = view_end
+	if mat == fescue_mat or mat == flower_mat:
+		mmi.layers = HoleWorld.PLANT_LAYER     # out of the water reflection
 	mmi.visibility_range_end_margin = 20.0 if fade else 0.0
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if fade else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(mmi)
 
 
-static func _put(chunks: Dictionary, p: Vector3, xf: Transform3D, col: Color, mark := 0) -> void:
-	var key := Vector2i(floori(p.x / CHUNK), floori(p.z / CHUNK))
+static func _put(chunks: Dictionary, p: Vector3, xf: Transform3D, col: Color, mark := 0, cell := CHUNK) -> void:
+	var key := Vector2i(floori(p.x / cell), floori(p.z / cell))
 	if not chunks.has(key):
 		chunks[key] = []
 	chunks[key].append([xf, col, mark])
@@ -193,7 +195,7 @@ func _build_fescue_and_flowers() -> void:
 				var as_daisy := daisy != null and pi == 0 and drng.randf() < DAISY_SHARE
 				_put(flo_chunks[pi], pos, Transform3D(basis2, pos), Color(t2, t2, t2), 1 if as_daisy else 0)
 				if as_daisy:
-					_put(daisy_chunks, pos, Transform3D(basis2, pos), Color(t2, t2, t2), 2)
+					_put(daisy_chunks, pos, Transform3D(basis2, pos), Color(t2, t2, t2), 2, DAISY_CELL)
 				# Flowers spread in little drifts of the same kind.
 				for k in 2:
 					var q := p + Vector2(rng.randf_range(-0.9, 0.9), rng.randf_range(-0.9, 0.9))
@@ -201,7 +203,7 @@ func _build_fescue_and_flowers() -> void:
 					var qx := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), qp)
 					_put(flo_chunks[pi], qp, qx, Color(t2, t2, t2), 1 if as_daisy else 0)
 					if as_daisy:
-						_put(daisy_chunks, qp, qx, Color(t2, t2, t2), 2)
+						_put(daisy_chunks, qp, qx, Color(t2, t2, t2), 2, DAISY_CELL)
 		z += step
 	_add_chunked(fes_chunks, _fescue_mesh(), fescue_mat, [110.0, 170.0, 240.0][quality], false)
 	for i in palette.size():
@@ -211,10 +213,11 @@ func _build_fescue_and_flowers() -> void:
 		daisy_count += (daisy_chunks[key] as Array).size()
 	# The models only while their chunk is near; the shader hides each one
 	# beyond DAISY_NEAR anyway.
-	_add_chunked(daisy_chunks, daisy, flower_mat, DAISY_NEAR + 32.0, false, false)
+	_add_chunked(daisy_chunks, daisy, flower_mat, DAISY_NEAR + DAISY_CELL * 0.75, false, false)
 
 
 const DAISY_NEAR := 16.0
+const DAISY_CELL := 10.0     # the models' own small batches
 const DAISY_SHARE := 0.5
 var daisy_count := 0
 

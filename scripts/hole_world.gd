@@ -36,6 +36,10 @@ var grass_cleared := 0
 ## stay close to what they were. See ART_NOTES "Vegetation integration".
 const ACCENT_NEAR := 12.0
 const ACCENT_SHARE := 0.14
+const ACCENT_CELL := 10.0      # the models' own batches, so few are drawn
+## Visual layer 19 holds the grass and flowers, which the Ultra water
+## reflection leaves out (they barely show in it and cost most of its pass).
+const PLANT_LAYER := 1 << 18
 var _accent_mesh: Mesh
 
 
@@ -638,11 +642,20 @@ func _add_grass_chunk(key: Vector2i) -> void:
 			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.y, 25.0))
 	if not sx.is_empty():
 		nodes.append(_grass_chunk(_grass_clump_mesh, sx, st, 1, 0.0, _grass_view.y, 25.0, 0.0, 1))
-		# The models only while the chunk is near; the shader hides each one
-		# beyond ACCENT_NEAR anyway.
-		var m := _grass_chunk(_accent_mesh, sx, mt, 1, 0.0, ACCENT_NEAR + 32.0, 0.0, 0.0, 2)
-		m.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-		nodes.append(m)
+		# The models in small cells drawn only near the camera (the shader
+		# hides each one beyond ACCENT_NEAR anyway).
+		var cells := {}
+		for i in sx.size():
+			var o: Vector3 = (sx[i] as Transform3D).origin
+			var ck := Vector2i(floori(o.x / ACCENT_CELL), floori(o.z / ACCENT_CELL))
+			if not cells.has(ck):
+				cells[ck] = [[], PackedFloat32Array()]
+			cells[ck][0].append(sx[i])
+			cells[ck][1].append(mt[i])
+		for ck in cells:
+			var m := _grass_chunk(_accent_mesh, cells[ck][0], cells[ck][1], 1, 0.0, ACCENT_NEAR + ACCENT_CELL * 0.75, 0.0, 0.0, 2)
+			m.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+			nodes.append(m)
 	_grass_nodes[key] = nodes
 
 
@@ -726,6 +739,7 @@ func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: 
 	mmi.multimesh = mm
 	mmi.material_override = grass_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.layers = PLANT_LAYER
 	mmi.visibility_range_begin = from
 	mmi.visibility_range_begin_margin = begin_margin
 	mmi.visibility_range_end = to

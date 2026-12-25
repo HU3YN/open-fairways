@@ -85,5 +85,8 @@ func _process(_delta: float) -> void:
 	mirror.global_transform = pose
 	mirror.keep_aspect = cam.keep_aspect
 	mirror.set_perspective(cam.fov, cam.near, cam.far)
-	mirror.cull_mask = cam.cull_mask & ~WATER
+	# Claude (lakeside integration): the grass and flowers (layer 19, see
+	# HoleWorld.PLANT_LAYER) stay out of the mirror too; they barely show in
+	# it and were most of its cost.
+	mirror.cull_mask = cam.cull_mask & ~WATER & ~HoleWorld.PLANT_LAYER
 	target.render_target_update_mode = SubViewport.UPDATE_ONCE
