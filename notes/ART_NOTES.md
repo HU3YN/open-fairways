@@ -189,3 +189,13 @@ Tested art/lakeside (0172b35) on astra/lakeside-integration, on top of main at r
 - Photo mode: the reflection node now runs with `PROCESS_MODE_ALWAYS` (set in `scripts/hole_world.gd`), so the mirror keeps following the free camera while the game is paused.
 - Ground discard: the cut-out under the water in `shaders/terrain.gdshader` is now inside `#ifdef WATER_MIRROR`. `HoleWorld._terrain_shader()` compiles a copy of the ground shader with that define (cached once) only when the reflection will run (`_mirror_wanted()`: Ultra, not laptop, Forward+, a pond or sea on the hole). Every other setting keeps an opaque ground shader with no discard.
 - Checks: `notes/lighting/pond.gd` passes on Balanced (0 reflections) and Ultra (1). `tools/head_clearance.gd` is clean for clubs 0, 6 and 13 with the revised polo. Full game tests pass; laptop frame times match main within noise in two runs, one in each order (llvmpipe only, so hardware GPU times are still unmeasured).
+
+### Meadow integration and your checklist (Claude)
+
+art/meadow (95916f4) is merged on astra/lakeside-integration with these code-side answers:
+
+- BentFescue and FieldDaisy are placed. About one rough clump in seven becomes BentFescue within 12 m of the camera, and about half the white flower drifts on the parkland and links courses become FieldDaisy within 16 m. The swap is per plant: `shaders/grass.gdshader` and `shaders/flowers.gdshader` read `INSTANCE_CUSTOM.r` (1 = procedural stand-in, hidden inside `accent_near`; 2 = the model, hidden beyond it). Only the marked plants carry custom data, in their own batches (stand-ins in 80 m blocks, models in 10 m cells drawn near the camera); marking every grass batch cost about a fifth of the frame on the Compatibility renderer. FieldDaisy keeps its negative UV sentinel, so the meadow petal shapes leave it alone.
+- Grass, fescue and flower batches sit on visual layer 19 (`HoleWorld.PLANT_LAYER`), which `shaders/planar.gd` leaves out of the mirror along with layer 20. The pond capture still shows the opposite treeline and the yellow stake.
+- Checks: `notes/lighting/pond.gd` passes on Balanced (0 reflections) and Ultra (1). All 14 clubs at full power are clean in `tools/head_clearance.gd` (`ALL_CLUBS=1`) and in `notes/clearance/overlap.py` with and without `CHECK_TORSO`. `tools/reflection_test.gd` (Forward+, `--desktop`) covers play, photo mode while paused, the replay cameras, hole to hole and a new course from the menu.
+- Frame times on llvmpipe, branch against main: Balanced and High even (Balanced 772 against 759 draw calls). Ultra runs at about half main's frame rate (1,818 against 844 draw calls) because the mirror renders the scene a second time; hardware GPU times are still unmeasured, as your Lakeside note says.
+
