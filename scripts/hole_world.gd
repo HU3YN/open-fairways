@@ -29,21 +29,21 @@ var _grass_clump_mesh: Mesh
 var _grass_view := Vector2.ZERO
 var grass_cleared := 0
 ## Claude (lakeside integration): Astra's BentFescue model stands in for
-## about one rough clump in seven close to the camera, in small cells so
-## the swap distance is per cell; past ACCENT_NEAR the same spots draw the
-## simple clump. See ART_NOTES "Vegetation integration".
-const ACCENT_CELL := 8.0
+## about one rough clump in seven within ACCENT_NEAR of the camera; further
+## out the same spot draws the procedural clump. The swap is per plant in
+## the grass shader (instance custom data: 1 stand-in, 2 model), and the
+## models ride in one extra batch per nearby 40 m chunk, so the draw calls
+## stay close to what they were. See ART_NOTES "Vegetation integration".
 const ACCENT_NEAR := 12.0
 const ACCENT_SHARE := 0.14
-var _accent_chunks := {}
-var _accent_nodes := {}
 var _accent_mesh: Mesh
 
 
 func accent_total() -> int:
 	var n := 0
-	for key in _accent_chunks:
-		n += (_accent_chunks[key][0] as Array).size()
+	for key in _grass_chunks:
+		for f in (_grass_chunks[key][2] as PackedByteArray):
+			n += f
 	return n
 var furniture: CourseFurniture
 
@@ -558,7 +558,7 @@ func _build_grass() -> void:
 	_accent_mesh = Botany.plant("BentFescue")
 	var arng := RandomNumberGenerator.new()
 	arng.seed = layout.rng.seed + 78
-	var accents := {}
+	grass_mat.set_shader_parameter("accent_near", ACCENT_NEAR)
 	var z := b.position.y
 	while z < b.end.y and count < max_count:
 		var x := b.position.x
@@ -581,19 +581,16 @@ func _build_grass() -> void:
 				continue
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.0, rng.randf_range(0.75, 1.35), 1.0) * rng.randf_range(0.8, 1.2))
 			var key := Vector2i(floori(px / CHUNK), floori(pz / CHUNK))
-			var into := chunks
-			if _accent_mesh and arng.randf() < ACCENT_SHARE:
-				into = accents
-				key = Vector2i(floori(px / ACCENT_CELL), floori(pz / ACCENT_CELL))
-			if not into.has(key):
-				into[key] = [[], PackedFloat32Array()]
-			into[key][0].append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
+			if not chunks.has(key):
+				chunks[key] = [[], PackedFloat32Array(), PackedByteArray()]
+			chunks[key][0].append(Transform3D(basis, Vector3(px, y - 0.02, pz)))
 			# Tint follows the same patch noise, so colour comes in clumps
 			# rather than as random speckle.
-			into[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
+			chunks[key][1].append(lerpf(0.84, 1.1, f) * rng.randf_range(0.94, 1.06))
+			chunks[key][2].append(1 if _accent_mesh and arng.randf() < ACCENT_SHARE else 0)
 			count += 1
 		z += spacing
-	if chunks.is_empty() and accents.is_empty():
+	if chunks.is_empty():
 		return
 	var clump := _grass_clump()
 	var view_end: float = [90.0, 150.0, 210.0][q]
@@ -607,25 +604,6 @@ func _build_grass() -> void:
 	for key in chunks:
 		_grass_chunks[key] = chunks[key]
 		_add_grass_chunk(key)
-	for key in accents:
-		_accent_chunks[key] = accents[key]
-		_add_accent_chunk(key)
-
-
-## The model near the camera, the simple clump in the same spots further out.
-func _add_accent_chunk(key: Vector2i) -> void:
-	var xforms: Array = _accent_chunks[key][0]
-	var tints: PackedFloat32Array = _accent_chunks[key][1]
-	if xforms.is_empty():
-		return
-	# The model's vertex colour is 0.9 grey; lift the tint to match the clump.
-	var lifted := PackedFloat32Array()
-	for t in tints:
-		lifted.append(t / 0.9)
-	_accent_nodes[key] = [
-		_grass_chunk(_accent_mesh, xforms, lifted, 1, 0.0, ACCENT_NEAR, 3.0),
-		_grass_chunk(_grass_clump_mesh, xforms, tints, 1, ACCENT_NEAR, _grass_view.y, 25.0, 3.0),
-	]
 
 
 func _add_grass_chunk(key: Vector2i) -> void:
@@ -633,12 +611,38 @@ func _add_grass_chunk(key: Vector2i) -> void:
 	var tints: PackedFloat32Array = _grass_chunks[key][1]
 	if xforms.is_empty():
 		return
+	var flags: PackedByteArray = _grass_chunks[key][2]
+	# Lakeside integration: the clumps that swap for BentFescue go in a
+	# batch of their own with the swap marker; the rest stay as before.
+	# (Marking every batch cost about a fifth of the frame on the laptop
+	# renderer.)
+	var px: Array = []
+	var pt := PackedFloat32Array()
+	var sx: Array = []
+	var st := PackedFloat32Array()
+	var mt := PackedFloat32Array()
+	for i in xforms.size():
+		if i < flags.size() and flags[i] == 1:
+			sx.append(xforms[i])
+			st.append(tints[i])
+			mt.append(tints[i] / 0.9)     # the model's vertex colour is 0.9 grey
+		else:
+			px.append(xforms[i])
+			pt.append(tints[i])
 	var nodes: Array = []
-	if Perf.laptop:
-		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 1, 0.0, _grass_view.x, 0.0))
-		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 3, _grass_view.x, _grass_view.y, 25.0))
-	else:
-		nodes.append(_grass_chunk(_grass_clump_mesh, xforms, tints, 1, 0.0, _grass_view.y, 25.0))
+	if not px.is_empty():
+		if Perf.laptop:
+			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.x, 0.0))
+			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 3, _grass_view.x, _grass_view.y, 25.0))
+		else:
+			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.y, 25.0))
+	if not sx.is_empty():
+		nodes.append(_grass_chunk(_grass_clump_mesh, sx, st, 1, 0.0, _grass_view.y, 25.0, 0.0, 1))
+		# The models only while the chunk is near; the shader hides each one
+		# beyond ACCENT_NEAR anyway.
+		var m := _grass_chunk(_accent_mesh, sx, mt, 1, 0.0, ACCENT_NEAR + 32.0, 0.0, 0.0, 2)
+		m.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		nodes.append(m)
 	_grass_nodes[key] = nodes
 
 
@@ -648,7 +652,6 @@ func clear_grass_along(line: PackedVector2Array, half_w: float) -> void:
 	if line.size() < 2:
 		return
 	grass_cleared = _clear_cells(_grass_chunks, _grass_nodes, 40.0, line, half_w, _add_grass_chunk)
-	grass_cleared += _clear_cells(_accent_chunks, _accent_nodes, ACCENT_CELL, line, half_w, _add_accent_chunk)
 
 
 ## Removes the clumps within half_w of the line from one set of cells and
@@ -667,20 +670,23 @@ func _clear_cells(cells: Dictionary, nodes: Dictionary, CHUNK: float, line: Pack
 	for key in hit:
 		var xforms: Array = cells[key][0]
 		var tints: PackedFloat32Array = cells[key][1]
+		var flags: PackedByteArray = cells[key][2]
 		var keep_x: Array = []
 		var keep_t := PackedFloat32Array()
+		var keep_f := PackedByteArray()
 		for i in xforms.size():
 			var o: Vector3 = (xforms[i] as Transform3D).origin
 			if _dist_to_line(Vector2(o.x, o.z), line) > half_w:
 				keep_x.append(xforms[i])
 				keep_t.append(tints[i])
+				keep_f.append(flags[i])
 		if keep_x.size() == xforms.size():
 			continue
 		removed += xforms.size() - keep_x.size()
 		for n in nodes.get(key, []):
 			(n as Node).queue_free()
 		nodes.erase(key)
-		cells[key] = [keep_x, keep_t]
+		cells[key] = [keep_x, keep_t, keep_f]
 		rebuild.call(key)
 	return removed
 
@@ -698,11 +704,15 @@ static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
 
 ## One chunk of grass, keeping every `every`-th clump, drawn between the
 ## given distances from the camera.
-func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float, begin_margin := 0.0) -> MultiMeshInstance3D:
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float, begin_margin := 0.0, mark := 0) -> MultiMeshInstance3D:
 	var n := ceili(float(xforms.size()) / every)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
+	# Lakeside integration: custom data marks the BentFescue swap (see
+	# ACCENT_NEAR), only on the swap batches.
+	var marks := mark > 0
+	mm.use_custom_data = marks
 	mm.mesh = clump
 	mm.instance_count = n
 	for j in n:
@@ -710,6 +720,8 @@ func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: 
 		mm.set_instance_transform(j, xforms[i])
 		var t := tints[i]
 		mm.set_instance_color(j, Color(t, t, t * 0.95))
+		if marks:
+			mm.set_instance_custom_data(j, Color(float(mark), 0.0, 0.0, 0.0))
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = grass_mat

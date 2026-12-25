@@ -19,6 +19,7 @@ varying float gust;
 varying float tuft;
 varying float blade_seed;
 varying float plume;
+uniform float accent_near = 12.0;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -73,6 +74,16 @@ void vertex() {
 	VERTEX.xz *= mix(0.3, 1.0, keep);
 	VERTEX.y = VERTEX.y * mix(0.52, 0.81, smoothstep(0.36, 0.70, VERTEX.y)) * keep - (1.0 - keep) * 0.25;
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8));
+	// Claude (lakeside integration): Astra's BentFescue / FieldDaisy swap in
+	// for some procedural plants close to the camera, per plant. The
+	// instance's custom data says which side it is: 1 = procedural stand-in
+	// (hidden inside accent_near), 2 = the model (hidden beyond it).
+	// Batches without custom data read 0 and are untouched.
+	if (INSTANCE_CUSTOM.r > 0.5) {
+		float ad = length(MODEL_MATRIX[3].xyz - CAMERA_POSITION_WORLD);
+		float far_side = smoothstep(accent_near - 1.5, accent_near, ad);
+		VERTEX *= INSTANCE_CUSTOM.r > 1.5 ? 1.0 - far_side : far_side;
+	}
 }
 
 void fragment() {

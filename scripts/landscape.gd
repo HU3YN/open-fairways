@@ -71,32 +71,48 @@ func _open_ground(p: Vector2, fair_gap: float) -> bool:
 	return terrain.normal(p.x, p.y).y > 0.8
 
 
-func _add_chunked(chunks: Dictionary, mesh: Mesh, mat: Material, view_end: float, shadows: bool) -> void:
+func _add_chunked(chunks: Dictionary, mesh: Mesh, mat: Material, view_end: float, shadows: bool, fade := true) -> void:
 	for key in chunks:
-		var list: Array = chunks[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = mesh
-		mm.instance_count = list.size()
-		for i in list.size():
-			mm.set_instance_transform(i, list[i][0])
-			mm.set_instance_color(i, list[i][1])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = view_end
-		mmi.visibility_range_end_margin = 20.0
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		add_child(mmi)
+		# Lakeside integration: plants marked for the FieldDaisy swap (see
+		# DAISY_NEAR) go in a batch of their own with custom data; the rest
+		# stay unmarked (marking every batch costs the laptop renderer).
+		var groups := {}
+		for e in chunks[key]:
+			var mk: int = int(e[2]) if e.size() > 2 else 0
+			if not groups.has(mk):
+				groups[mk] = []
+			groups[mk].append(e)
+		for mk in groups:
+			_add_batch(groups[mk], mk, mesh, mat, view_end, shadows, fade)
 
 
-static func _put(chunks: Dictionary, p: Vector3, xf: Transform3D, col: Color) -> void:
+func _add_batch(list: Array, mark: int, mesh: Mesh, mat: Material, view_end: float, shadows: bool, fade: bool) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = mark > 0
+	mm.mesh = mesh
+	mm.instance_count = list.size()
+	for i in list.size():
+		mm.set_instance_transform(i, list[i][0])
+		mm.set_instance_color(i, list[i][1])
+		if mark > 0:
+			mm.set_instance_custom_data(i, Color(float(mark), 0.0, 0.0, 0.0))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = view_end
+	mmi.visibility_range_end_margin = 20.0 if fade else 0.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if fade else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(mmi)
+
+
+static func _put(chunks: Dictionary, p: Vector3, xf: Transform3D, col: Color, mark := 0) -> void:
 	var key := Vector2i(floori(p.x / CHUNK), floori(p.z / CHUNK))
 	if not chunks.has(key):
 		chunks[key] = []
-	chunks[key].append([xf, col])
+	chunks[key].append([xf, col, mark])
 
 
 # ---------------------------------------------------------------------------
@@ -130,11 +146,13 @@ func _build_fescue_and_flowers() -> void:
 	var fes_chunks := {}
 	# Claude (lakeside integration): Astra's FieldDaisy model stands in for
 	# about half the white flower drifts on the parkland and links courses
-	# close to the camera (small cells, swap at DAISY_NEAR); further out the
-	# same spots draw the simple flower clump. See ART_NOTES "Vegetation
-	# integration".
+	# within DAISY_NEAR of the camera; further out the same spot draws the
+	# simple flower clump. The swap is per plant in the flower shader
+	# (instance custom data: 1 stand-in, 2 model). See ART_NOTES
+	# "Vegetation integration".
 	var daisy: Mesh = Botany.plant("FieldDaisy") if kind != "desert" else null
-	var daisy_cells := {}
+	var daisy_chunks := {}
+	flower_mat.set_shader_parameter("accent_near", DAISY_NEAR)
 	var drng := RandomNumberGenerator.new()
 	drng.seed = layout.rng.seed + 912
 	var flo_chunks: Array = []
@@ -173,63 +191,32 @@ func _build_fescue_and_flowers() -> void:
 				var basis2 := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s2)
 				var t2 := rng.randf_range(0.9, 1.08)
 				var as_daisy := daisy != null and pi == 0 and drng.randf() < DAISY_SHARE
+				_put(flo_chunks[pi], pos, Transform3D(basis2, pos), Color(t2, t2, t2), 1 if as_daisy else 0)
 				if as_daisy:
-					_put_cell(daisy_cells, pos, Transform3D(basis2, pos), Color(t2, t2, t2))
-				else:
-					_put(flo_chunks[pi], pos, Transform3D(basis2, pos), Color(t2, t2, t2))
+					_put(daisy_chunks, pos, Transform3D(basis2, pos), Color(t2, t2, t2), 2)
 				# Flowers spread in little drifts of the same kind.
 				for k in 2:
 					var q := p + Vector2(rng.randf_range(-0.9, 0.9), rng.randf_range(-0.9, 0.9))
 					var qp := Vector3(q.x, terrain.height(q.x, q.y) - 0.03, q.y)
 					var qx := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), qp)
+					_put(flo_chunks[pi], qp, qx, Color(t2, t2, t2), 1 if as_daisy else 0)
 					if as_daisy:
-						_put_cell(daisy_cells, qp, qx, Color(t2, t2, t2))
-					else:
-						_put(flo_chunks[pi], qp, qx, Color(t2, t2, t2))
+						_put(daisy_chunks, qp, qx, Color(t2, t2, t2), 2)
 		z += step
 	_add_chunked(fes_chunks, _fescue_mesh(), fescue_mat, [110.0, 170.0, 240.0][quality], false)
 	for i in palette.size():
 		_add_chunked(flo_chunks[i], flower_meshes[i], flower_mat, [70.0, 110.0, 150.0][quality], false)
 	daisy_count = 0
-	for key in daisy_cells:
-		var list: Array = daisy_cells[key]
-		daisy_count += list.size()
-		_add_mm(list, daisy, flower_mat, 0.0, DAISY_NEAR, 0.0, 3.0)
-		_add_mm(list, flower_meshes[0], flower_mat, DAISY_NEAR, [70.0, 110.0, 150.0][quality], 3.0, 20.0)
+	for key in daisy_chunks:
+		daisy_count += (daisy_chunks[key] as Array).size()
+	# The models only while their chunk is near; the shader hides each one
+	# beyond DAISY_NEAR anyway.
+	_add_chunked(daisy_chunks, daisy, flower_mat, DAISY_NEAR + 32.0, false, false)
 
 
-const DAISY_CELL := 8.0
 const DAISY_NEAR := 16.0
 const DAISY_SHARE := 0.5
 var daisy_count := 0
-
-
-static func _put_cell(cells: Dictionary, p: Vector3, xf: Transform3D, col: Color) -> void:
-	var key := Vector2i(floori(p.x / DAISY_CELL), floori(p.z / DAISY_CELL))
-	if not cells.has(key):
-		cells[key] = []
-	cells[key].append([xf, col])
-
-
-func _add_mm(list: Array, mesh: Mesh, mat: Material, from: float, to: float, begin_margin: float, end_margin: float) -> void:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = mesh
-	mm.instance_count = list.size()
-	for i in list.size():
-		mm.set_instance_transform(i, list[i][0])
-		mm.set_instance_color(i, list[i][1])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = mat
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_begin = from
-	mmi.visibility_range_begin_margin = begin_margin
-	mmi.visibility_range_end = to
-	mmi.visibility_range_end_margin = end_margin
-	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	add_child(mmi)
 
 
 ## Petal colours per course: coastal sea pinks and daisies, parkland
