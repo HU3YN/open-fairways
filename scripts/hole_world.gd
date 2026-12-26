@@ -493,6 +493,50 @@ func _hash_add(p: Vector2, r: float, id: int) -> void:
 			hash_cells[k].append(id)
 
 
+## Round 77: p moved the shortest way out of any trunk or crown it is in
+## (`margin` beyond the surface). A way out that would end under the ground
+## (less than `ground_min` above it) goes over the top of the crown instead.
+## Only for the camera's last safety check, so it is rarely more than one
+## hash lookup.
+func tree_push_out(p: Vector3, margin: float, ground_min: float) -> Vector3:
+	for it in 4:
+		var hit := false
+		var k := Vector2i(int(floor(p.x / HASH)), int(floor(p.z / HASH)))
+		if not hash_cells.has(k):
+			return p
+		for id in hash_cells[k]:
+			if id < 0:
+				var t := trunks[-id - 1]
+				if p.y < trunk_tops[-id - 1] and p.y > t.y - 0.5:
+					var d := Vector2(p.x - t.x, p.z - t.z)
+					if d.length() < t.w + 0.02:
+						var n := d.normalized() if d.length() > 0.001 else Vector2(1, 0)
+						p.x = t.x + n.x * (t.w + margin)
+						p.z = t.z + n.y * (t.w + margin)
+						hit = true
+						break
+			else:
+				var c := crowns[id]
+				var d := Vector3(p.x - c.x, p.y - c.y, p.z - c.z)
+				if d.length_squared() < c.w * c.w:
+					var n := d.normalized() if d.length() > 0.001 else Vector3.UP
+					var q := Vector3(c.x, c.y, c.z) + n * (c.w + margin)
+					if terrain and q.y < terrain.height(q.x, q.z) + ground_min:
+						var r2 := Vector2(d.x, d.z).length_squared()
+						q = Vector3(p.x, c.y + sqrt(maxf((c.w + margin) * (c.w + margin) - r2, 0.0)), p.z)
+					p = q
+					hit = true
+					break
+		if not hit:
+			return p
+	# Several crowns in a cluster: go up until clear of them all.
+	for k in 20:
+		if tree_hit(p).is_empty():
+			break
+		p.y += 0.5
+	return p
+
+
 ## Returns {} if nothing is hit, otherwise {"kind": "leaves"|"wood", "normal": Vector3}.
 func tree_hit(p: Vector3) -> Dictionary:
 	var k := Vector2i(int(floor(p.x / HASH)), int(floor(p.z / HASH)))

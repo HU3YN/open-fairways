@@ -1173,6 +1173,24 @@ func player_cart(xf: Transform3D) -> Vehicle:
 	return v
 
 
+## Round 77: would a camera at p be inside the clubhouse or (with `carts`)
+## a cart other than the player's? (Keeps the Free roam cart camera out.)
+func cam_blocked(p: Vector3, carts := true) -> bool:
+	if _club_root:
+		var lp := _club_root.transform.affine_inverse() * p
+		if lp.y < 9.0 and CLUB_FOOT.grow(0.4).has_point(Vector2(lp.x, lp.z)):
+			return true
+	if not carts:
+		return false
+	for v: Vehicle in _vehicles:
+		if v == _player_cart:
+			continue
+		var o := v.xf.origin
+		if p.y < o.y + 2.0 and p.y > o.y - 0.3 and Vector2(o.x - p.x, o.z - p.z).length_squared() < 1.2 * 1.2:
+			return true
+	return false
+
+
 ## Round 66: is anything of the course's life in the way of the player's
 ## cart at p? The clubhouse, a parked or moving cart, or a person on foot.
 func cart_blocked(p: Vector2, skip: Vehicle) -> String:
