@@ -803,11 +803,19 @@ func _disc(c: Vector2, r: float, fringe: float, col: Color, fcol: Color, lift: f
 func _tee_box(parent: Node3D, c: Vector2, half: Vector2, along: Vector2, col: Color) -> float:
 	var r := Vector2(-along.y, along.x)
 	var sum := 0.0
+	var high := -INF
 	for i in 5:
 		for j in 5:
 			var q := c + r * half.x * (i / 2.0 - 1.0) * 1.2 + along * half.y * (j / 2.0 - 1.0) * 1.2
 			sum += _gy(q.x, q.y)
-	var top := sum / 25.0 + 0.25
+			var qt := c + r * half.x * (i / 2.0 - 1.0) + along * half.y * (j / 2.0 - 1.0)
+			high = maxf(high, _gy(qt.x, qt.y))
+	# Round 69: on a slope the average sat under the ground at the high end,
+	# so the top (and a tee marker on it) sank into the hill there. Raise
+	# it to clear the ground under it, but by no more than 0.35 m (a steep
+	# site stays cut into the hill; markers and people there stand on the
+	# ground, see _on_box).
+	var top := clampf(high + 0.08, sum / 25.0 + 0.25, sum / 25.0 + 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var corners := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
@@ -851,8 +859,13 @@ func _stand_y(p: Vector2) -> float:
 		var along: Vector2 = b[2]
 		var half: Vector2 = b[1]
 		if absf(d.dot(along)) <= half.y + 0.2 and absf(d.dot(Vector2(-along.y, along.x))) <= half.x + 0.2:
-			return b[3]
+			return _on_box(p, b[3])
 	return _gy(p.x, p.y)
+
+
+## Round 69: a tee box's top, or the ground where the hill rises through it.
+func _on_box(p: Vector2, top: float) -> float:
+	return maxf(top, _gy(p.x, p.y))
 
 
 func _path_col() -> Color:
@@ -1040,7 +1053,7 @@ func _build_neighbour_hole() -> void:
 	for sd in [-1.0, 1.0]:
 		var m := Props.tee_marker(Color(0.93, 0.93, 0.9))
 		var mp: Vector2 = tee + Vector2(-tee_dir.y, tee_dir.x) * sd * 3.0 + tee_dir * 2.0
-		m.position = Vector3(mp.x, ttop, mp.y)
+		m.position = Vector3(mp.x, _on_box(mp, ttop), mp.y)
 		add_child(m)
 	# Flag on the green.
 	var pin := green + end_dir * rng.randf_range(-3.0, 4.0) + gr * rng.randf_range(-3.0, 3.0)
@@ -1282,7 +1295,7 @@ func _build_next_tee() -> void:
 	for sd in [-1.0, 1.0]:
 		var m := Props.tee_marker(theme.get("flag", Color.WHITE))
 		var mp: Vector2 = best + Vector2(-shot.y, shot.x) * sd * 2.6 + shot * 1.5
-		m.position = Vector3(mp.x, ttop, mp.y)
+		m.position = Vector3(mp.x, _on_box(mp, ttop), mp.y)
 		_near_root.add_child(m)
 	_take(best, 9.0)
 	var g := Group.new()
