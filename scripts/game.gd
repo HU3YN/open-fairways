@@ -17,7 +17,7 @@ extends Node3D
 
 signal exit_to_menu
 
-enum S { LOADING, FLYOVER, AIM, BACKSWING, RETURN, SWING, FLIGHT, RESULT, HOLE_DONE, ROUND_DONE, REPLAY }
+enum S { LOADING, FLYOVER, AIM, BACKSWING, RETURN, SWING, FLIGHT, RESULT, HOLE_DONE, ROUND_DONE, REPLAY, DRIVE }
 
 const MAX_STROKES := 10
 const FILL_TIME := 1.65     # seconds for the power marker to climb the whole bar (round 8: slower)
@@ -31,6 +31,7 @@ var scores: Array = []        # strokes per hole (null until played)
 var quality := 1
 var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
 var autoplay := false         # the game swings by itself (used for testing)
+var roam := false             # round 66: Free roam (drive a cart, play any hole)
 var hold_aim := false         # with autoplay: stay at the first aim (frame-time tests)
 const DIP_OUT := 0.28     # seconds to dip to dark between shots
 const DIP_IN := 0.45      # seconds to fade back in
@@ -259,7 +260,8 @@ func _ready() -> void:
 		(hud.pause_box.get_child(3) as Button).visible = false
 		(hud.pause_box.get_child(4) as Button).visible = true
 		(hud.pause_box.get_child(4) as Button).text = "RESTART CHALLENGE"
-	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice:
+	# (Round 81: not in Free roam, which is for one player with nothing scored.)
+	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice and not roam:
 		party_size = load_players() + 1
 	if match_level >= 0 or party_size > 1:
 		save_progress = false
@@ -268,9 +270,13 @@ func _ready() -> void:
 	swing_level = 1 if autoplay else load_swing_level()
 	rumble_on = load_rumble()
 	hud.set_rumble_label(rumble_on)
+	# Round 67: cart rides between shots (Settings, saved): free play and
+	# match play for one player; the computer player walks unless a test asks.
+	rides = (not autoplay or OS.has_environment("RIDES")) and load_rides() and champ == null and not practice and not roam and party_size <= 1
+	hud.set_rides_label(load_rides())
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	tee_level = 0 if autoplay or champ != null else load_tee_level()
-	stableford = not autoplay and champ == null and match_level < 0 and not practice and party_size <= 1 and load_scoring() == 1
+	stableford = not autoplay and champ == null and match_level < 0 and not practice and not roam and party_size <= 1 and load_scoring() == 1
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -386,6 +392,13 @@ func load_hole() -> void:
 	await get_tree().process_frame
 	_free_crowd()
 	_clear_podium()
+	# Round 81: a cart from the last load (a restart mid-ride, or rides
+	# switched off since) goes with its world: no leftover cart, ride or
+	# motor sound on the new load. Rides and Free roam spawn a fresh one.
+	_riding = false
+	cart = null
+	cart_v = null
+	sfx.cart_stop()
 	if world:
 		world.queue_free()
 		world = null
@@ -416,6 +429,10 @@ func load_hole() -> void:
 	world.add_child(life)
 	life.setup(world, quality, sfx)
 	_life = life
+	# Round 77: the camera's lens depends on the distance to the pin, and in
+	# Free roam the cart camera stays out of the clubhouse and parked carts.
+	cam.pin2 = layout.pin
+	cam.solid = life.cam_blocked
 	_crowd_prepped = false
 	strokes = 0
 	var t := layout.tee_pos
@@ -441,9 +458,38 @@ func load_hole() -> void:
 	hud.dip.modulate.a = 0.0
 	hud.dip.visible = false
 	await _warm_up()
+	_bake_ground_ao()
 	hud.hide_loading()
 	hud.show_play(true)
-	_start_flyover()
+	if roam:
+		_roam_start_hole()
+	else:
+		if rides:
+			_spawn_cart()
+			_park_cart_by_ball()
+		_start_flyover()
+
+
+## Round 75: soft contact shade where people, carts, props and trunks meet
+## the ground, on the settings without SSAO (see ground_ao.gd). Built after
+## the warm-up, when the furniture (which waits a frame) is in place.
+var ground_ao: GroundAO = null
+
+
+func _bake_ground_ao() -> void:
+	if world == null:
+		return
+	ground_ao = GroundAO.new()
+	ground_ao.name = "GroundAO"
+	ground_ao.process_mode = Node.PROCESS_MODE_ALWAYS
+	world.add_child(ground_ao)
+	ground_ao.bake(self, world, _life, gallery, not (env and env.env and env.env.ssao_enabled))
+
+
+## Repaints the standing gallery's shade after it hides people round the golfer.
+func _ground_ao_crowd() -> void:
+	if ground_ao and is_instance_valid(ground_ao):
+		ground_ao.refresh_crowd()
 
 
 ## Round 11: the laptop renderer (OpenGL) prepares each shader the first time
@@ -617,7 +663,20 @@ var _stance_wet := false
 
 func _place_golfer() -> void:
 	golfer.set_club(club)
+	var xf := _stance_xf()
+	# Round 71: walking up to this ball: end in the new stance instead.
+	if golfer.walking():
+		if golfer.walk_ball.distance_to(ball_pos) < 0.05:
+			golfer.walk_retarget(xf)
+			return
+		golfer.finish_walk()
 	golfer.address()
+	golfer.global_transform = xf
+	golfer.visible = true
+
+
+## The address stance for the ball, aim and club (sets _stance_wet).
+func _stance_xf() -> Transform3D:
 	var target3 := Vector3(aim_dir.x, 0, aim_dir.y)
 	var r := HoleLayout.right_of(aim_dir)
 	var facing := Vector3(r.x, 0, r.y)
@@ -633,8 +692,7 @@ func _place_golfer() -> void:
 	p.y = lerpf(p.y, ball_pos.y - BallPhysics.RADIUS, 0.5)
 	if _stance_wet:
 		p.y = clampf(p.y, wl - STANCE_WET_DEPTH, wl - 0.03)   # in the water, never on top of it
-	golfer.global_transform = Transform3D(Basis(target3, Vector3.UP, facing), p)
-	golfer.visible = true
+	return Transform3D(Basis(target3, Vector3.UP, facing), p)
 
 
 func _update_club_hud() -> void:
@@ -695,23 +753,36 @@ func _process(dt: float) -> void:
 			_flight_update(dt)
 		S.REPLAY:
 			_replay_update(dt)
+		S.DRIVE:
+			_drive_update(dt)
 		S.RESULT:
 			result_wait -= dt
 			vis.fade_tracer(dt)
-			if not _dipping and result_wait <= DIP_OUT and _next_shot_needs_cut():
+			if not roam and not _dipping and result_wait <= DIP_OUT and _next_shot_needs_cut() and not (rides and cart != null and _ride_wanted()):
 				_dipping = true
 				hud.dip_to(1.0, DIP_OUT)
 			if result_wait <= 0.0:
-				_after_result()
+				if roam:
+					_roam_after_shot()
+				elif rides and cart != null and _ride_wanted():
+					_start_ride()
+				else:
+					_after_result()
 		S.HOLE_DONE:
 			if not autoplay and Input.is_action_just_pressed("replay") and _replay_ready():
 				_start_replay()
 			elif state_t > HOLE_DONE_WAIT or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
-				_next_hole()
+				if roam:
+					_roam_hole_over()
+				else:
+					_next_hole()
 		S.ROUND_DONE:
 			if autoplay and waiting_next_round and state_t > 2.0:
 				_on_menu("next_round")
 	_update_people_still()
+	# Round 79: the golfer's eyes follow his ball while it is in the air or rolling.
+	if state == S.FLIGHT and (golfer.phase == Golfer.Phase.FINISH or golfer.phase == Golfer.Phase.FOLLOW):
+		golfer.watch(ball.pos)
 	if champ and state != S.ROUND_DONE:
 		# The crowd and the caddy watch the ball in flight, the golfer otherwise.
 		var focus := ball.pos if state == S.FLIGHT else golfer.global_position
@@ -854,8 +925,11 @@ func _aim_update(dt: float) -> void:
 	if preview_dirty and preview_t <= 0.0:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
-		_start_backswing()
-	if autoplay and not hold_aim and not _conceding and not cam.gliding() and state_t > (2.0 if human_pace else 0.6):
+		if golfer.walking():
+			golfer.finish_walk()   # round 71: never swing before he is in his stance
+		else:
+			_start_backswing()
+	if autoplay and not hold_aim and not _conceding and not cam.gliding() and not golfer.walking() and state_t > (2.0 if human_pace else 0.6):
 		_auto_shot()
 
 
@@ -1147,6 +1221,10 @@ func _on_impact() -> void:
 	_rec_fly = PackedByteArray([1])
 	_rec_t = 0.0
 	_play_hit_sound()
+	# Round 79: the golfer feels the strike: holds a pure one, lets go of a mishit.
+	var zone: float = Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
+	var acc_a := absf(accuracy)
+	golfer.set_strike(1.0 - smoothstep(0.3 * zone, zone, acc_a) - smoothstep(1.2 * zone, 3.0 * zone, acc_a))
 	if club != Clubs.PUTTER:
 		cam.impact_kick(locked_power * (1.0 if _in_zone() else 0.6))
 	if _in_zone() and club != Clubs.PUTTER:
@@ -1168,19 +1246,52 @@ func _on_impact() -> void:
 	last_bounce_sound = 0.0
 
 
+## Round 72: the strike by club, lie and contact. The driver off a tee
+## cracks and pings, a fairway wood is the same crack with less ping, an
+## iron is a tight click and a compressed knock, a wedge lighter still, the
+## putter a soft tock. Off the grass an iron or wedge takes a divot you hear
+## just after the ball; from the rough the club rips through long grass and
+## the strike is muffled. A strike outside the swing meter's zone is a
+## mishit: early (above the line) catches it thin, a clack and a sting up
+## the shaft; late (below it, or no click at all) hits the ground first, a
+## heavy thump. The cleaner the strike, the less of either you hear.
 func _play_hit_sound() -> void:
 	var c := Clubs.get_club(club)
+	var kind: String = c["kind"]
 	var vol := lerpf(-12.0, 0.0, locked_power)
-	if c["kind"] == "putter":
-		_esfx("hit_putt", lerpf(-14.0, -4.0, locked_power))
-	elif lie == HoleLayout.Surf.SAND:
-		_esfx("hit_sand", vol)
-	elif c["kind"] == "wood":
-		_esfx("hit_driver", vol, randf_range(0.97, 1.03))
-	elif c["kind"] == "wedge":
-		_esfx("hit_wedge", vol, randf_range(0.97, 1.03))
-	else:
-		_esfx("hit_iron", vol, randf_range(0.97, 1.03))
+	var jitter := randf_range(0.98, 1.02)
+	if kind == "putter":
+		_esfx("strike_putt", lerpf(-15.0, -5.0, locked_power), jitter)
+		return
+	var zone: float = Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
+	var off := clampf((absf(accuracy) - zone) / 0.2, 0.0, 1.0)
+	var rough := lie == HoleLayout.Surf.ROUGH or lie == HoleLayout.Surf.OOB
+	var main_vol := vol - 5.0 * off - (3.0 if rough else 0.0)
+	if lie == HoleLayout.Surf.SAND:
+		_esfx("strike_sand", vol)
+		return
+	match kind:
+		"wood":
+			_esfx("strike_driver" if club == 0 and lie == HoleLayout.Surf.TEE else "strike_wood", main_vol, jitter)
+		"wedge":
+			_esfx("strike_wedge", main_vol, jitter)
+		_:
+			# Longer irons a touch deeper, shorter ones a touch brighter.
+			_esfx("strike_iron", main_vol, jitter * lerpf(0.96, 1.03, clampf((club - 3) / 5.0, 0.0, 1.0)))
+	if off > 0.05:
+		# (The heavy thump is long and low, so it sits further down to match.)
+		_esfx("strike_thin" if accuracy > 0.0 else "strike_heavy", vol + linear_to_db(off) - (3.0 if accuracy > 0.0 else 9.0), jitter)
+	if rough:
+		_esfx("turf_rough", vol - 3.0, randf_range(0.95, 1.05))
+	elif lie == HoleLayout.Surf.WASTE:
+		_esfx("land_bunker", vol - 8.0)
+	elif kind != "wood" or lie != HoleLayout.Surf.TEE:
+		# A divot: full off the fairway for irons and wedges, a brush for a
+		# wood off the deck, a little nick of turf off a tee peg.
+		var turf := -5.0 if kind != "wood" else -12.0
+		if lie == HoleLayout.Surf.TEE:
+			turf = -14.0
+		_esfx("turf_fairway", vol + turf, randf_range(0.95, 1.05))
 
 
 ## Round 26: plays a shot sound and keeps it for the replay.
@@ -1294,16 +1405,26 @@ func _handle_events() -> void:
 					last_bounce_sound = state_t
 					var s: int = e["surface"]
 					var v := clampf(-24.0 + sp * 1.2, -24.0, -4.0)
+					# Round 72: each surface its own landing, a little different each bounce.
+					var pj := randf_range(0.94, 1.06)
 					if s == HoleLayout.Surf.SAND:
-						_esfx("land_sand", v)
+						_esfx("land_bunker", v, pj)
 					elif s == HoleLayout.Surf.WASTE:
-						_esfx("land_hard", v + 2.0)
+						_esfx("land_hard", v + 2.0, pj)
 					elif s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
-						_esfx("land_green", v)
+						_esfx("land_green", v, pj)
+					elif _on_paving(e["pos"]):
+						_esfx("land_path", v + 6.0, pj)
+					elif s == HoleLayout.Surf.ROUGH or s == HoleLayout.Surf.OOB:
+						_esfx("land_rough", v - 2.0, pj)
 					else:
-						_esfx("land_grass", v)
+						_esfx("land_fairway", v, pj)
 			"tree":
-				_esfx("tree_hit" if e.get("wood", false) else "leaves", -6)
+				# Round 72: a trunk knocks, thin branches crack and shed leaves.
+				if e.get("wood", false):
+					_esfx("tree_hit" if randf() < 0.5 else "tree_branch", -6, randf_range(0.92, 1.08))
+				else:
+					_esfx("leaves", -6, randf_range(0.9, 1.1))
 				if e.get("wood", false):
 					_rumble(0.3, 0.45, 0.1)
 			"water":
@@ -1330,7 +1451,18 @@ func _handle_events() -> void:
 	ball.events.clear()
 
 
+## Round 72: is a point on the paved cart path (the hole's own or the
+## clubhouse ways)? Only asked when the ball bounces, so a plain scan is fine.
+func _on_paving(p: Vector3) -> bool:
+	if world == null or world.furniture == null:
+		return false
+	var lines: Array = [world.furniture.path_line]
+	lines.append_array(world.furniture.extra_paths)
+	return CartDrive.near_lines(Vector2(p.x, p.z), lines, 1.4)
+
+
 func _on_ball_stopped() -> void:
+	_walked_to = Vector3.INF
 	_track_shot()
 	if not _rec.is_empty():
 		_rec["holed"] = ball.state == BallPhysics.State.HOLED
@@ -1398,6 +1530,14 @@ func _on_ball_stopped() -> void:
 					if champ:
 						_say(booth.line("record_drive", {"ft": dy}))
 	_update_score_label()
+	# Round 79: in the water or out of bounds, the golfer's head drops; a
+	# putt that just slid by, his head tips back.
+	if (pending_result == "water" or pending_result == "oob") and golfer.phase == Golfer.Phase.FINISH:
+		golfer.react("bad")
+	elif pending_result == "stopped" and club == Clubs.PUTTER and golfer.phase == Golfer.Phase.FINISH:
+		var dpin := _dist_to_pin()
+		if min_pin_d < 0.11 or (dpin < 0.45 and shot_dist0 > 2.0):
+			golfer.react("near_miss")
 	if champ:
 		_react(_shot_reaction())
 		_say(_booth_line())
@@ -1433,6 +1573,7 @@ func _on_ball_stopped() -> void:
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
 	if autoplay and not human_pace:
 		result_wait = 0.4
+	_walk_early()
 
 
 ## Round 32: the swing setting (start menu, saved). Easy widens the sweet
@@ -2043,6 +2184,7 @@ func _replay_ready() -> bool:
 
 
 func _start_replay() -> void:
+	golfer.finish_walk()
 	_rp_back = state
 	_rp_t = -1.0
 	_set_state(S.REPLAY)
@@ -2181,6 +2323,10 @@ func _end_replay() -> void:
 		hud.set_focus(Hud.Focus.FULL, 0.0, true)
 		if champ or caddie_tips:
 			_caddy_later()
+		# Round 81: a replay watched while the rival was about to give the
+		# putt no longer loses it.
+		if match_level >= 0 and not match_over and not _conceding and lie == HoleLayout.Surf.GREEN and _dist_to_pin() <= CONCEDE_M:
+			_concede_later()
 	_block_input(0.3)
 	hud.dip_to(0.0, 0.35)
 
@@ -2215,6 +2361,8 @@ func _take_mulligan() -> void:
 	round_stats._cur = {}
 	ball_pos = m["pos"]
 	ball.plugged = bool(m["plugged"])
+	if rides and cart != null and not roam:
+		_park_cart_by_ball()     # round 81: the cart had driven on to the ball taken back
 	_new_shot()
 	lie = m["lie"]
 	lie_mod = m["lie_mod"]
@@ -2454,14 +2602,26 @@ func _after_result() -> void:
 	if _dipping:
 		# A drop or re-tee far away: the screen is dark, so cut and fade in.
 		_dipping = false
+		golfer.finish_walk()
 		cam.snap()
 		hud.dip_to(0.0, DIP_IN)
 	else:
 		# Round 13: ease round to the spot behind the golfer on one steady
 		# side, while he fades in at the ball, instead of a dip and a cut.
 		var dur := cam.glide_to_aim()
-		golfer.fade_in(dur * 0.45, dur * 0.1)
-		_block_input(maxf(0.2, dur - 0.25))
+		var blk := maxf(0.2, dur - 0.25)
+		# Round 71: he walks up to the ball and settles in as the camera
+		# arrives (the walk may have begun as the ball stopped).
+		if golfer.walking():
+			golfer.walk_deadline(dur - 0.3)
+			blk = maxf(blk, golfer.walk_time_left() + 0.05)
+		elif _walked_to.distance_to(ball_pos) < 0.05:
+			pass   # he already walked up (and Space skipped the rest)
+		elif _start_walk(dur - 0.3):
+			blk = maxf(blk, golfer.walk_time_left() + 0.05)
+		else:
+			golfer.fade_in(dur * 0.45, dur * 0.1)
+		_block_input(blk)
 	if match_level >= 0 and not match_over and lie == HoleLayout.Surf.GREEN and _dist_to_pin() <= CONCEDE_M:
 		_concede_later()
 
@@ -2484,7 +2644,9 @@ func _concede_wait() -> void:
 	var k := hole_k
 	var s := strokes
 	await get_tree().create_timer(0.7).timeout
-	if state != S.AIM or hole_k != k or strokes != s or paused:
+	while paused:     # round 81: pausing just then no longer loses the putt
+		await get_tree().process_frame
+	if state != S.AIM or hole_k != k or strokes != s:
 		return
 	hud.toast("%s gives you the putt" % rival_name.split(" ")[0], "%d ft  ·  that's good" % maxi(1, roundi(_dist_to_pin() * 3.281)), Hud.TEXT, 2.0)
 	_block_input(1.3)
@@ -2710,7 +2872,7 @@ var _ach_busy := false
 
 
 func _achieve(key: String) -> void:
-	if autoplay or practice and challenge < 0 or party_size > 1:
+	if autoplay or practice and challenge < 0 or party_size > 1 or roam:
 		return
 	if not Records.earn(key):
 		return
@@ -2761,7 +2923,7 @@ func _round_achievements() -> void:
 
 
 func _records_count() -> bool:
-	return not autoplay and not practice and party_size <= 1 and mulligans == 0 and swing_level != 0 and not (wind_level == 0 and champ == null)
+	return not autoplay and not roam and not practice and party_size <= 1 and mulligans == 0 and swing_level != 0 and not (wind_level == 0 and champ == null)
 
 
 func _career_value(key: String) -> int:
@@ -2943,7 +3105,13 @@ func _input(event: InputEvent) -> void:
 	if not event.is_action_pressed("swing"):
 		return
 	var now := Time.get_ticks_usec()
-	if paused or help_open or scorecard_open or now < _input_block_us:
+	if paused or help_open or scorecard_open:
+		return
+	# Round 71: Space while he walks up skips to his stance.
+	if golfer and golfer.walking() and (state == S.RESULT or state == S.AIM):
+		golfer.finish_walk()
+		return
+	if now < _input_block_us:
 		return
 	if event is InputEventMouseButton:
 		# Clicks on a button (menus, results) are not swings.
@@ -2989,6 +3157,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == S.LOADING or state == S.ROUND_DONE:
 		return
+	# Round 82: the Free roam course map takes the keys while it is open.
+	if _map and _map.visible:
+		if _map.handle(event):
+			get_viewport().set_input_as_handled()
+		return
+	if roam and state == S.DRIVE and not paused and not _riding and event.is_action_pressed("roam_map"):
+		get_viewport().set_input_as_handled()
+		if help_open:
+			_toggle_help(false)
+		_open_map()
+		return
 	if event.is_action_pressed("pause") or (paused and hud.settings_open and event.is_action_pressed("ui_cancel")):
 		if paused and hud.settings_open:
 			hud.show_settings(false)
@@ -3002,6 +3181,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if paused:
 		return
+	# Round 66: N (or Y on a pad, while driving) moves on to the next hole
+	# in Free roam, finished or not.
+	if roam and (state == S.DRIVE or state == S.AIM or state == S.HOLE_DONE):
+		var nk: bool = event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_N
+		if nk or (state == S.DRIVE and event.is_action_pressed("landing_view")):
+			get_viewport().set_input_as_handled()
+			_roam_next()
+			return
 	if event.is_action_pressed("help"):
 		_toggle_help(not help_open)
 	elif event.is_action_pressed("scorecard"):
@@ -3085,6 +3272,11 @@ func _on_menu(id: String) -> void:
 			if champ and recorded_k == hole_k:
 				hud.toast("Hole finished", "The field has played it too. Carry on to the next hole.", Hud.DIM, 2.6)
 				return
+			# Round 81: in match play a hole once decided stays decided
+			# (playing it again counted it twice in the match).
+			if match_level >= 0 and hole_k < rival_scores.size() and rival_scores[hole_k] != null:
+				hud.toast("Hole finished", "%s has played it too. Carry on to the next hole." % rival_name.split(" ")[0], Hud.DIM, 2.6)
+				return
 			scores[hole_k] = null
 			load_hole()
 		"restart_round", "restart_event":
@@ -3118,6 +3310,15 @@ func _on_menu(id: String) -> void:
 			hud.show_settings(true)
 		"settings_back":
 			hud.show_settings(false)
+		"rides":
+			var on := not load_rides()
+			save_rides(on)
+			hud.set_rides_label(on)
+			if champ == null and not practice and not roam and party_size <= 1 and not autoplay:
+				rides = on
+				if rides and cart == null and world != null and state != S.LOADING:
+					_spawn_cart()
+					_park_cart_by_ball()
 		"rumble":
 			rumble_on = not rumble_on
 			save_rumble(rumble_on)
@@ -3238,6 +3439,7 @@ func _crowd_prep() -> void:
 	var pin3 := _v3(layout.pin)
 	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
 		gallery.call("on_new_shot", ball_pos, spot, pin3)
+		_ground_ao_crowd()
 	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
 		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
 	club = keep_club
@@ -3260,10 +3462,12 @@ func _update_people_still() -> void:
 
 func _crowd_new_shot() -> void:
 	var pin3 := _v3(layout.pin)
+	var spot := golfer.walk_target.origin if golfer.walking() else golfer.global_position
 	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
-		gallery.call("on_new_shot", ball_pos, golfer.global_position, pin3)
+		gallery.call("on_new_shot", ball_pos, spot, pin3)
+		_ground_ao_crowd()
 	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
-		caddy3d.call("stand_by", golfer.global_position, Vector3(aim_dir.x, 0.0, aim_dir.y))
+		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
 
 
 func _react(kind: String) -> void:
@@ -4164,3 +4368,844 @@ func _caddy_putt(dist: float, from2: Vector2, right: Vector2, dy: float) -> Stri
 	if lie == HoleLayout.Surf.FRINGE:
 		tip = "From the fringe, give it a bit extra."
 	return "%d ft, %s, %s. %s" % [ft, slope, brk, tip]
+
+
+# ---------------------------------------------------------------------------
+# Round 66: Free roam. You drive a golf cart round the hole (CartDrive), pull
+# up at the tee or by your ball and press Space to play the shot, then drive
+# on. N goes to the next hole whenever you like. Nothing counts for records.
+# ---------------------------------------------------------------------------
+
+const ROAM_REACH := 14.0         # how close the cart has to be to play the ball
+var cart: CartDrive = null
+var cart_v = null                 # CourseLife.Vehicle drawn for the cart
+var _roam_done := false           # the current hole is finished
+var _roam_hint_t := 0.0
+var _roam_hint := ""
+var _auto_stuck := 0.0            # autoplay: time without getting closer
+var _auto_best := 1e9
+var _auto_back := 0.0
+
+
+func _roam_start_hole() -> void:
+	_roam_done = false
+	_spawn_cart()
+	var h: int = holes[hole_k]
+	hud.toast("Hole %d  ·  %s" % [h + 1, course["holes"][h]["n"]], "Par %d  ·  %d yards  ·  drive up to the tee to play" % [layout.par, _hole_yards], Hud.TEXT, 3.2)
+	_auto_drive = false
+	_auto_parked = false
+	_enter_drive()
+	cam.snap()
+	# Round 82: the cart path and your cart on the minimap.
+	hud.minimap.set_path(cart.path_line)
+	_minimap_cart()
+
+
+## The cart starts at the near end of the hole's cart path, by the tee,
+## pointing along it; a hole without a path gets it beside the tee.
+func _spawn_cart() -> void:
+	var line: PackedVector2Array = world.furniture.path_line if world.furniture else PackedVector2Array()
+	var at := layout.tee_pos + HoleLayout.right_of(layout.route_dir(0.0)) * 9.0
+	var face := layout.route_dir(0.0)
+	if line.size() >= 4:
+		at = line[0]
+		face = (line[3] - line[0]).normalized()
+	cart = CartDrive.new(world, at, face)
+	cart.path_line = line
+	cart.more_paths = world.furniture.extra_paths if world.furniture else []
+	cart.extra_block = func(q: Vector2) -> String: return _life.cart_blocked(q, cart_v) if _life and is_instance_valid(_life) else ""
+	cart_v = _life.player_cart(cart.xf()) if _life else null
+	_auto_best = 1e9
+	_auto_stuck = 0.0
+	_auto_back = 0.0
+
+
+func _enter_drive() -> void:
+	golfer.finish_walk()
+	_set_state(S.DRIVE)
+	_crowd_quiet(false)
+	if golfer.visible:
+		_cart_seat_sound()     # round 72: climbing in
+	golfer.visible = false
+	vis.hide_aim()
+	vis.tracer_alpha = 0.0
+	hud.set_focus(Hud.Focus.DRIVE)
+	cam.water_y = -1e6
+	var far := cam.global_position.distance_to(cart.pos3()) > 60.0
+	cam.start_drive(cart.xf(), cart.speed)
+	if far and state_t >= 0.0 and world != null:
+		# Back to a cart far from where the ball finished: cut, don't swoop.
+		cam.snap()
+		hud.dip.visible = true
+		hud.dip.modulate.a = 1.0
+		hud.dip_to(0.0, DIP_IN)
+	if cart_v and not cart_v.riders.is_empty():
+		cart_v.riders[0].hidden = false
+	_roam_hint = ""
+	_roam_hint_t = 0.0
+	_block_input(0.3)
+
+
+func _drive_update(dt: float) -> void:
+	var throttle := 0.0
+	var turn := 0.0
+	if _riding:
+		var r := _ride_pilot(dt)
+		throttle = r.x
+		turn = r.y
+	elif autoplay:
+		var r := _autopilot(dt)
+		throttle = r.x
+		turn = r.y
+	elif _map and _map.visible:
+		_auto_drive = false     # round 82: the cart rolls to a stop while you look at the map
+	else:
+		throttle = Input.get_action_strength("spin_up") + Input.get_action_strength("shape_fade") - Input.get_action_strength("spin_down") - Input.get_action_strength("shape_draw")
+		turn = Input.get_action_strength("aim_left") - Input.get_action_strength("aim_right")
+		# Round 82: hold G (RB) and the cart drives itself to your ball
+		# along the cart path; touch the pedals or the wheel, or let go,
+		# and it's yours again.
+		var want := roam and not _roam_done and Input.is_action_pressed("cart_auto")
+		if want and absf(throttle) < 0.2 and absf(turn) < 0.2 and not _auto_parked:
+			var r := _cart_auto(dt)
+			throttle = r.x
+			turn = r.y
+		else:
+			if _auto_drive:
+				_auto_drive = false
+				_roam_hint_t = 0.0
+			if not want:
+				_auto_parked = false
+		if Input.is_action_just_pressed("horn"):
+			_honk()
+	_horn_t = maxf(0.0, _horn_t - dt)
+	var was_blocked := cart.blocked_by
+	var was_speed := cart.speed
+	cart.step(dt, clampf(throttle, -1.0, 1.0), clampf(turn, -1.0, 1.0), false)
+	_cart_throttle = throttle
+	if cart.blocked_by != "" and was_blocked == "" and absf(was_speed) > 1.0:
+		_cart_hit(cart.blocked_by, absf(was_speed))
+	if cart_v:
+		cart_v.xf = cart.xf()
+	cam.cart_xf = cart.xf()
+	cam.cart_speed = cart.speed
+	if roam:
+		_drove_m += absf(cart.speed) * minf(dt, 0.05)
+		_mm_t -= dt
+		if _mm_t <= 0.0:
+			_mm_t = 0.1
+			_minimap_cart()
+	_engine_sound(dt)
+	var near := _cart_to_ball() < _reach() and not _roam_done
+	_roam_hint_t -= dt
+	if _roam_hint_t <= 0.0:
+		_roam_hint_t = 0.25
+		var t := "Space to skip the ride" if _riding else _drive_hint(near)
+		if t != _roam_hint:
+			_roam_hint = t
+			hud.hint(t)
+	var press := _take_press() >= 0
+	if _map and _map.visible:
+		press = false
+	if _riding:
+		_ride_check(press)
+		return
+	if near and (press or (autoplay and absf(cart.speed) < 0.3)) or (autoplay and not _roam_done and state_t > 40.0):
+		_leave_cart()
+	elif _roam_done and autoplay and state_t > 1.0:
+		_roam_next()
+
+
+## How close the cart has to be before you can walk to the ball: on or by
+## a green, in a bunker, or wherever the cart has just been stopped short
+## (trees, a slope, water) you park and walk further.
+func _reach() -> float:
+	var sf := ball.surface_at(ball_pos)
+	if sf in [HoleLayout.Surf.GREEN, HoleLayout.Surf.FRINGE, HoleLayout.Surf.SAND, HoleLayout.Surf.COLLECTION]:
+		return 36.0
+	if cart.blocked_by != "":
+		return 40.0
+	return ROAM_REACH
+
+
+func _cart_to_ball() -> float:
+	return cart.pos.distance_to(Vector2(ball_pos.x, ball_pos.z))
+
+
+func _drive_hint(near: bool) -> String:
+	var why := ""
+	match cart.blocked_by:
+		"green", "bunker":
+			why = "Carts stay off the greens and out of the bunkers   ·   "
+		"water":
+			why = "Too wet for the cart   ·   "
+		"tree", "clubhouse", "cart", "person":
+			why = "Mind the %s   ·   " % cart.blocked_by
+		"slope":
+			why = "Too steep for the cart   ·   "
+		"edge":
+			why = "That's the edge of the course   ·   "
+	if absf(cart.speed) > 0.4:
+		why = "%d mph   ·   " % roundi(absf(cart.speed) * 2.237) + why
+	if _roam_done:
+		return why + "Hole finished   ·   N for the next hole   ·   M course map   ·   W/S drive, A/D steer"
+	if near:
+		return why + ("Space to tee off" if strokes == 0 else "Space to walk to your ball   ·   %s" % _ball_words())
+	var d := _cart_to_ball()
+	if _auto_drive:
+		return why + "Driving to your ball, %d yds   ·   let go of G to take the wheel" % roundi(d * ShotMaker.YD)
+	# Round 82: the driving keys until you've got going, then the map.
+	var keys := "W/S drive, A/D steer   ·   " if _drove_m < 60.0 else ""
+	return why + "Your ball is %d yds away   ·   hold G to drive there   ·   %sM course map   ·   N next hole" % [roundi(d * ShotMaker.YD), keys]
+
+
+func _ball_words() -> String:
+	var d := _dist_to_pin()
+	return ("%d ft to the pin" % roundi(d * 3.281)) if d < 30.0 else ("%d yds to the pin" % roundi(d * ShotMaker.YD))
+
+
+## Round 72: the cart's sounds (scripts/sfx.gd cart_drive): the electric
+## motor's whine rising with speed, the tyres on grass or on the paved path,
+## the beeper in reverse, a short brake squeal when it is pulled up hard from speed, and a thump
+## with the clubs rattling in the bag when it runs into something.
+var _cart_throttle := 0.0
+var _cart_paved := false
+var _cart_paved_t := 0.0
+var _brake_from := 0.0      # fastest speed in the current hard stop, m/s
+
+
+func _engine_sound(dt: float) -> void:
+	var k := clampf(absf(cart.speed) / CartDrive.TOP, 0.0, 1.0) if state == S.DRIVE else 0.0
+	_cart_paved_t -= dt
+	if _cart_paved_t <= 0.0:
+		_cart_paved_t = 0.2
+		_cart_paved = cart.on_paving()
+	sfx.cart_drive(k, _cart_paved, clampf(absf(_cart_throttle), 0.0, 1.0), dt, state == S.DRIVE and cart.speed < -0.3)
+	# The brakes: pressing against the way the cart is rolling.
+	var braking := _cart_throttle * signf(cart.speed) < -0.3 and absf(cart.speed) > 0.2
+	if braking:
+		_brake_from = maxf(_brake_from, absf(cart.speed))
+	elif absf(cart.speed) < 0.5 and _brake_from > 2.5:
+		sfx.play("cart_brake", lerpf(-24.0, -15.0, clampf((_brake_from - 2.5) / 4.0, 0.0, 1.0)), randf_range(0.95, 1.05))
+		_brake_from = 0.0
+	elif not braking and absf(cart.speed) > 0.5:
+		_brake_from = 0.0
+
+
+## The cart ran into something at speed (m/s): a thump and the bag's
+## clubs rattling for a tree, the clubhouse or another cart; a quick stop
+## with a squeal at a green, a bunker, water, a slope or a person.
+func _cart_hit(what: String, speed: float) -> void:
+	var k := clampf(speed / CartDrive.TOP, 0.0, 1.0)
+	if what in ["tree", "clubhouse", "cart"]:
+		sfx.play("cart_bump", lerpf(-20.0, -10.0, k), randf_range(0.94, 1.06))
+	elif speed > 2.5:
+		sfx.play("cart_brake", lerpf(-22.0, -15.0, k), randf_range(0.95, 1.05))
+	_brake_from = 0.0
+
+
+## Getting in or out of the cart: the seat creaks and the springs settle.
+func _cart_seat_sound() -> void:
+	sfx.play("cart_seat", -15.0, randf_range(0.94, 1.06))
+
+
+func _leave_cart() -> void:
+	_auto_drive = false
+	_auto_parked = false
+	if roam:
+		_minimap_cart()
+	cart.speed = 0.0
+	if cart_v and not cart_v.riders.is_empty():
+		cart_v.riders[0].hidden = true
+	sfx.cart_stop()
+	_cart_seat_sound()
+	golfer.visible = true
+	_after_result()
+
+
+func _roam_after_shot() -> void:
+	if _cart_to_ball() < 9.0:
+		_after_result()
+	else:
+		_enter_drive()
+
+
+func _roam_hole_over() -> void:
+	_open_scorecard(false)
+	hud.intro_card.dismiss()
+	_roam_done = true
+	_enter_drive()
+	# Round 82: how the session is going.
+	var ss := _session()
+	var sub := "%d strokes (%s)" % [int(ss["strokes"]), Hud.to_par_text(int(ss["to_par"]))]
+	if int(ss["best_k"]) >= 0:
+		sub += "   ·   best: hole %d, %s" % [holes[int(ss["best_k"])] + 1, CourseMap._rel_word(int(ss["best_rel"])).to_lower()]
+	sub += "   ·   %s in the cart" % CourseMap._miles_text(_drove_m).to_lower()
+	hud.toast("%d hole%s played this session" % [int(ss["played"]), "" if int(ss["played"]) == 1 else "s"], sub, Hud.TEXT, 3.6)
+
+
+func _roam_next() -> void:
+	_roam_go((hole_k + 1) % holes.size())
+
+
+## Round 82: off to the k-th hole of the round (the next one, or one
+## picked on the course map), starting in the cart by its tee.
+func _roam_go(k: int) -> void:
+	if _map:
+		_map.close()
+	_open_scorecard(false)
+	hud.intro_card.dismiss()
+	sfx.cart_stop()
+	_auto_drive = false
+	cart = null
+	cart_v = null
+	hole_k = k
+	load_hole()
+
+
+# ---------------------------------------------------------------------------
+# Round 82: Free roam extras. The course map (M), the horn (B), the cart
+# driving itself to your ball while G is held, your cart and the cart path
+# on the minimap, and the session's tally (holes, strokes, best hole, how
+# far you've driven). Free roam still counts nothing for records.
+# ---------------------------------------------------------------------------
+
+var _map: CourseMap = null
+var _drove_m := 0.0               # metres driven in the cart this session
+var _mm_t := 0.0
+var _horn_t := 0.0
+var _auto_drive := false          # the cart is driving itself to the ball
+var _auto_parked := false         # it got there (or gave up): G again after letting go
+var _auto_tries := 0
+var honks := 0                    # how many times the horn sounded (tests)
+
+
+func _open_map() -> void:
+	if _map == null:
+		_map = CourseMap.new()
+		_map.name = "CourseMap"
+		_map.hud = hud
+		_map.sfx = sfx
+		hud.root.add_child(_map)
+		_map.picked.connect(_roam_pick)
+		_map.closed.connect(func() -> void: _block_input(0.25))
+	var cards: Array = []
+	for i in holes.size():
+		var h: int = holes[i]
+		var spec: Dictionary = course["holes"][h]
+		cards.append({"spec": spec, "hole": h, "yards": int(spec["y"]), "score": scores[i]})
+	_map.open(course_i, String(course["name"]), cards, hole_k, _session())
+	sfx.play("ui_select", -8)
+	_block_input(0.2)
+
+
+func _roam_pick(k: int) -> void:
+	sfx.play("ui_select", -6)
+	_roam_go(k)
+
+
+## The session so far: holes finished (a hole played twice counts its
+## latest score), strokes and strokes against par, the best hole against
+## its par, and the distance driven in the cart.
+func _session() -> Dictionary:
+	var played := 0
+	var total := 0
+	var rel_sum := 0
+	var best_k := -1
+	var best_rel := 99
+	for i in holes.size():
+		if scores[i] == null:
+			continue
+		var rel := int(scores[i]) - int(course["holes"][holes[i]]["p"])
+		played += 1
+		total += int(scores[i])
+		rel_sum += rel
+		if rel < best_rel:
+			best_rel = rel
+			best_k = i
+	return {"played": played, "strokes": total, "to_par": rel_sum, "best_k": best_k, "best_rel": best_rel, "drove_m": _drove_m}
+
+
+## The horn: a short double beep, and people nearby look round (anyone
+## right in front of the cart steps aside). Returns how many reacted, or
+## -1 if it was pressed again too soon.
+func _honk() -> int:
+	if _horn_t > 0.0 or cart == null:
+		return -1
+	_horn_t = 0.55
+	honks += 1
+	sfx.play("cart_horn", -9.0, randf_range(0.98, 1.02))
+	if _life and is_instance_valid(_life) and _life.has_method("honk"):
+		return int(_life.honk(cart.pos, cart.forward()))
+	return 0
+
+
+## The way to the ball for the cart to drive itself: from where it is,
+## along the cart path (as a ride does) to beside the ball.
+func _auto_route() -> PackedVector2Array:
+	var plan := _ride_plan()
+	var pts := PackedVector2Array([cart.pos])
+	for q in plan:
+		if pts.size() == 1 and q.distance_to(cart.pos) < 5.0:
+			continue
+		pts.append(q)
+	if pts.size() < 2 and plan.size() > 0:
+		pts.append(plan[plan.size() - 1])
+	# A ride parks on the path and you walk the rest; in Free roam the cart
+	# has to be within reach of the ball, so carry on across the grass
+	# toward it where the ground allows (never onto a green, into sand or
+	# water, or through a tree).
+	var bp := Vector2(ball_pos.x, ball_pos.z)
+	var end := pts[pts.size() - 1]
+	var gap := end.distance_to(bp)
+	if gap > ROAM_REACH * 0.75:
+		var dir := (bp - end) / gap
+		var d := 3.0
+		while d < gap - 7.0:
+			var q := end + dir * d
+			var h := world.terrain.height(q.x, q.y)
+			var sf := layout.surface_at(q, h)
+			if sf in [HoleLayout.Surf.GREEN, HoleLayout.Surf.SAND, HoleLayout.Surf.WATER, HoleLayout.Surf.FRINGE] or not world.tree_hit(Vector3(q.x, h + 0.7, q.y)).is_empty():
+				break
+			d += 3.0
+		if d > 3.0:
+			pts.append(end + dir * (d - 3.0))
+	return pts
+
+
+## One step of driving itself (throttle, turn): the ride's pilot at full
+## speed on the straights, easing off in the bends; backing up and trying
+## again when something is in the way, and giving up after a few tries.
+func _cart_auto(dt: float) -> Vector2:
+	if not _auto_drive:
+		_auto_drive = true
+		_ride_pts = _auto_route()
+		_ride_i = 1
+		_auto_best = 1e9
+		_auto_stuck = 0.0
+		_auto_back = 0.0
+		_auto_tries = 0
+		_roam_hint_t = 0.0
+	if _ride_pts.size() < 2:
+		_auto_end(false)
+		return Vector2.ZERO
+	var left := cart.pos.distance_to(_ride_pts[_ride_pts.size() - 1])
+	if (left < 2.2 and absf(cart.speed) < 0.6) or (_cart_to_ball() < _reach() and absf(cart.speed) < 0.6 and _ride_i >= _ride_pts.size() - 1):
+		_auto_end(true)
+		return Vector2(-1.0, 0.0)
+	if left < _auto_best - 0.4:
+		_auto_best = left
+		_auto_stuck = 0.0
+	else:
+		_auto_stuck += dt
+	if _auto_stuck > 2.0:
+		_auto_tries += 1
+		_auto_stuck = 0.0
+		_auto_best = left
+		_auto_back = 1.3
+		if _auto_tries > 4:
+			_auto_end(false)
+			return Vector2.ZERO
+	var r := _ride_pilot(dt)
+	if _auto_back > 0.0:
+		_auto_back -= dt
+		return Vector2(-0.8, -r.y)
+	if r.x > 0.0:
+		r.x = minf(r.x / 0.85, 1.0) * lerpf(1.0, 0.5, absf(r.y))
+	return r
+
+
+func _auto_end(arrived: bool) -> void:
+	_auto_drive = false
+	_auto_parked = true
+	_roam_hint_t = 0.0
+	if not arrived:
+		hud.toast("Can't get through", "Take the wheel: W/S drive, A/D steer", Hud.DIM, 2.4)
+
+
+## Your cart on the minimap, and the way ahead while it drives itself.
+func _minimap_cart() -> void:
+	var mm := hud.minimap
+	mm.show_cart = cart != null
+	if cart == null:
+		return
+	mm.cart = cart.pos
+	mm.cart_dir = cart.forward()
+	var ahead := PackedVector2Array()
+	if _auto_drive:
+		for i in range(_ride_i, _ride_pts.size()):
+			ahead.append(_ride_pts[i])
+	mm.ahead = ahead
+	mm.queue_redraw()
+
+
+## Autoplay (tests): drive at the ball, backing off and turning when stuck.
+## Returns (throttle, turn).
+func _autopilot(dt: float) -> Vector2:
+	var to := Vector2(ball_pos.x, ball_pos.z) - cart.pos
+	var d := to.length()
+	if d < _auto_best - 0.5:
+		_auto_best = d
+		_auto_stuck = 0.0
+	else:
+		_auto_stuck += dt
+	if _auto_stuck > 2.5:
+		_auto_back = 1.6
+		_auto_stuck = 0.0
+		_auto_best = d
+	var f := cart.forward()
+	var side := f.y * to.x - f.x * to.y       # >0: ball is to the left
+	var turn := clampf(side / maxf(d, 1.0) * 3.0, -1.0, 1.0)
+	if _auto_back > 0.0:
+		_auto_back -= dt
+		return Vector2(-0.8, -turn)
+	return Vector2(clampf(d / 12.0, 0.25, 1.0), turn)
+
+
+# ---------------------------------------------------------------------------
+# Round 67: cart rides between shots (free play and match play, Settings).
+# The cart waits by the tee; after a shot that goes a fair way the picture
+# cuts to it pulling up near the ball along the cart path (or across the
+# grass when the ball is far from the path), the driver parks, and you walk
+# up and line up as before. Space skips the ride. Greens and bunkers stay
+# off limits, so for a ball on the green the cart stops on the path by it.
+# ---------------------------------------------------------------------------
+
+var rides := false
+var _riding := false
+var _ride_pts := PackedVector2Array()   # where the ride goes, the last point is where it parks
+var _ride_i := 0
+var _skip_ride := false
+
+
+static func load_rides() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return true
+	return bool(cfg.get_value("play", "rides", true))
+
+
+static func save_rides(on: bool) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "rides", on)
+	cfg.save(Championship.SETTINGS)
+
+
+## Worth a ride: the ball went far enough from the cart that you'd drive.
+func _ride_wanted() -> bool:
+	return pending_result != "holed" and _cart_to_ball() > 45.0
+
+
+## The cart parked a few metres from the ball, on the path if it runs
+## close by, facing the hole (the start of a hole: by the tee).
+func _park_cart_by_ball() -> void:
+	var plan := _ride_plan()
+	if plan.size() >= 2:
+		var a := plan[plan.size() - 2]
+		var b := plan[plan.size() - 1]
+		cart.pos = b
+		cart.yaw = atan2((b - a).x, (b - a).y)
+		cart.speed = 0.0
+		cart.settle_now()
+		if cart_v:
+			cart_v.xf = cart.xf()
+			if not cart_v.riders.is_empty():
+				cart_v.riders[0].hidden = true
+
+
+## The route for a ride to the ball: along the cart path from the point
+## nearest the cart to the point nearest the ball, then (if the ball lies
+## far from the path) across to it. The ride shown is only its last 30 m
+## or so: the picture cuts to the cart already on its way.
+func _ride_plan() -> PackedVector2Array:
+	var line: PackedVector2Array = cart.path_line
+	var bp := Vector2(ball_pos.x, ball_pos.z)
+	var pts := PackedVector2Array()
+	if line.size() >= 4:
+		var ib := _nearest(line, bp)
+		var ic := _nearest(line, cart.pos)
+		var step := 1 if ib >= ic else -1
+		var i := ic
+		while i != ib:
+			pts.append(line[i])
+			i += step
+		pts.append(line[ib])
+		var gap := line[ib].distance_to(bp)
+		if gap > 26.0:
+			# Leave the path and cross toward the ball where the ground allows.
+			var dir := (bp - line[ib]).normalized()
+			var reach := gap - 9.0
+			var d := 3.0
+			while d < reach:
+				var q := line[ib] + dir * d
+				var h := world.terrain.height(q.x, q.y)
+				var sf := layout.surface_at(q, h)
+				if sf in [HoleLayout.Surf.GREEN, HoleLayout.Surf.SAND, HoleLayout.Surf.WATER, HoleLayout.Surf.FRINGE] or not world.tree_hit(Vector3(q.x, h + 0.7, q.y)).is_empty():
+					break
+				pts.append(q)
+				d += 3.0
+		else:
+			# Pull in a little past the point beside the ball, so it ends
+			# up level with it rather than short.
+			var nxt := clampi(ib + step * 2, 0, line.size() - 1)
+			if nxt != ib:
+				pts.append(line[nxt])
+	else:
+		var dir := (bp - cart.pos).normalized()
+		pts.append(cart.pos)
+		pts.append(bp - dir * 8.0 + Vector2(dir.y, -dir.x) * 4.0)
+	return pts
+
+
+static func _nearest(line: PackedVector2Array, p: Vector2) -> int:
+	var best := 0
+	var bd := 1e18
+	for i in line.size():
+		var d := line[i].distance_squared_to(p)
+		if d < bd:
+			bd = d
+			best = i
+	return best
+
+
+func _start_ride() -> void:
+	var plan := _ride_plan()
+	if plan.size() < 2:
+		_after_result()
+		return
+	# Keep the last ~32 m of the route; the cart starts there.
+	var keep := PackedVector2Array([plan[plan.size() - 1]])
+	var run := 0.0
+	var i := plan.size() - 2
+	while i >= 0 and run < 32.0:
+		run += plan[i].distance_to(keep[0])
+		keep.insert(0, plan[i])
+		i -= 1
+	_ride_pts = keep
+	_ride_i = 1
+	var a := keep[0]
+	var b := keep[mini(1, keep.size() - 1)]
+	cart.pos = a
+	cart.yaw = atan2((b - a).x, (b - a).y)
+	cart.speed = CartDrive.TOP * 0.8
+	cart.settle_now()
+	_riding = true
+	_skip_ride = false
+	golfer.visible = false
+	_enter_drive()
+	# Cut to it (a dip), not a long camera swoop from where the ball stopped.
+	cam.snap()
+	hud.dip.visible = true
+	hud.dip.modulate.a = 1.0
+	hud.dip_to(0.0, DIP_IN)
+
+
+## Follows the ride's points; slows to park at the last one.
+func _ride_pilot(_dt: float) -> Vector2:
+	while _ride_i < _ride_pts.size() - 1 and cart.pos.distance_to(_ride_pts[_ride_i]) < 4.0:
+		_ride_i += 1
+	var target := _ride_pts[_ride_i]
+	var to := target - cart.pos
+	var f := cart.forward()
+	var side := f.y * to.x - f.x * to.y
+	var turn := clampf(side / maxf(to.length(), 1.0) * 2.5, -1.0, 1.0)
+	var left := cart.pos.distance_to(_ride_pts[_ride_pts.size() - 1])
+	var throttle := clampf(left / 10.0, 0.0, 0.85)
+	if left < 1.6:
+		throttle = -1.0
+	return Vector2(throttle, turn)
+
+
+func _ride_check(press: bool) -> void:
+	var left := cart.pos.distance_to(_ride_pts[_ride_pts.size() - 1])
+	var done := (left < 1.8 and absf(cart.speed) < 0.4) or cart.blocked_by != "" or state_t > 9.0
+	if press and state_t > 0.3:
+		_skip_ride = true
+		done = true
+	if not done:
+		return
+	_riding = false
+	if _skip_ride:
+		_park_cart_by_ball()
+	cart.speed = 0.0
+	if cart_v and not cart_v.riders.is_empty():
+		cart_v.riders[0].hidden = true
+	sfx.cart_stop()
+	if not _skip_ride:
+		_cart_seat_sound()
+	golfer.visible = true
+	if _skip_ride or cam.global_position.distance_to(ball_pos) > 60.0:
+		_dipping = true
+		hud.dip.visible = true
+		hud.dip.modulate.a = 1.0
+	_after_result()
+
+
+# ---------------------------------------------------------------------------
+# Round 71: the golfer walks up to his ball. Between shots he walks the last
+# few metres (from the cart if there is one nearby, otherwise from behind
+# along the line he came) and settles into his stance as the camera glides
+# in behind him, instead of fading in at the ball. The walk starts as the
+# ball stops, so it fits the time the result and the glide already take:
+# nothing waits longer than before. No walk on the green, for a move of a
+# few metres, a far drop (the dip and cut), or when the way is blocked by a
+# tree, water, a bunker face, the cart, the caddie or anyone else.
+# ---------------------------------------------------------------------------
+
+const WALK_MIN := 1.2      # a shorter walk than this just fades in, as before
+const WALK_MAX := 7.5
+const WALK_TREE_GAP := 0.55  # metres kept from a trunk
+var _walked_to := Vector3.INF  # the ball the last walk went to
+
+
+func _walk_wanted(from_cart: bool) -> bool:
+	if autoplay and not human_pace:
+		return false
+	if practice or golfer == null:
+		return false
+	if ball.surface_at(ball_pos) == HoleLayout.Surf.GREEN:
+		return false
+	var moved := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length()
+	return moved >= 3.0 or (from_cart and strokes == 0)
+
+
+## The cart's door (beside the driver's seat), if the cart is near the stance.
+func _walk_door(st2: Vector2) -> Vector2:
+	if cart == null:
+		return Vector2.INF
+	var door := cart.xf() * Vector3(1.1, 0.0, -0.12)
+	var d2 := Vector2(door.x, door.z)
+	return d2 if d2.distance_to(st2) < 30.0 else Vector2.INF
+
+
+## As the ball stops: start walking to where the next shot will be played.
+func _walk_early() -> void:
+	if pending_result != "stopped" and pending_result != "water":
+		return
+	if roam or _dipping or state != S.RESULT:
+		return
+	if rides and cart != null and _ride_wanted():
+		return
+	if _next_shot_needs_cut():
+		return
+	var keep := [club, lie, aim_dir, lie_mod]
+	lie = ball.surface_at(ball_pos)
+	if lie == HoleLayout.Surf.OOB or lie == HoleLayout.Surf.WATER:
+		lie = HoleLayout.Surf.ROUGH
+	lie_mod = ShotMaker.lie_mod_at(lie, ball_pos, ball != null and ball.plugged and ball.pos.distance_to(ball_pos) < 0.05)
+	var near_green := layout.green_sdf(Vector2(ball_pos.x, ball_pos.z)) < 6.0
+	club = ShotMaker.auto_club(_dist_to_pin(), lie, near_green, lie_mod)
+	_default_aim()
+	var ok := _walk_wanted(false)
+	if ok:
+		golfer.set_club(club)
+		var xf := _stance_xf()
+		var est := cam.glide_estimate(ball_pos, aim_dir, club == Clubs.PUTTER)
+		_start_walk_xf(xf, result_wait + est - 0.3)
+	club = keep[0]
+	lie = keep[1]
+	aim_dir = keep[2]
+	lie_mod = keep[3]
+
+
+## In _after_result: walk up now if there is time in the camera glide.
+func _start_walk(budget: float) -> bool:
+	var xf := _stance_xf()
+	var from_cart := _walk_door(Vector2(xf.origin.x, xf.origin.z)) != Vector2.INF
+	if not _walk_wanted(from_cart):
+		return false
+	return _start_walk_xf(xf, budget)
+
+
+## Picks a clear straight approach to the stance xf that can be walked in
+## `budget` seconds, and starts it. False if there is none.
+func _start_walk_xf(xf: Transform3D, budget: float) -> bool:
+	var lw := minf(Golfer.walk_dist_for(budget), WALK_MAX)
+	if lw < WALK_MIN:
+		return false
+	var st2 := Vector2(xf.origin.x, xf.origin.z)
+	var facing := Vector2(xf.basis.z.x, xf.basis.z.z).normalized()
+	var src := _walk_door(st2)
+	var from_cart := src != Vector2.INF
+	if not from_cart:
+		src = Vector2(shot_from.x, shot_from.z)
+	var base := src - st2
+	if base.length() < 0.5:
+		return false
+	base = base.normalized()
+	var src_len := st2.distance_to(src) - 0.3
+	var trunks := []
+	for t in world.trunks:
+		if Vector2(t.x, t.z).distance_to(st2) < lw + t.w + 2.0:
+			trunks.append(Vector3(t.x, t.z, t.w))
+	for len_k in [1.0, 0.7, 0.5]:
+		var want: float = lw * len_k
+		if want < WALK_MIN:
+			break
+		for deg in [0.0, 20.0, -20.0, 40.0, -40.0, 65.0, -65.0, 90.0, -90.0]:
+			var dir := base.rotated(deg_to_rad(deg))
+			if dir.dot(facing) > 0.35:
+				continue   # from the ball's side: he'd walk over it
+			var l := want
+			if from_cart and deg == 0.0:
+				l = minf(want, src_len)
+			if l < WALK_MIN:
+				continue
+			var start := st2 + dir * (l + 0.3)
+			if _walk_clear(start, st2, trunks):
+				golfer.walk_to(xf, Vector3(start.x, xf.origin.y, start.y), ball_pos, world.terrain.height)
+				_walked_to = ball_pos
+				return true
+	return false
+
+
+## Is the straight walk from start to the stance st2 clear?
+func _walk_clear(start: Vector2, st2: Vector2, trunks: Array) -> bool:
+	var total := start.distance_to(st2)
+	var h := (st2 - start) / maxf(total, 0.001)
+	var ball2 := Vector2(ball_pos.x, ball_pos.z)
+	var in_sand := ball.surface_at(ball_pos) == HoleLayout.Surf.SAND
+	var cad_a := Vector2.INF
+	var cad_b := Vector2.INF
+	if caddy3d and is_instance_valid(caddy3d) and caddy3d.visible:
+		cad_a = Vector2(caddy3d.global_position.x, caddy3d.global_position.z)
+		var tg = caddy3d.get("_target")
+		cad_b = Vector2(tg.x, tg.z) if tg is Vector3 else cad_a
+	var n := int(ceil((total + 0.15) / 0.2))
+	for i in n + 1:
+		var q := start + h * minf(i * 0.2, total + 0.15)
+		if not world.terrain.in_grid(q.x, q.y):
+			return false
+		var near := q.distance_to(st2) < 1.2
+		for t in trunks:
+			if Vector2(t.x, t.y).distance_to(q) < t.z + WALK_TREE_GAP:
+				return false
+		var gy := world.terrain.height(q.x, q.y)
+		var sf := layout.surface_at(q, gy)
+		if not near and (sf == HoleLayout.Surf.WATER or layout.water_level_at(q, gy) > -1e9):
+			return false
+		var steep := world.terrain.normal(q.x, q.y).y
+		if sf == HoleLayout.Surf.SAND and not (in_sand and steep >= 0.86):
+			return false
+		if not near and steep < 0.8:
+			return false
+		if q.distance_to(ball2) < 0.45:
+			return false
+		if not near:
+			var hit := world.tree_hit(Vector3(q.x, gy + 1.0, q.y))
+			if not hit.is_empty():
+				return false
+		if cart != null:
+			var f := cart.forward()
+			var r := Vector2(f.y, -f.x)
+			var dq := q - cart.pos
+			if absf(dq.dot(f)) < CartDrive.HALF_L + 0.35 and absf(dq.dot(r)) < CartDrive.HALF_W + 0.35:
+				return false
+		if _life and is_instance_valid(_life) and _life.cart_blocked(q, cart_v) != "":
+			return false
+		if cad_a != Vector2.INF:
+			var cp := Geometry2D.get_closest_point_to_segment(q, cad_a, cad_b)
+			if cp.distance_to(q) < 0.75:
+				return false
+	return true

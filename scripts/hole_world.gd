@@ -152,6 +152,13 @@ func _build_ground() -> void:
 	terrain_mat.set_shader_parameter("detail_nm", Textures.detail_nm)
 	_cloud_params(terrain_mat)
 	SurfaceArt.apply(terrain_mat, quality)
+	_set_landing_zones()
+	# Round 70: the rough's cool, dark tint came out teal (its red was so
+	# low the filmic curve crushed it), so the rough and first cut keep a
+	# lighter, only slightly cool tint. Round 78: Ultra too; its bounce
+	# light didn't save it (the rough there read dark teal, hue ~148).
+	terrain_mat.set_shader_parameter("fringe_dye", WorldEnv.TURF_DYE["fringe"])
+	terrain_mat.set_shader_parameter("rough_dye", WorldEnv.TURF_DYE["rough"])
 
 	for mesh in terrain.build_chunks():
 		var mi := MeshInstance3D.new()
@@ -163,6 +170,22 @@ func _build_ground() -> void:
 	outer.material_override = terrain_mat
 	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(outer)
+
+
+## Round 76: where tee shots come down (and a par 5's lay-up), for the
+## divots the ground shader scatters there. Same spots as the divot meshes
+## in course_furniture.gd.
+func _set_landing_zones() -> void:
+	var far := Vector2(100000.0, 100000.0)
+	var a := far
+	var b := far
+	var total: float = layout.route_cum[layout.route_cum.size() - 1]
+	if layout.par >= 4:
+		a = layout.route_point(clampf(250.0, 180.0, minf(layout.length_m - 120.0, total)))
+	if layout.par == 5:
+		b = layout.route_point(clampf(layout.length_m - 100.0, 0.0, total))
+	terrain_mat.set_shader_parameter("land_c", Vector4(a.x, a.y, b.x, b.y))
+	terrain_mat.set_shader_parameter("land_r", Vector2(42.0, 32.0))
 
 
 func set_grid(on: bool, center: Vector2, radius: float = 18.0) -> void:
@@ -201,6 +224,8 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 		m.set_shader_parameter("foam_amount", 0.0)
 		m.set_shader_parameter("pond_rings", 1.0)
 		m.set_shader_parameter("ripple_amount", 0.55)
+		# Round 74: banks and trees reflect on ponds without the mirror.
+		m.set_shader_parameter("ssr_steps", 8 if quality < 1 else 12)
 	water_mats.append(m)
 	return m
 
@@ -216,8 +241,20 @@ func _mirror_wanted() -> bool:
 	return quality >= 2 and not Perf.laptop and (layout.has_sea or layout.pond_count > 0) and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 
+## Balanced: the ground shader without round 76's per-pixel detail
+## (TURF_LITE), made once and shared by every hole.
+static var _lite_terrain: Shader = null
+
+
 func _terrain_shader() -> Shader:
 	var base: Shader = load("res://shaders/terrain.gdshader")
+	if quality <= 0:
+		if _lite_terrain == null:
+			var lcode := base.code
+			var le := lcode.find(";", lcode.find("shader_type")) + 1
+			_lite_terrain = Shader.new()
+			_lite_terrain.code = lcode.left(le) + "\n#define TURF_LITE\n" + lcode.substr(le)
+		return _lite_terrain
 	if not _mirror_wanted():
 		return base
 	if _mirror_terrain == null:
@@ -483,6 +520,50 @@ func _hash_add(p: Vector2, r: float, id: int) -> void:
 			if not hash_cells.has(k):
 				hash_cells[k] = []
 			hash_cells[k].append(id)
+
+
+## Round 77: p moved the shortest way out of any trunk or crown it is in
+## (`margin` beyond the surface). A way out that would end under the ground
+## (less than `ground_min` above it) goes over the top of the crown instead.
+## Only for the camera's last safety check, so it is rarely more than one
+## hash lookup.
+func tree_push_out(p: Vector3, margin: float, ground_min: float) -> Vector3:
+	for it in 4:
+		var hit := false
+		var k := Vector2i(int(floor(p.x / HASH)), int(floor(p.z / HASH)))
+		if not hash_cells.has(k):
+			return p
+		for id in hash_cells[k]:
+			if id < 0:
+				var t := trunks[-id - 1]
+				if p.y < trunk_tops[-id - 1] and p.y > t.y - 0.5:
+					var d := Vector2(p.x - t.x, p.z - t.z)
+					if d.length() < t.w + 0.02:
+						var n := d.normalized() if d.length() > 0.001 else Vector2(1, 0)
+						p.x = t.x + n.x * (t.w + margin)
+						p.z = t.z + n.y * (t.w + margin)
+						hit = true
+						break
+			else:
+				var c := crowns[id]
+				var d := Vector3(p.x - c.x, p.y - c.y, p.z - c.z)
+				if d.length_squared() < c.w * c.w:
+					var n := d.normalized() if d.length() > 0.001 else Vector3.UP
+					var q := Vector3(c.x, c.y, c.z) + n * (c.w + margin)
+					if terrain and q.y < terrain.height(q.x, q.z) + ground_min:
+						var r2 := Vector2(d.x, d.z).length_squared()
+						q = Vector3(p.x, c.y + sqrt(maxf((c.w + margin) * (c.w + margin) - r2, 0.0)), p.z)
+					p = q
+					hit = true
+					break
+		if not hit:
+			return p
+	# Several crowns in a cluster: go up until clear of them all.
+	for k in 20:
+		if tree_hit(p).is_empty():
+			break
+		p.y += 0.5
+	return p
 
 
 ## Returns {} if nothing is hit, otherwise {"kind": "leaves"|"wood", "normal": Vector3}.

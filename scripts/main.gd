@@ -11,6 +11,7 @@ extends Node3D
 ##   --players N          free play for N players taking turns (1 to 4; round 50)
 ##   --challenge K        challenge K on the course (0 closest to the pin, 1 long drive; round 53)
 ##   --practice           practice mode on the course (no score; round 43)
+##   --roam               Free roam on the course: drive a cart, play any hole (round 66)
 ##   --championship N     play championship N instead of free play (skips the menu):
 ##                        0 Founders Invitational, 1 Summit Championship,
 ##                        2 Seaboard Open, 3 Continental Championship
@@ -23,7 +24,7 @@ extends Node3D
 ##   --shots DIR          save a screenshot every few seconds into DIR
 ##   --every S            seconds between those screenshots (default 3)
 ##   --menu-shot DIR      save a picture of the start menu and quit
-##   --menu-mode M        start menu page: 0 free play, 1 championship, 2 practice, 3 match play, 4 challenges
+##   --menu-mode M        start menu page: 0 free play, 1 championship, 2 practice, 3 match play, 4 challenges, 5 free roam, 6 records
 ##   --seconds S          quit after S seconds
 ##   --frametimes         print frame times and draw counts (by game state) at quit
 ##   --audit              print AUDIT lines for things that look wrong (tests)
@@ -71,6 +72,8 @@ func _ready() -> void:
 		start_match(int(opts.get("course", cfg["course"])), int(opts.get("holes", cfg["mode"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])), int(opts["match"]))
 	elif opts.has("challenge"):
 		start_challenge(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])), int(opts["challenge"]))
+	elif opts.has("roam"):
+		start_roam(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("practice"):
 		start_practice(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("quick") or opts.has("autoplay"):
@@ -156,6 +159,7 @@ func show_menu() -> void:
 	add_child(menu)
 	menu.play.connect(start_game)
 	menu.practice.connect(start_practice)
+	menu.roam.connect(start_roam)
 	menu.challenge.connect(start_challenge)
 	menu.match_play.connect(start_match)
 	menu.play_championship.connect(start_championship)
@@ -200,6 +204,25 @@ func start_practice(c: int, q: int, l: int = 0) -> void:
 		menu = null
 	game = Game.new()
 	game.practice = true
+	game.setup(c, 0, q, l)
+	game.autoplay = opts.has("autoplay")
+	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
+	game.save_progress = false
+	add_child(game)
+	_add_audit()
+	game.exit_to_menu.connect(show_menu)
+
+
+## Round 66: Free roam on a course (nothing saved).
+func start_roam(c: int, q: int, l: int = 0) -> void:
+	c = clampi(c, 0, CourseCatalog.course_count() - 1)
+	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	if menu:
+		menu.queue_free()
+		menu = null
+	game = Game.new()
+	game.roam = true
 	game.setup(c, 0, q, l)
 	game.autoplay = opts.has("autoplay")
 	game.hold_aim = opts.has("hold")

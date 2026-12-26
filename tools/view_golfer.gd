@@ -100,7 +100,12 @@ func _init() -> void:
 		# The shot: 6 s of idle, a 1.1 s backswing, a short pause at the top,
 		# then the downswing and 4 s of finish.
 		seq_events = [[6.0, "back"], [7.4, "down"]]
-		for tt in [0.0, 1.2, 1.6, 2.0, 3.6, 4.2, 4.8, 6.3, 6.8, 7.2, 7.52, 7.6, 7.66, 7.8, 8.1, 9.0, 10.0, 11.0]:
+		# Round 79: STRIKE=-1..1 plays a mishit or a pure strike (how long the
+		# finish is held, the head drop), and the frames run on to 13 s to
+		# show him settle after relaxing.
+		if OS.get_environment("STRIKE") != "":
+			seq_events.append([7.66, "strike"])
+		for tt in [0.0, 1.2, 1.6, 2.0, 3.6, 4.2, 4.8, 6.3, 6.8, 7.2, 7.52, 7.6, 7.66, 7.8, 8.1, 9.0, 10.0, 11.0, 12.0, 13.0]:
 			seq_shots.append(tt)
 	else:
 		golfer = GolferModel.instantiate()
@@ -157,6 +162,8 @@ func _run_seq(until: float) -> void:
 					golfer.begin_backswing()
 				elif ev[1] == "down":
 					golfer.begin_downswing(1.0)
+				elif ev[1] == "strike":
+					golfer.set_strike(float(OS.get_environment("STRIKE")))
 		if golfer.phase == Golfer.Phase.BACKSWING:
 			seq_power = minf(seq_power + dt / 1.1, 1.0)
 			golfer.set_backswing(seq_power)

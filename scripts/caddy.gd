@@ -22,6 +22,12 @@ extends Node3D
 ## golfer model).
 
 const WALK_SPEED := 1.45
+## Round 79: the gait. A step rate of about two steps a second at this
+## speed, and a stride worked out from the speed so the planted foot moves
+## back exactly as fast as he moves forward (his feet used to slide along
+## the ground: the old stride covered 0.93 m/s against a 1.45 m/s walk).
+const GAIT_RATE := 6.1                                  # radians of gait phase per second
+const STRIDE := WALK_SPEED * PI / (2.0 * GAIT_RATE)    # half a step length, metres
 const BAG_SIDE := Vector3(-0.46, 0.0, 0.08)   # bag stands at his right side
 
 var world: HoleWorld
@@ -341,17 +347,23 @@ func _apply() -> void:
 	rotation = Vector3(0, _yaw, 0)
 	var t := _idle_t
 	var w := _walk_w
-	var ph := _walk_t * 5.6
+	var ph := _walk_t * GAIT_RATE
 	var swing := sin(ph) * w
-	# Pelvis: a little sway when standing, a bob when walking.
-	var pelvis := Vector3(0.012 * sin(t * 0.5) * (1.0 - w), _hip_y - 0.012 - 0.025 * absf(sin(ph)) * w, 0.0)
+	# Pelvis: a little sway when standing (round 79: and a slow shift of
+	# weight from foot to foot), a bob when walking, lowest as each heel
+	# strikes, and a side-to-side sway over the standing foot.
+	var pelvis := Vector3((0.012 * sin(t * 0.5) + 0.006 * sin(t * 0.21 + 1.7)) * (1.0 - w) + 0.018 * sin(ph) * w,
+		_hip_y - 0.012 - 0.025 * absf(sin(ph)) * w, 0.0)
 	var torso_turn := 0.0
-	# Feet: planted, or stepping.
-	var stride := 0.26
-	var foot_l := Vector3(0.11, ankle_h, 0.02 + stride * swing)
-	var foot_r := Vector3(-0.11, ankle_h, 0.02 - stride * swing)
-	foot_l.y += 0.07 * maxf(cos(ph), 0.0) * w
-	foot_r.y += 0.07 * maxf(-cos(ph), 0.0) * w
+	# Feet: planted, or stepping. Round 79: the foot on the ground moves
+	# back at a steady walking speed, the swinging foot eases forward on an
+	# arc (see _gait_foot).
+	var gl := _gait_foot(ph)
+	var gr := _gait_foot(ph + PI)
+	var foot_l := Vector3(0.11, ankle_h, 0.02 + STRIDE * gl.x * w)
+	var foot_r := Vector3(-0.11, ankle_h, 0.02 + STRIDE * gr.x * w)
+	foot_l.y += 0.075 * gl.y * w
+	foot_r.y += 0.075 * gr.y * w
 
 	# Arms: relaxed at the sides, right hand resting on the bag.
 	var sh_l := Vector3(0.19, 1.47, 0.02)
@@ -419,6 +431,18 @@ func _apply() -> void:
 	_place_bag(w)
 
 
+## Round 79: where a foot is in the gait at phase ph: x = -1 (back) .. 1
+## (front), y = 0..1 how high it is lifted. From ph = -PI/2 to PI/2 the foot
+## swings forward; for the other half it is planted and moves back in a
+## straight line at walking speed.
+func _gait_foot(ph: float) -> Vector2:
+	var a := fposmod(ph + PI * 0.5, TAU)
+	if a < PI:
+		var k := a / PI
+		return Vector2(-cos(PI * k), sin(PI * k))
+	return Vector2(1.0 - 2.0 * (a - PI) / PI, 0.0)
+
+
 func _place_bag(w: float) -> void:
 	if bag == null:
 		return
@@ -435,7 +459,7 @@ func _place_bag(w: float) -> void:
 		var now := to_local(sk.to_global(sk.get_bone_global_pose(i).origin))
 		var rest := to_local(sk.to_global(rest_global[i].origin))
 		strap += now - rest
-	var ph := _walk_t * 5.6
+	var ph := _walk_t * GAIT_RATE
 	var axis := Vector3(-0.42, 0.91, -0.06).normalized()
 	axis = Basis(Vector3(0, 0, 1), 0.07 * sin(ph)) * Basis(Vector3(1, 0, 0), 0.05 * cos(ph * 2.0)) * axis
 	var bx := axis.cross(Vector3(0, 0, -1)).normalized()

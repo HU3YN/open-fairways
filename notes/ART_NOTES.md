@@ -228,3 +228,43 @@ art/lounge-finishes (f3c8e69) is merged with no code-side change: the commit tou
 Checks: all game tests pass, including full rounds on the four courses and a championship round; `notes/lighting/pond.gd` passes on Balanced and Ultra; all 14 clubs are clean in `tools/head_clearance.gd` and `notes/clearance/overlap.py` (head and torso); `tools/reflection_test.gd` passes. On llvmpipe, frame times against main over paired runs: Balanced 1.39 against 1.35 s (775 draw calls each), High 1.93 against 1.92 s, Ultra 5.6 against 5.4 s (1,810 draw calls each), all within the usual spread. In-game captures on all four courses show the lounges, terrace seating, spectators and tree crowns correctly on Balanced.
 
 Found during that check, older than this branch: on a sloped site the clubhouse could stand clear of the ground on its low side (seen on Ironwood Ridge), because the site test sampled a ring smaller than the footprint and allowed more fall than the 1.8 m plinth covers. Round 64 fixes the placement in `scripts/course_life.gd`; the models need no change.
+
+## Round 70 lighting (Claude)
+
+Balanced and High only; Ultra keeps its look.
+
+- The turf "dye" in `shaders/terrain.gdshader` (from the turf commit 19f44c1) multiplied the rough by (0.568, 0.58, 1.17) and the first cut by (0.57, 0.68, 1.06). With the course's rough colours that gives an albedo of hue ~145 with very little red (about 0.12 in sRGB), and the filmic (ACES) curve crushes that low red further, so sunlit rough rendered teal (in-game hue 145-155) and its shade near-black teal. The two dyes are now uniforms (`rough_dye`, `fringe_dye`) with your values as defaults; HoleWorld sets `WorldEnv.TURF_DYE` on Balanced and High: rough (0.78, 0.74, 0.92), first cut (0.66, 0.72, 0.94). Sunlit rough now renders hue ~100-115 (olive to mid green). Fairway and green dyes are unchanged.
+- If you rework the turf textures or dyes, please aim for an albedo whose red stays above ~0.2 (sRGB) for the rough: darker than that, ACES pushes it toward saturated blue-green whatever the light does. Ultra still uses the old dye; worth checking whether the new one looks better there too (with SSIL's bounce it may matter less).
+
+## Round 74 water reflections (Claude)
+
+Balanced and High only; Ultra keeps the planar mirror and render layer 20 stays reserved for water.
+
+- Ponds and creeks now reflect the banks, trees and flags without the mirror: `shaders/water.gdshader` reflects the view ray off the gently rippled surface and walks it across the depth buffer (8 steps on Balanced, 12 on High, then three halvings), and where it passes behind something drawn on screen it reflects that colour, weighted by the existing Fresnel term. Misses keep the sky reflection your Lakeside table describes. The march only runs when `use_planar` is off and `ssr_steps` > 0, so Ultra with the mirror skips it; the sea keeps `ssr_steps` 0.
+- Water also fades out over its last 14 cm of depth, so the waterline is a soft wet edge instead of a hard cut (foam on the sea is unaffected).
+- Known limit: a screen-space reflection can only show what is on screen. Very close to a bank, where the reflected ray leaves the picture at the side, the reflection fades back to sky in visible steps. A terrain wetness band at the waterline, or reed/stone props at pond edges, would hide that edge well if you want to add them.
+
+## Round 76 turf and ground detail (Claude)
+
+Shader maths only (`shaders/terrain.gdshader`); no texture was edited, and Balanced gains no texture read (it loses one on far ground).
+
+- Mowing stripes now behave like real ones: a pass looks light when its blades lie away from you and dark when they lie toward you, so the bands swap when you turn round, fade when you look across them and stand out more at low angles. Edges are crisp close up and fade out (instead of shimmering) once a band is a pixel or two wide. Greens are striped a greens mower's width (1.1 m) along the line of play.
+- Fixed shadow acne on the ground: the turf shadowed itself in fine contour bands that read as rings and wood grain on every sunlit fairway and green (it disappeared with the sun's shadows off and stayed with flat albedo and no normal map). The ground is now drawn 0.3 m further from the sun in the sun's shadow map only (`shadow_push`), so trees, the golfer and props still shadow the turf exactly as before.
+- The detail normal map is also faded by how much ground a pixel covers (and not read once gone), so its sub-pixel bumps no longer flicker at a distance.
+- Rough: clumps with shaded hollows (from the noise already read); a darker band where the rough stands up beside the first cut.
+- Bunkers: sand a little darker (it clipped to white), floor raked in straight strokes with tine furrows that tilt the normal, edge rakes round the slope, a narrower shaded soil face and a lit turf lip.
+- Divots in the landing zones, on the approach and on the tee, and worn turf where golfers step off the cart path and walk off the tee, all procedural.
+
+Requests, if you want to take the ground further:
+- A tileable **divot / sand-and-seed patch** decal set (albedo + normal, 512 px, a few variants on one sheet). The shader draws flat ellipses today.
+- A **raked sand** normal map (straight tine furrows, ~2.5 cm pitch, tileable across about 1 m) for `assets/terrain/bunker/`. The current bunker normal reads as grain only, so rake lines come from maths.
+- A **macro variation** texture for turf (a 1024 px greyscale, tileable over ~40 m, soft patches and wear) would break up the medium-distance repeat better than the noise does. It could go in a spare channel of an existing texture so Balanced needs no extra read.
+
+## Round 78 (Claude)
+
+Ultra rough colour, and Morning and Golden hour on every level. Midday on Balanced and High is unchanged.
+
+- Ultra now uses `WorldEnv.TURF_DYE` for the rough and first cut, like Balanced and High. With your original dye the Ultra rough rendered dark teal (shade hue ~148 at the tee and from above); SSIL's bounce light didn't rescue it. With TURF_DYE it reads olive to mid green (hue ~89 sunlit, ~112-123 in shade), close to Balanced. Ultra is still a little darker in the rough than Balanced because of SSAO and the denser grass blades, which looks right. The shader keeps your values as its defaults; HoleWorld overrides them on every level now.
+- Golden hour: the low sun lights flat ground weakly (at 12 degrees it delivers about a fifth of its strength), so in a real evening photo the open sky fills the shade and the camera exposes the land brighter. Ours kept the midday exposure and lowered the fill, so shade went near-black green (Balanced shade about RGB 5-13, 15-34, 0-9). Exposure is now x1.3 for Golden hour and the fill 1.7 (was 0.8); shade sits around RGB 16-30, 38-59, 5-17 and sunlit turf reads golden yellow-green.
+- Morning: the mist was a white wall over the far half of the course on Balanced, so the fog is x1.25 the course's (was x1.7). The sun is a touch warmer, the fill a little stronger and exposure x1.1.
+- Matched captures are in the round's notes (/tmp/r78_compare on the build machine). If you rework the golden-hour sky or turf, a slightly cooler tint in deep shade would be more photographic, but keep the rough's red above about 0.2 (sRGB) or ACES turns it teal again.

@@ -20,6 +20,11 @@ func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	c = int(a[0]) if a.size() > 0 else 0
 	q = int(a[1]) if a.size() > 1 else 1
+
+
+func _initialize() -> void:
+	# Built here, not in _init: the gallery places its marshals' signs from
+	# their global transforms, which need the nodes inside the tree.
 	_build()
 
 
@@ -86,6 +91,12 @@ func _key(n: Node) -> String:
 			nm = mn
 	elif n is MeshInstance3D and n.mesh and n.mesh.resource_name != "":
 		nm = n.mesh.resource_name
+	if nm.begins_with("@"):
+		# Unnamed: tell them apart by shader (grass, drinks, foliage ...).
+		var gi := n as GeometryInstance3D
+		var mat: Material = gi.material_override if gi else null
+		if mat is ShaderMaterial and (mat as ShaderMaterial).shader:
+			nm = nm.rstrip("0123456789@_") + ":" + (mat as ShaderMaterial).shader.resource_path.get_file().get_basename()
 	return "%s/%s" % [String(p.name).rstrip("0123456789@_") if p else "", nm.rstrip("0123456789@_")]
 
 
@@ -121,7 +132,7 @@ func _check_mm(mi: MultiMeshInstance3D, groups: Dictionary) -> void:
 	var seen := {}
 	for i in cnt:
 		var xf := base * mm.get_instance_transform(i)
-		if xf.basis.get_scale().length_squared() < 1e-6 or xf.origin.y < -400.0:
+		if xf.basis.get_scale().length_squared() < 1e-4 or xf.origin.y < -400.0:   # hidden (shrunk) instances
 			continue
 		var o := xf.origin
 		if not world.terrain.in_grid(o.x, o.z):
@@ -168,13 +179,17 @@ func _check_mm(mi: MultiMeshInstance3D, groups: Dictionary) -> void:
 				var t4: Vector4 = tr
 				if Vector2(t4.x - o.x, t4.z - o.z).length() < t4.w + 0.2 and absf(t4.y - o.y) < 3.0:
 					g["trunk"] += 1
+					if OS.has_environment("PLACE_EX"):
+						print("TX ", k, " path=", mi.get_path(), " i=", i, " o=", o, " trunk=", t4)
 					g["trunk_at"] = str(o.snapped(Vector3.ONE * 0.1))
 					break
 			var cell := Vector2i(int(floor(o.x / 0.3)), int(floor(o.z / 0.3)))
 			if seen.has(cell):
+				if OS.has_environment("PLACE_EX"):
+					print("SX ", k, " path=", mi.get_path(), " i=", i, " other=", seen[cell], " o=", o)
 				g["stack"] += 1
 				g["stack_at"] = str(o.snapped(Vector3.ONE * 0.1))
-			seen[cell] = true
+			seen[cell] = i
 
 
 func _check_mesh(mi: MeshInstance3D, groups: Dictionary) -> void:
@@ -201,10 +216,14 @@ func _check_mesh(mi: MeshInstance3D, groups: Dictionary) -> void:
 	var bottom := waabb.position.y
 	if bottom > hi + 0.12:
 		g["float"] += 1
+		if OS.has_environment("PLACE_EX"):
+			print("FM ", k, " path=", mi.get_path(), " ctr=", ctr.snapped(Vector3.ONE * 0.01), " bottom=", snappedf(bottom, 0.01), " hi=", snappedf(hi, 0.01))
 		if bottom - hi > g["maxf"]:
 			g["maxf"] = bottom - hi
 			g["maxf_at"] = str(ctr.snapped(Vector3.ONE * 0.1))
 	elif waabb.end.y < lo + 0.03:
 		g["buried"] += 1
+		if OS.has_environment("PLACE_EX"):
+			print("BM ", k, " path=", mi.get_path(), " ctr=", ctr.snapped(Vector3.ONE * 0.01), " end=", snappedf(waabb.end.y, 0.01), " lo=", snappedf(lo, 0.01))
 		g["minb"] = minf(g["minb"], waabb.end.y - lo)
 		g["minb_at"] = str(ctr.snapped(Vector3.ONE * 0.1))

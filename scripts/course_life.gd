@@ -136,6 +136,8 @@ var _mat_seat: ShaderMaterial
 var _club_count := 0
 var _groups: Array = []
 var _vehicles: Array = []
+var _player_cart: Vehicle = null   # round 66
+var park_side := 0.0               # round 68: local x of the clubhouse cart park (0: none)
 var _mower = null
 
 # Small life.
@@ -170,6 +172,13 @@ class Person:
 	var seat := Vector3.ZERO
 	var on_strike: Callable      # called at the moment of impact
 	var hidden := false
+	# Round 82: the Free roam cart's horn. They look round at it for a
+	# moment, and anyone just in front of the cart steps out of its way.
+	var glance_t := 0.0
+	var glance_at := Vector2.ZERO
+	var dodge_t := 0.0
+	var dodge_to := Vector2.INF   # where they stepped to (their target while it lasts)
+	var dodge_back := Vector2.ZERO
 
 
 class Vehicle:
@@ -187,6 +196,7 @@ class Vehicle:
 	var xf := Transform3D()
 	var moving := false
 	var lift := 0.03             # 0.1 on a drawn cart path or fairway
+	var driven := false          # round 66: the player's cart; Game sets xf
 
 
 class Group:
@@ -803,11 +813,19 @@ func _disc(c: Vector2, r: float, fringe: float, col: Color, fcol: Color, lift: f
 func _tee_box(parent: Node3D, c: Vector2, half: Vector2, along: Vector2, col: Color) -> float:
 	var r := Vector2(-along.y, along.x)
 	var sum := 0.0
+	var high := -INF
 	for i in 5:
 		for j in 5:
 			var q := c + r * half.x * (i / 2.0 - 1.0) * 1.2 + along * half.y * (j / 2.0 - 1.0) * 1.2
 			sum += _gy(q.x, q.y)
-	var top := sum / 25.0 + 0.25
+			var qt := c + r * half.x * (i / 2.0 - 1.0) + along * half.y * (j / 2.0 - 1.0)
+			high = maxf(high, _gy(qt.x, qt.y))
+	# Round 69: on a slope the average sat under the ground at the high end,
+	# so the top (and a tee marker on it) sank into the hill there. Raise
+	# it to clear the ground under it, but by no more than 0.35 m (a steep
+	# site stays cut into the hill; markers and people there stand on the
+	# ground, see _on_box).
+	var top := clampf(high + 0.08, sum / 25.0 + 0.25, sum / 25.0 + 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var corners := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
@@ -851,8 +869,13 @@ func _stand_y(p: Vector2) -> float:
 		var along: Vector2 = b[2]
 		var half: Vector2 = b[1]
 		if absf(d.dot(along)) <= half.y + 0.2 and absf(d.dot(Vector2(-along.y, along.x))) <= half.x + 0.2:
-			return b[3]
+			return _on_box(p, b[3])
 	return _gy(p.x, p.y)
+
+
+## Round 69: a tee box's top, or the ground where the hill rises through it.
+func _on_box(p: Vector2, top: float) -> float:
+	return maxf(top, _gy(p.x, p.y))
 
 
 func _path_col() -> Color:
@@ -1040,7 +1063,7 @@ func _build_neighbour_hole() -> void:
 	for sd in [-1.0, 1.0]:
 		var m := Props.tee_marker(Color(0.93, 0.93, 0.9))
 		var mp: Vector2 = tee + Vector2(-tee_dir.y, tee_dir.x) * sd * 3.0 + tee_dir * 2.0
-		m.position = Vector3(mp.x, ttop, mp.y)
+		m.position = Vector3(mp.x, _on_box(mp, ttop), mp.y)
 		add_child(m)
 	# Flag on the green.
 	var pin := green + end_dir * rng.randf_range(-3.0, 4.0) + gr * rng.randf_range(-3.0, 3.0)
@@ -1135,6 +1158,100 @@ func _make_vehicle(mesh_name: String, line: PackedVector2Array, cum: PackedFloat
 		v.riders.append(pr)
 	_vehicles.append(v)
 	return v
+
+
+## Round 66: the cart the player drives in Free roam, with them at the
+## wheel. Game moves it (Vehicle.xf) and hides the rider while they play.
+func player_cart(xf: Transform3D) -> Vehicle:
+	var v := Vehicle.new()
+	v.node = Node3D.new()
+	v.node.name = "PlayerCart"
+	v.node.add_child(_mesh_node("GolfCart"))
+	add_child(v.node)
+	v.driven = true
+	_player_cart = v
+	v.xf = xf
+	v.node.global_transform = xf
+	var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true)
+	pr.vehicle = v
+	pr.seat = CART_SEATS[0]
+	v.riders.append(pr)
+	_vehicles.append(v)
+	return v
+
+
+## Round 77: would a camera at p be inside the clubhouse or (with `carts`)
+## a cart other than the player's? (Keeps the Free roam cart camera out.)
+func cam_blocked(p: Vector3, carts := true) -> bool:
+	if _club_root:
+		var lp := _club_root.transform.affine_inverse() * p
+		if lp.y < 9.0 and CLUB_FOOT.grow(0.4).has_point(Vector2(lp.x, lp.z)):
+			return true
+	if not carts:
+		return false
+	for v: Vehicle in _vehicles:
+		if v == _player_cart:
+			continue
+		var o := v.xf.origin
+		if p.y < o.y + 2.0 and p.y > o.y - 0.3 and Vector2(o.x - p.x, o.z - p.z).length_squared() < 1.2 * 1.2:
+			return true
+	return false
+
+
+## Round 66: is anything of the course's life in the way of the player's
+## cart at p? The clubhouse, a parked or moving cart, or a person on foot.
+func cart_blocked(p: Vector2, skip: Vehicle) -> String:
+	if _club_root:
+		var lp := _club_root.transform.affine_inverse() * Vector3(p.x, _club_root.position.y, p.y)
+		if CLUB_FOOT.grow(0.6).has_point(Vector2(lp.x, lp.z)):
+			return "clubhouse"
+	for v: Vehicle in _vehicles:
+		if v == skip:
+			continue
+		var o := v.xf.origin
+		if Vector2(o.x, o.z).distance_squared_to(p) < 2.0 * 2.0:
+			return "cart"
+	for pr: Person in _people:
+		if pr.vehicle == null and not pr.hidden and pr.p.distance_squared_to(p) < 0.9 * 0.9:
+			return "person"
+	return ""
+
+
+## Round 82: the player's cart sounded its horn at p, heading fwd. People
+## on foot within earshot look round at it for a couple of seconds (unless
+## they are mid-swing); anyone in the cart's way, a few metres ahead,
+## steps to the side and goes back to what they were doing afterwards.
+## Returns how many people reacted.
+func honk(p: Vector2, fwd: Vector2) -> int:
+	var n := 0
+	var right := Vector2(-fwd.y, fwd.x)
+	for pr: Person in _people:
+		if pr.vehicle != null or pr.hidden or pr.seated:
+			continue
+		var to := pr.p - p
+		var d := to.length()
+		if d > HORN_HEAR:
+			continue
+		n += 1
+		if pr.swing_t < 0.0:
+			pr.glance_t = rng.randf_range(1.8, 3.2) * clampf(1.6 - d / HORN_HEAR, 0.6, 1.2)
+			pr.glance_at = p
+		var ahead := to.dot(fwd)
+		var side := to.dot(right)
+		if ahead > -1.0 and ahead < HORN_CLEAR and absf(side) < 2.4 and pr.swing_t < 0.0 and pr.dodge_t <= 0.0 and is_nan(pr.y):
+			var sgn := 1.0 if side >= 0.0 else -1.0
+			var spot := pr.p + right * sgn * (2.9 - absf(side))
+			# Never into a pond.
+			var h := _gy(spot.x, spot.y)
+			if layout.surface_at(spot, h) != HoleLayout.Surf.WATER:
+				pr.dodge_back = pr.target
+				pr.dodge_to = spot
+				pr.target = spot
+				pr.dodge_t = rng.randf_range(3.0, 4.0)
+	return n
+
+const HORN_HEAR := 32.0    # m: how far away people look round at the horn
+const HORN_CLEAR := 9.0    # m: how far ahead of the cart people step aside
 
 
 ## The greenkeeper mows stripes up and down the near part of the fairway.
@@ -1282,7 +1399,7 @@ func _build_next_tee() -> void:
 	for sd in [-1.0, 1.0]:
 		var m := Props.tee_marker(theme.get("flag", Color.WHITE))
 		var mp: Vector2 = best + Vector2(-shot.y, shot.x) * sd * 2.6 + shot * 1.5
-		m.position = Vector3(mp.x, ttop, mp.y)
+		m.position = Vector3(mp.x, _on_box(mp, ttop), mp.y)
 		_near_root.add_child(m)
 	_take(best, 9.0)
 	var g := Group.new()
@@ -1461,6 +1578,7 @@ func _build_clubhouse(near_tee: bool) -> void:
 			pr.y = best_y + TERRACE_Y
 	# A row of parked carts beside the clubhouse.
 	var side_x := 19.5 if rng.randf() < 0.5 else -21.5
+	park_side = side_x     # round 68: the cart park is paved under them
 	for i in PARKED[quality]:
 		var lp := Vector3(side_x, 0, 8.0 - i * 1.6)
 		var wp := xf * lp
@@ -2059,6 +2177,12 @@ func _slow_update() -> void:
 		return
 	if sfx.has_method("set_wind_strength"):
 		sfx.call("set_wind_strength", ws)
+	# Round 80: the gusts heard are the ones the grass and trees show.
+	if sfx.has_method("set_wind_field") and world.foliage_mat:
+		var fd = world.foliage_mat.get_shader_parameter("wind_dir")
+		var fs = world.foliage_mat.get_shader_parameter("wind_strength")
+		if fd is Vector2 and (fs is float or fs is int):
+			sfx.call("set_wind_field", fd, float(fs), Vector2(_cam_pos.x, _cam_pos.z))
 	var cp := _cam_pos
 	if _mower:
 		_sfx_level("mower", _falloff(cp.distance_to(_mower.xf.origin), 40.0, 420.0) * 0.9)
@@ -2093,7 +2217,16 @@ func _sfx_event(n: String, at: Vector3, loud_db: float) -> void:
 	var d := _cam_pos.distance_to(at)
 	if d > 700.0:
 		return
-	sfx.call("life_event", n, loud_db - 20.0 * log(maxf(d, 25.0) / 25.0) / log(10.0))
+	var db := loud_db - 20.0 * log(maxf(d, 25.0) / 25.0) / log(10.0)
+	# Round 72: sound takes its time over distance (343 m/s), so a strike
+	# seen across the course is heard a beat later, as on a broadcast.
+	var lag := d / 343.0
+	if lag < 0.05 or not is_inside_tree():
+		sfx.call("life_event", n, db)
+	else:
+		get_tree().create_timer(lag, false).timeout.connect(func() -> void:
+			if is_instance_valid(sfx):
+				sfx.call("life_event", n, db))
 
 
 func _on_near_strike(pr: Person) -> void:
@@ -2203,7 +2336,8 @@ func _update_walk_group(g: Group) -> void:
 				m.face = g.green - m.p
 			if g.t <= 0.0:
 				for m: Person in g.members:
-					m.clap_t = 0.0
+					# Round 79: not all at once: each joins in a moment apart.
+					m.clap_t = -rng.randf_range(0.0, 0.6)
 				if not g.members.is_empty():
 					var m0: Person = g.members[0]
 					_sfx_event("clap", Vector3(m0.p.x, _gy(m0.p.x, m0.p.y), m0.p.y), -18.0)
@@ -2251,12 +2385,21 @@ func _update_stroll(g: Group) -> void:
 
 
 func _update_vehicle(v: Vehicle, dt: float) -> void:
+	if v.driven:
+		v.node.global_transform = v.xf
+		return
 	var total: float = v.cum[v.cum.size() - 1]
 	if v.park_t > 0.0:
 		v.park_t -= dt
 		v.v = 0.0
 	else:
 		v.v = move_toward(v.v, v.speed, dt * 1.5)
+		# Round 66: wait behind the player's cart rather than drive through it.
+		if _player_cart and _player_cart != v:
+			var ahead_p := _at(v.line, v.cum, v.s + v.dir * 3.0)
+			var po := _player_cart.xf.origin
+			if ahead_p.distance_to(Vector2(po.x, po.z)) < 3.2:
+				v.v = 0.0
 		v.s += v.dir * v.v * dt
 		if v.s <= 0.0 or v.s >= total:
 			v.s = clampf(v.s, 0.0, total)
@@ -2320,12 +2463,23 @@ func _update_people(dt: float) -> void:
 					pr.swing_t = -1.0
 				else:
 					state = 2.0 + u
-			elif pr.clap_t >= 0.0:
+			elif pr.clap_t > -0.9:
 				pr.clap_t += dt
-				state = 4.0 + clampf(1.0 - pr.clap_t / 3.0, 0.0, 1.0)
+				# Round 79: the hands come up over a quarter second instead of
+				# jumping into the clap.
+				state = 4.0 + clampf(minf(pr.clap_t, 1.0 - pr.clap_t / 3.0), 0.0, 1.0)
 				if pr.clap_t > 3.2:
 					pr.clap_t = -1.0
 					state = 0.0
+			pr.glance_t = maxf(0.0, pr.glance_t - dt)
+			if pr.dodge_t > 0.0:
+				pr.dodge_t -= dt
+				if pr.dodge_t <= 0.0:
+					# Back to where they were going, unless their group has
+					# sent them somewhere new meanwhile.
+					if pr.target == pr.dodge_to:
+						pr.target = pr.dodge_back
+					pr.dodge_to = Vector2.INF
 			if pr.swing_t < 0.0 and pr.p.distance_to(pr.target) > 0.05:
 				var step := pr.target - pr.p
 				var dist := step.length()
@@ -2333,10 +2487,17 @@ func _update_people(dt: float) -> void:
 				pr.p += step / dist * mv
 				var want := atan2(step.x, step.y)
 				pr.yaw = lerp_angle(pr.yaw, want, clampf(dt * 6.0, 0.0, 1.0))
-				state = (1.0 if dist > 0.3 else dist / 0.3) * _move_k
+				# Round 79: stride to suit the speed (the shader's full stride
+				# covers 1.45 m/s at size 1), so the feet don't slide.
+				state = (1.0 if dist > 0.3 else dist / 0.3) * _move_k * clampf(pr.speed / (1.45 * pr.size), 0.5, 1.0)
 			else:
-				var want2 := atan2(pr.face.x, pr.face.y)
-				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * 3.0, 0.0, 1.0))
+				var fc := pr.face
+				if pr.glance_t > 0.0:
+					# Round 82: looking round at the cart's horn.
+					if pr.swing_t < 0.0 and pr.glance_at.distance_squared_to(pr.p) > 0.01:
+						fc = pr.glance_at - pr.p
+				var want2 := atan2(fc.x, fc.y)
+				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * (5.0 if pr.glance_t > 0.0 else 3.0), 0.0, 1.0))
 			var gy := pr.y if not is_nan(pr.y) else _stand_y(pr.p) + 0.04
 			xf = Transform3D(Basis(Vector3.UP, pr.yaw).scaled(Vector3.ONE * pr.size), Vector3(pr.p.x, gy, pr.p.y))
 			if pr.club >= 0 and state >= 2.0 and state < 3.0:
@@ -2357,6 +2518,42 @@ func _update_people(dt: float) -> void:
 			mm.set_instance_custom_data(pr.index, cu)
 		if pr.club >= 0:
 			_mm_club.set_instance_transform(pr.club, club_xf)
+
+
+## Round 75: what stands still, for the ground's contact shade (GroundAO):
+## the clubhouse, the next tee, houses and the parked carts. Moving carts,
+## animals and the people's MultiMeshes are left out.
+func ao_still_nodes() -> Array:
+	var skip := {}
+	for v: Vehicle in _vehicles:
+		if v.driven or v.park_t < 1e8:
+			skip[v.node] = true
+	for a in _animals:
+		skip[a["node"]] = true
+	var out: Array = []
+	for c in get_children():
+		if c is Node3D and not (c is GeometryInstance3D and not (c is MeshInstance3D)) and not skip.has(c):
+			out.append(c)
+	return out
+
+
+## Round 75: carts and people on foot within reach of the camera (x, z):
+## ["cart", node, mesh] or ["person", Vector2].
+func ao_moving(cam: Vector2, reach: float) -> Array:
+	var out: Array = []
+	var r2 := reach * reach
+	for v: Vehicle in _vehicles:
+		if not v.driven and v.park_t >= 1e8:
+			continue   # parked for good: painted once
+		var o := v.xf.origin
+		if Vector2(o.x, o.z).distance_squared_to(cam) < r2 and v.node.is_visible_in_tree() and v.node.get_child_count() > 0:
+			var mi := v.node.get_child(0) as MeshInstance3D
+			if mi:
+				out.append(["cart", mi, mi.mesh])
+	for pr: Person in _people:
+		if pr.vehicle == null and not pr.hidden and is_nan(pr.y) and pr.p.distance_squared_to(cam) < r2:
+			out.append(["person", pr.p])
+	return out
 
 
 ## Named points of interest (for tests and tools): the clubhouse, people

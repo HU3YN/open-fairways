@@ -64,8 +64,11 @@ def fade(x, ms_in=2, ms_out=20):
     return x
 
 
-def save(name, x, peak=0.9):
-    x = fade(norm(x, peak))
+def save(name, x, peak=0.9, loop=False):
+    # Round 72: loops are saved without the fade, which dipped them to
+    # silence for 20 ms at every pass of the loop point (made seamless by
+    # loop_noise already).
+    x = norm(x, peak) if loop else fade(norm(x, peak))
     os.makedirs(OUT, exist_ok=True)
     wavfile.write(os.path.join(OUT, name + ".wav"), SR, (x * 32767).astype(np.int16))
 
@@ -293,13 +296,17 @@ def main():
     save("meter_tick", ui_tick(2600, 0.03), 0.25)
     for name, fn in [("amb_coast", ambience_coast), ("amb_forest", ambience_forest), ("amb_desert", ambience_desert)]:
         x = loop_noise(24.0, fn)
-        save(name, x, 0.5)
+        save(name, x, 0.5, loop=True)
     # Round 22 (added at the end, so every sound above stays the same).
-    save("roll", loop_noise(3.0, roll_texture), 0.5)
+    save("roll", loop_noise(3.0, roll_texture), 0.5, loop=True)
     save("lip", lip(), 0.8)
     save("land_hard", thud(0.22, 380, 0.012, 1.0, 1500, 7000) + tone(0.22, 2100, 0.01) * 0.3, 0.6)
     # Round 37.
     save("pin", pin(), 0.75)
+    # Round 72: the strikes, landings by surface and the player's cart are
+    # in tools/make_shot_sounds.py (hit_*, land_grass and land_sand above are
+    # no longer played; they stay so the random stream, and with it every
+    # sound after them, comes out the same).
     print("sounds written to", os.path.abspath(OUT))
 
 

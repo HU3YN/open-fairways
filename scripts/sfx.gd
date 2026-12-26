@@ -1,11 +1,21 @@
 class_name Sfx
 extends Node
 ## Plays the game's sound effects and the looping background ambience.
-## All sounds are WAV files made by tools/make_sounds.py.
+## All sounds are WAV files made by tools/make_sounds.py and the other
+## tools/make_*_sounds.py generators (round 72: make_shot_sounds.py).
 
-const NAMES := ["hit_driver", "hit_iron", "hit_wedge", "hit_putt", "hit_sand", "whoosh",
-	"land_grass", "land_green", "land_sand", "tree_hit", "leaves", "splash", "cup",
-	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard", "pin"]
+## (Round 72: the old hit_* strikes and land_sand are replaced by the
+## strike_* and land_* sounds below, so they are no longer loaded.)
+const NAMES := ["whoosh",
+	"land_grass", "land_green", "tree_hit", "leaves", "splash", "cup",
+	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard", "pin",
+	# Round 72 (tools/make_shot_sounds.py): strikes by club and contact, the
+	# turf, landings by surface, and the player's cart.
+	"strike_driver", "strike_wood", "strike_iron", "strike_wedge", "strike_putt", "strike_sand",
+	"strike_thin", "strike_heavy", "turf_fairway", "turf_rough",
+	"land_fairway", "land_rough", "land_bunker", "land_path", "tree_branch",
+	"cart_brake", "cart_seat", "cart_bump",
+	"cart_horn"]   # round 82: the Free roam cart's horn
 
 ## Ambient bird calls for each course kind (WAVs made by tools/make_bird_sounds.py).
 ## A name listed twice is picked twice as often, a cheap way to weight the choice.
@@ -72,8 +82,33 @@ static func apply_volumes() -> void:
 		AudioServer.set_bus_volume_db(i, linear_to_db(pow(v / 10.0, 2.0)) if v > 0 else -80.0)
 
 
+## A looping copy of a WAV. Round 72: the loop now ends at the sound's
+## last sample. It used to end at data.size() / 2, which is the sample count
+## only for plain 16-bit audio; the WAVs are imported QOA-compressed (about
+## 0.4 bytes a sample), so every loop played only its first fifth and jumped
+## back mid-sound, a click each time round (the ball roll every 0.6 s, the
+## course ambience every 5 s, the cart hum every 1.2 s). The end is one
+## sample short of the length because the player reads the sample after the
+## loop end to smooth between samples, and past the last one it reads junk
+## (checked by capturing the mix in tools/sound_test.gd). The loops are made
+## seamless by their generators, so skipping that one sample is inaudible.
+static func looped(st: AudioStream) -> AudioStreamWAV:
+	if not st is AudioStreamWAV:
+		return null
+	var s: AudioStreamWAV = (st as AudioStreamWAV).duplicate()
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_begin = 0
+	s.loop_end = maxi(roundi(s.get_length() * s.mix_rate) - 1, 1)
+	return s
+
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Round 80: the first Sfx is made at start-up (start menu, or the game
+	# straight away with --quick), just before the first frame is drawn,
+	# which is where the shaders' TIME starts.
+	if _field_t0 < 0:
+		_field_t0 = Time.get_ticks_msec()
 	apply_volumes()
 	for n in NAMES:
 		streams[n] = load("res://audio/%s.wav" % n)
@@ -90,7 +125,15 @@ func _ready() -> void:
 	_setup_roll()
 
 
+## Round 72: tools/sound_test.gd sets log_plays and reads which sounds were
+## asked for, since the tests run with no audio device to listen to.
+var log_plays := false
+var played: Array[String] = []
+
+
 func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
+	if log_plays:
+		played.append(n)
 	if muted or not streams.has(n):
 		return
 	var p := players[next_player]
@@ -109,13 +152,9 @@ var _roll_target := 0.0
 
 
 func _setup_roll() -> void:
-	var s: AudioStreamWAV = load("res://audio/roll.wav")
+	var s := looped(load("res://audio/roll.wav"))
 	if s == null:
 		return
-	s = s.duplicate()
-	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	s.loop_begin = 0
-	s.loop_end = s.data.size() / 2
 	roll = AudioStreamPlayer.new()
 	roll.stream = s
 	roll.volume_db = -80.0
@@ -157,13 +196,9 @@ func set_ambience(kind: String, quality := -1) -> void:
 	if kind == ambience_kind and ambience.playing:
 		_setup_life(kind)
 		return
-	var s: AudioStreamWAV = load("res://audio/amb_%s.wav" % kind)
+	var s := looped(load("res://audio/amb_%s.wav" % kind))
 	if s == null:
 		return
-	s = s.duplicate()
-	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	s.loop_begin = 0
-	s.loop_end = s.data.size() / 2
 	ambience.stream = s
 	ambience.play()
 	ambience_kind = kind
@@ -368,13 +403,9 @@ func set_crowd_ambience(level: float) -> void:
 		return
 	var target := CROWD_MURMUR_DB + linear_to_db(clampf(level, 0.05, 1.5))
 	if not crowd_murmur.playing:
-		var s: AudioStreamWAV = load("res://audio/crowd_murmur.wav")
+		var s := looped(load("res://audio/crowd_murmur.wav"))
 		if s == null:
 			return
-		s = s.duplicate()
-		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		s.loop_begin = 0
-		s.loop_end = s.data.size() / 2
 		crowd_murmur.stream = s
 		crowd_murmur.volume_db = -60.0
 		crowd_murmur.play(randf() * 10.0)
@@ -424,6 +455,16 @@ var _gust_stage := 0     # 0 calm, 1 swelling, 2 holding, 3 fading
 var _gust_t := 0.0
 var _gust_len := 6.0
 var _gust_peak := 1.0
+## Round 80: where the gusts are. When set (set_wind_field), the gust you
+## hear is the one the grass and trees show around the camera: the same
+## bands of wind (shaders/wind_gust.gdshaderinc) on the same clock, so a
+## swell of sound arrives with the ripple through the rough. Otherwise the
+## gusts come at random, as before.
+var _field_on := false
+var _field_dir := Vector2(1, 0)
+var _field_strength := 0.4
+var _field_pos := Vector2.ZERO
+static var _field_t0 := -1
 
 
 func _setup_life(kind: String) -> void:
@@ -467,8 +508,42 @@ func set_wind_strength(s: float) -> void:
 	wind_strength = clampf(s, 0.0, 1.3)
 
 
+## Round 80: the hole's wind (unit direction and the shaders' strength,
+## mph / 15) and the camera's ground position, so gusts follow the
+## visible ones. Cheap: called twice a second.
+func set_wind_field(dir: Vector2, strength: float, cam_xz: Vector2) -> void:
+	_field_on = dir.length() > 0.01
+	_field_dir = dir.normalized() if _field_on else Vector2(1, 0)
+	_field_strength = strength
+	_field_pos = cam_xz
+
+
+## The shaders' wind_gust() on the CPU (keep the two in step). t is the
+## shaders' TIME.
+static func gust_at(xz: Vector2, dir: Vector2, strength: float, t: float) -> float:
+	var d := dir.normalized() if dir.length_squared() > 0.0001 else Vector2(1, 0)
+	var side := Vector2(-d.y, d.x)
+	var along := xz.dot(d)
+	var across := xz.dot(side)
+	var speed := 3.5 + strength * 8.0
+	var bend := sin(across * 0.041 + t * 0.13) * 9.0 + sin(across * 0.13 - t * 0.27) * 2.5
+	var ph := (along - bend - t * speed) / 58.0
+	var k := floorf(ph)
+	var b := ph - k
+	var g := smoothstep(0.0, 0.14, b) * (1.0 - smoothstep(0.16, 0.62, b))
+	g *= 0.5 + 0.5 * sin(across * 0.027 + k * 2.39 + sin(k * 1.7) * 2.0)
+	var d2 := (d + side * 0.35).normalized()
+	var ph2 := (xz.dot(d2) - t * speed * 1.15) / 23.0
+	var b2 := ph2 - floorf(ph2)
+	var g2 := smoothstep(0.0, 0.2, b2) * (1.0 - smoothstep(0.22, 0.7, b2))
+	g2 *= 0.5 + 0.5 * sin(xz.dot(side) * 0.06 + floorf(ph2) * 1.31)
+	return clampf(g + g2 * 0.45, 0.0, 1.0)
+
+
 ## A far-away one-shot ("strike" or "clap") at volume_db (already quiet).
 func life_event(n: String, volume_db: float) -> void:
+	if log_plays:
+		played.append("life:%s:%.2f" % [n, volume_db])
 	if muted or not life_shot_streams.has(n) or volume_db < -60.0:
 		return
 	var p := life_shot_players[next_life_shot]
@@ -510,14 +585,10 @@ func _process(dt: float) -> void:
 
 
 func _make_life_player(n: String) -> AudioStreamPlayer:
-	var s: AudioStreamWAV = load("res://audio/%s.wav" % LIFE_LAYERS[n][0])
+	var s := looped(load("res://audio/%s.wav" % LIFE_LAYERS[n][0]))
 	if s == null:
 		life_allowed.erase(n)
 		return null
-	s = s.duplicate()
-	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	s.loop_begin = 0
-	s.loop_end = s.data.size() / 2
 	var p := AudioStreamPlayer.new()
 	p.stream = s
 	p.volume_db = -60.0
@@ -529,6 +600,21 @@ func _make_life_player(n: String) -> AudioStreamPlayer:
 
 ## Gusts: calm for a while, swell over a few seconds, hold, then fade.
 func _update_gust(dt: float) -> void:
+	if _field_on:
+		# The shaders' TIME runs from the first frame drawn (see _ready)
+		# and wraps every hour.
+		if _field_t0 < 0:
+			_field_t0 = 0
+		var t := fmod((Time.get_ticks_msec() - _field_t0) * 0.001, 3600.0)
+		# Wind is heard from all round: the camera's spot and two spots
+		# across the wind 25 m away, the nearest band counting most.
+		var side := Vector2(-_field_dir.y, _field_dir.x) * 25.0
+		var g0 := gust_at(_field_pos, _field_dir, _field_strength, t)
+		var g1 := gust_at(_field_pos + side, _field_dir, _field_strength, t)
+		var g2 := gust_at(_field_pos - side, _field_dir, _field_strength, t)
+		var want := clampf(g0 * 0.6 + maxf(g1, g2) * 0.4, 0.0, 1.0)
+		gust = move_toward(gust, want, dt * 0.8)
+		return
 	_gust_t += dt
 	var f := clampf(_gust_t / _gust_len, 0.0, 1.0)
 	match _gust_stage:
@@ -553,3 +639,83 @@ func _update_gust(dt: float) -> void:
 				_gust_len = randf_range(0.8, 3.0)
 			3:
 				_gust_len = randf_range(3.0, 5.5)
+
+
+# ---------------------------------------------------------------------------
+# Round 72: the player's golf cart (Free roam and the rides between shots).
+# Three loops made by tools/make_shot_sounds.py: the electric motor's whine,
+# which rises in pitch and level with speed (silent when the cart stands, as
+# a real electric cart is), and the tyres, on grass or on the paved path,
+# crossfaded by where the cart is. Players are made the first time a cart
+# moves, and stopped whenever it is parked, so a round without the cart
+# mixes nothing extra.
+# ---------------------------------------------------------------------------
+
+const CART_LOOPS := {"motor": "cart_motor", "grass": "cart_grass", "path": "cart_path", "reverse": "cart_reverse"}
+var _cart_players := {}
+var _cart_mix := 0.0     # 0 on grass .. 1 on the path, eased
+
+
+## speed_k 0..1 of top speed, on_path: tyres on paving, effort 0..1: throttle
+## pressed (the motor works harder, a touch louder), dt: frame time,
+## backing: in reverse (the beeper sounds).
+func cart_drive(speed_k: float, on_path: bool, effort: float, dt: float, backing := false) -> void:
+	if muted:
+		speed_k = 0.0
+	if _cart_players.is_empty():
+		if speed_k < 0.02:
+			return
+		for n in CART_LOOPS:
+			var p := AudioStreamPlayer.new()
+			p.stream = looped(load("res://audio/%s.wav" % CART_LOOPS[n]))
+			p.bus = "Effects"
+			p.volume_db = -80.0
+			# Sfx itself runs while paused (menus click); the cart should not.
+			p.process_mode = Node.PROCESS_MODE_PAUSABLE
+			add_child(p)
+			_cart_players[n] = p
+	_cart_mix = move_toward(_cart_mix, 1.0 if on_path else 0.0, dt * 2.5)
+	var k := clampf(speed_k, 0.0, 1.0)
+	var e := 1.0 - exp(-dt * 8.0)
+	var want := {
+		"motor": lerpf(-38.0, -18.0, k) + 3.0 * clampf(effort, 0.0, 1.0) * (1.0 - k),
+		"grass": lerpf(-42.0, -21.0, k) + linear_to_db(maxf(1.0 - _cart_mix, 0.001)),
+		"path": lerpf(-44.0, -23.0, k) + linear_to_db(maxf(_cart_mix, 0.001)),
+		"reverse": -24.0,
+	}
+	for n in _cart_players:
+		var p: AudioStreamPlayer = _cart_players[n]
+		if n == "reverse":
+			if backing and not muted and not p.playing:
+				p.volume_db = float(want[n])
+				p.play()
+			elif not backing and p.playing:
+				p.stop()
+			continue
+		if k < 0.02:
+			p.volume_db = lerpf(p.volume_db, -60.0, e)
+			if p.playing and p.volume_db < -55.0:
+				p.stop()
+			continue
+		if not p.playing:
+			p.volume_db = -60.0
+			p.play(randf() * 2.0)
+		p.volume_db = lerpf(p.volume_db, float(want[n]), e)
+		p.pitch_scale = lerpf(0.72, 1.28, k) if n == "motor" else lerpf(0.75, 1.2, k)
+
+
+## Silences the cart at once (getting out, the next hole, a cut).
+func cart_stop() -> void:
+	for n in _cart_players:
+		var p: AudioStreamPlayer = _cart_players[n]
+		p.volume_db = -80.0
+		p.stop()
+
+
+## Which cart loops are sounding (for tools/sound_test.gd).
+func cart_playing() -> Array:
+	var out := []
+	for n in _cart_players:
+		if (_cart_players[n] as AudioStreamPlayer).playing:
+			out.append(n)
+	return out

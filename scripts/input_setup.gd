@@ -26,6 +26,13 @@ static func setup() -> void:
 	_action("help", [_key(KEY_H), _key(KEY_F1), _pad(JOY_BUTTON_X)])
 	_action("pause", [_key(KEY_ESCAPE), _key(KEY_P), _pad(JOY_BUTTON_START)])
 	_action("fullscreen", [_key(KEY_F11)])
+	# Round 82: Free roam, while driving the cart: the course map, the
+	# horn, and hold to have the cart drive itself to your ball. (The pad
+	# buttons are the club buttons and the gimme click, which do nothing
+	# while you drive.)
+	_action("roam_map", [_key(KEY_M), _pad(JOY_BUTTON_LEFT_STICK)])
+	_action("horn", [_key(KEY_B), _pad(JOY_BUTTON_LEFT_SHOULDER)])
+	_action("cart_auto", [_key(KEY_G), _pad(JOY_BUTTON_RIGHT_SHOULDER)])
 	_action("ui_left2", [_key(KEY_A), _axis(JOY_AXIS_LEFT_X, -1.0)])
 	_action("ui_right2", [_key(KEY_D), _axis(JOY_AXIS_LEFT_X, 1.0)])
 	_action("ui_up2", [_key(KEY_W), _axis(JOY_AXIS_LEFT_Y, -1.0)])

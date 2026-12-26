@@ -81,7 +81,7 @@ func set_ball(p: Vector3) -> void:
 	ball_mesh.global_position = p
 	if camera:
 		var d := camera.global_position.distance_to(p)
-		var s := maxf(1.0, d * 0.0055)
+		var s := maxf(1.0, d * 0.0055 * _zoom())
 		ball_mesh.scale = Vector3.ONE * s
 
 
@@ -121,6 +121,7 @@ func _process(dt: float) -> void:
 	if camera == null:
 		return
 	var cam := camera.global_position
+	var zs := _zoom()
 	# Tracer: a fading ribbon, wider when far so it stays visible.
 	tracer_mesh.clear_surfaces()
 	if tracer_alpha > 0.01 and tracer_pts.size() >= 1:
@@ -129,13 +130,19 @@ func _process(dt: float) -> void:
 			tp = tracer_pts.duplicate()
 			tp.append(tracer_head)
 		if tp.size() >= 2:
-			_ribbon(tracer_mesh, tp, cam, 0.0035, Color(1.0, 0.96, 0.86, 0.85 * tracer_alpha), true, false)
+			_ribbon(tracer_mesh, tp, cam, 0.0035 * zs, Color(1.0, 0.96, 0.86, 0.85 * tracer_alpha), true, false)
 	arc_mesh.clear_surfaces()
 	if show_arc and arc_pts.size() >= 2:
-		_ribbon(arc_mesh, arc_pts, cam, 0.0028, Color(1, 1, 1, 0.75), false, true)
+		_ribbon(arc_mesh, arc_pts, cam, 0.0028 * zs, Color(1, 1, 1, 0.75), false, true)
 	putt_mesh.clear_surfaces()
 	if show_putt and putt_pts.size() >= 2:
-		_ribbon(putt_mesh, putt_pts, cam, 0.0022, Color(1, 1, 1, 0.6), false, false)
+		_ribbon(putt_mesh, putt_pts, cam, 0.0022 * zs, Color(1, 1, 1, 0.6), false, false)
+
+
+## Round 77: how much narrower the lens is than the usual 52 degrees, so
+## the lines keep the same thickness on screen when the camera zooms in.
+func _zoom() -> float:
+	return tan(deg_to_rad(clampf(camera.fov, 10.0, 90.0) * 0.5)) / tan(deg_to_rad(26.0))
 
 
 func fade_tracer(dt: float) -> void:

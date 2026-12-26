@@ -52,6 +52,7 @@ var settings_box: VBoxContainer          # round 51: the pause menu's Settings p
 var volume_btns := {}                    # key -> VolumeButton
 var settings_open := false
 var rumble_btn: Button
+var rides_btn: Button     # round 67
 var unplayable_btn: Button
 var prac_spot_btn: Button
 var prac_hole_btn: Button
@@ -631,6 +632,8 @@ func _build_pause() -> void:
 		set_volume_label(vb.key, Sfx.load_volume(vb.key))
 	rumble_btn = button("Rumble: on", "rumble", settings_box)     # round 38: controller rumble
 	rumble_btn.custom_minimum_size = Vector2(420, 56)
+	rides_btn = button("Cart rides: on", "rides", settings_box)     # round 67: ride the cart between shots
+	rides_btn.custom_minimum_size = Vector2(420, 56)
 	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	settings_box.add_child(hint)
@@ -655,6 +658,7 @@ func show_settings(on: bool, from_menu := false) -> void:
 		(pause_panel as ColorRect).color.a = 0.88 if on else 0.6   # the menu's rows don't show through
 		if on:
 			set_rumble_label(Game.load_rumble())
+			set_rides_label(Game.load_rides())
 	if on:
 		(volume_btns["master"] as Button).grab_focus()
 	elif not from_menu:
@@ -697,6 +701,11 @@ func set_practice(on: bool) -> void:
 	unplayable_btn.visible = not on
 	(pause_box.get_child(4) as Button).visible = not on      # Restart round
 	(pause_box.get_child(3) as Button).text = "RESTART SPOT" if on else "RESTART HOLE"
+
+
+func set_rides_label(on: bool) -> void:
+	if rides_btn:
+		rides_btn.text = "CART RIDES: ON" if on else "CART RIDES: OFF"
 
 
 func set_rumble_label(on: bool) -> void:
@@ -967,7 +976,7 @@ func hide_shot_stats() -> void:
 ## INTRO while the camera flies over a new hole (only the hole card);
 ## SWING while you swing (the bar and your club, the rest fades away);
 ## FLIGHT while the ball is in the air (nothing but the ball).
-enum Focus { FULL, INTRO, SWING, FLIGHT }
+enum Focus { FULL, INTRO, SWING, FLIGHT, DRIVE }
 const METER_SCALE := 0.74
 const METER_ALPHA := 0.8
 const FOCUS_ALPHA := {
@@ -975,6 +984,7 @@ const FOCUS_ALPHA := {
 	Focus.INTRO: {"info": 0.0, "club": 0.0, "meter": 0.0, "pin": 0.0},
 	Focus.SWING: {"info": 0.0, "club": 0.85, "meter": METER_ALPHA, "pin": 0.0},
 	Focus.FLIGHT: {"info": 0.0, "club": 0.0, "meter": 0.0, "pin": 0.0},
+	Focus.DRIVE: {"info": 1.0, "club": 0.0, "meter": 0.0, "pin": 1.0},     # round 66: driving the cart
 }
 var focus := Focus.FULL
 var _focus_items := {"info": [], "club": [], "meter": [], "pin": []}
@@ -1282,6 +1292,14 @@ class Minimap extends Control:
 	var land := Vector2.ZERO
 	var show_land := false
 	var flight := PackedVector2Array()
+	# Round 82 (Free roam only): the hole's cart path, your cart and, while
+	# it drives itself, the way ahead. Empty / off in every other mode.
+	var path := PackedVector2Array()       # world points
+	var show_cart := false
+	var cart := Vector2.ZERO
+	var cart_dir := Vector2(0, 1)
+	var ahead := PackedVector2Array()      # world points
+	var _path_px := PackedVector2Array()   # path on the map, made once per hole
 
 	const COLORS := {
 		HoleLayout.Surf.ROUGH: Color(0.27, 0.40, 0.19),
@@ -1319,6 +1337,18 @@ class Minimap extends Control:
 				# Trees as dark dots would be costly; keep it clean.
 				img.set_pixel(x, y, c)
 		tex = ImageTexture.create_from_image(img)
+		path = PackedVector2Array()
+		_path_px = PackedVector2Array()
+		ahead = PackedVector2Array()
+		show_cart = false
+		queue_redraw()
+
+	## Round 82: the cart path to draw (Free roam); mapped once here.
+	func set_path(line: PackedVector2Array) -> void:
+		path = line
+		_path_px = PackedVector2Array()
+		for q in line:
+			_path_px.append(to_map(q))
 		queue_redraw()
 
 	func _to_world(px: Vector2) -> Vector2:
@@ -1340,6 +1370,8 @@ class Minimap extends Control:
 		if tex == null:
 			return
 		draw_texture(tex, Vector2.ZERO)
+		if _path_px.size() >= 2:
+			draw_polyline(_path_px, Color(0.86, 0.82, 0.72, 0.75), 2.0, true)
 		var pin := to_map(layout.pin)
 		draw_line(pin, pin - Vector2(0, 14), Color(1, 1, 1), 1.5)
 		draw_colored_polygon(PackedVector2Array([pin - Vector2(0, 14), pin - Vector2(-8, 11), pin - Vector2(0, 8)]), Color(0.92, 0.3, 0.25))
@@ -1355,6 +1387,29 @@ class Minimap extends Control:
 			draw_polyline(pts, Color(1, 0.95, 0.8, 0.9), 1.5, true)
 		draw_circle(b, 4.0, Color(0.1, 0.1, 0.1))
 		draw_circle(b, 3.0, Color(1, 1, 1))
+		if show_cart:
+			_draw_cart()
+
+	## Round 82: the way ahead (dashed gold) and the cart, a small gold
+	## arrow pointing the way it faces.
+	func _draw_cart() -> void:
+		var c := to_map(cart)
+		c = c.clamp(Vector2(4, 4), custom_minimum_size - Vector2(4, 4))
+		if ahead.size() >= 1:
+			var prev := c
+			for p in ahead:
+				var q := to_map(p)
+				draw_dashed_line(prev, q, Color(0.96, 0.76, 0.33, 0.95), 2.0, 5.0)
+				prev = q
+		var right := HoleLayout.right_of(up)
+		var d := Vector2(cart_dir.dot(right), -cart_dir.dot(up)).normalized()
+		if d == Vector2.ZERO:
+			d = Vector2(0, -1)
+		var sd := Vector2(-d.y, d.x)
+		var tri := PackedVector2Array([c + d * 8.0, c - d * 5.0 + sd * 5.5, c - d * 2.5, c - d * 5.0 - sd * 5.5])
+		var edge := PackedVector2Array([c + d * 9.5, c - d * 6.2 + sd * 6.8, c - d * 3.0, c - d * 6.2 - sd * 6.8])
+		draw_colored_polygon(edge, Color(0.08, 0.08, 0.08, 0.9))
+		draw_colored_polygon(tri, Color(0.96, 0.76, 0.33))
 
 
 class ScorecardView extends Control:

@@ -15,6 +15,10 @@ uniform sampler2D bark_normal : hint_normal, filter_linear_mipmap, repeat_enable
 uniform sampler2D bark_roughness : filter_linear_mipmap, repeat_enable;
 
 uniform float near_fade = 6.0;
+// Round 80: the sun (direction toward it, world space; colour x energy),
+// set by Atmosphere. With no sun given the leaves light as before.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_light = vec3(0.0);
 // Where the leaf texture on crown cores fades out (Claude, round 16: the
 // laptop renderer brings this in closer to save fill cost).
 uniform vec2 core_detail = vec2(52.0, 155.0);
@@ -64,20 +68,51 @@ void vertex() {
 	VERTEX.xz *= 1.0 + crown * (vec2(0.12, -0.065) * habit + lobe * 0.065);
 	VERTEX.y += crown * (0.57 * lobe - 0.085 * habit * (VERTEX.y - 4.8));
 	float underside = smoothstep(2.0, 8.0, VERTEX.y + 1.1 * lobe);
-	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.67, 0.73, 0.72), vec3(1.03, 1.01, 0.92), underside), leaf * smoothstep(1.7, 3.6, VERTEX.y));
+	COLOR.rgb *= mix(vec3(1.0), mix(vec3(0.76, 0.82, 0.80), vec3(1.03, 1.01, 0.92), underside), leaf * smoothstep(1.7, 3.6, VERTEX.y));
 	VERTEX.xz += lean * (0.084 * crown_height);
 	VERTEX.y += 0.067 * dot(lean, VERTEX.xz) * smoothstep(0.0, 2.0, crown_height);
+	// Round 80: wind in three layers, all after the crown shaping above
+	// (TreeFactory.crown_bend mirrors only that shaping, not the sway, so
+	// the ball's crown spheres still match):
+	// 1. the whole tree sways slowly and a little, bending like a
+	//    cantilever (nothing at the root, most at the top), leaning
+	//    downwind with the wind's strength and further in each gust;
+	// 2. limbs bob at about half a second, each part of the crown in its own
+	//    rhythm, more the further it reaches from the trunk (wood and the
+	//    leaves on it move together, so leaves stay on their branches);
+	// 3. leaves flutter fast and small, and their normals shimmer with it,
+	//    so the light twinkles across a crown in a breeze.
+	// Even on a still day the air moves a little.
 	float hfac = max(VERTEX.y, 0.0);
-	float ph = wp.x * 0.21 + wp.z * 0.17;
-	float sway = sin(TIME * 1.3 + ph) * 0.6 + sin(TIME * 2.7 + ph * 2.1) * 0.25;
+	vec3 base = MODEL_MATRIX[3].xyz;
+	float air = 0.06 + wind_strength;
+	float ph = dot(base.xz, vec2(0.21, 0.17));
 	// Gusts use the tree's base position, so the whole crown leans together
 	// as a band of wind passes, and the leaves toss harder.
-	vec3 base = MODEL_MATRIX[3].xyz;
 	float g = wind_gust(base.xz, wind_dir, wind_strength);
-	vec3 push = vec3(wind_dir.x, 0.0, wind_dir.y) * ((0.4 + sway) * wind_strength * 0.012 + g * (0.006 + wind_strength * 0.02)) * hfac;
-	push += vec3(sin(TIME * 3.1 + VERTEX.y * 3.0 + ph), 0.0, cos(TIME * 2.5 + VERTEX.x * 3.0)) * 0.025 * leaf * wind_strength * (1.0 + g * 1.8);
+	vec3 down_wind = vec3(wind_dir.x, 0.0, wind_dir.y);
+	vec3 cross_wind = vec3(-wind_dir.y, 0.0, wind_dir.x);
+	float hn = hfac * 0.125;
+	float bend = hn * hn;
+	float slow = sin(TIME * 0.62 + ph) * 0.65 + sin(TIME * 1.17 + ph * 1.6) * 0.35;
+	float tree_lean = air * (0.05 + 0.035 * slow) + g * (0.03 + 0.15 * wind_strength);
+	vec3 push = (down_wind * tree_lean + cross_wind * (sin(TIME * 0.83 + ph * 1.3) * air * 0.018)) * bend;
+	float reach = min(length(VERTEX.xz) * 0.333, 1.4);
+	float bph = dot(VERTEX, vec3(0.47, 0.31, 0.39)) + ph * 2.0;
+	float limb = sin(TIME * 2.6 + bph) * 0.7 + sin(TIME * 4.3 + bph * 1.4) * 0.3;
+	// Shrubs have no trunk: their whole clump tosses like a crown.
+	float limber = max(crown, 0.6 * smoothstep(0.3, 1.2, hfac));
+	push += (vec3(0.0, 0.7, 0.0) + down_wind * 0.5) * (limb * limber * reach * air * (0.045 + 0.06 * g));
 	// Convert the world-space push into the instance's local space.
-	VERTEX += (inverse(mat3(MODEL_MATRIX)) * push) * (0.3 + leaf * 0.7);
+	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
+	if (leaf > 0.5) {
+		float fph = dot(VERTEX, vec3(4.7, 3.9, 5.3)) + ph * 5.0;
+		float flick = sin(TIME * 9.0 + fph) * 0.6 + sin(TIME * 14.3 + fph * 1.7) * 0.4;
+		float flutter = min(air, 1.0) * (1.0 + 1.6 * g);
+		VERTEX += NORMAL * (flick * flutter * (UV.x >= 0.0 ? 0.022 : 0.008));
+		vec3 tilt = vec3(sin(fph * 1.31), cos(fph * 0.77), sin(fph * 0.53 + 1.0));
+		NORMAL = normalize(NORMAL + tilt * (flick * flutter * 0.2));
+	}
 	fwpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	cam_dist = length(fwpos - CAMERA_POSITION_WORLD);
 }
@@ -97,6 +132,14 @@ void fragment() {
 	// screen-space light into coloured squares in far tree lines on Ultra.)
 	if (!(dot(NORMAL, NORMAL) > 0.25)) {
 		NORMAL = VIEW;
+	}
+	// Round 80: leaf normals point out of the crown. With culling off, the
+	// renderer turns a card's normal round when its back faces the camera,
+	// so about half the cards lit as if they faced into the crown: random
+	// dark cards on the sunny side, and a black underside. Keep the
+	// crown's own normal on both sides of a leaf.
+	if (COLOR.a > 0.5 && !FRONT_FACING) {
+		NORMAL = -NORMAL;
 	}
 	// The laptop renderer works in sRGB already (OUTPUT_IS_SRGB), so the
 	// conversion there would darken the leaves to brown.
@@ -156,6 +199,12 @@ void fragment() {
 		float furrow = abs(sin(phase) + 0.35 * cos(phase * 2.7));
 		base *= 1.0 - 0.26 * (1.0 - smoothstep(0.02, 0.35, furrow)) * (1.0 - smoothstep(5.0, 18.0, cam_dist));
 	}
+	// Round 80: far tree lines take on the air's tone: a little lighter and
+	// less saturated with distance (the sky's light on many leaf tops),
+	// instead of the same dark green as a tree at the tee.
+	float far = smoothstep(90.0, 420.0, cam_dist);
+	float lum = dot(base, vec3(0.30, 0.59, 0.11));
+	base = mix(base, vec3(lum) * vec3(0.94, 1.0, 1.05), far * 0.28) * (1.0 + 0.2 * far);
 	// Screen-door fade: a fixed dither pattern drops more pixels the closer
 	// the leaves are, which keeps the cheap alpha-scissor (no sorting).
 	float fade = smoothstep(near_fade * 0.4, near_fade, cam_dist);
@@ -174,6 +223,27 @@ void fragment() {
 	float grazing = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
 	RIM = grazing * COLOR.a * 0.11;
 	RIM_TINT = 0.82;
-	SPECULAR = mix(0.09, 0.14, COLOR.a);
+	// Round 80: leaves are translucent. Looking toward the sun, the
+	// crown's thin edges on its sunny side glow yellow-green with light
+	// coming through them, while the near side (in the crown's own shade)
+	// stays dark. The waxy sheen is turned down then, so the edges glow
+	// green instead of grey.
+	vec3 sun_v = mat3(VIEW_MATRIX) * sun_dir;
+	float toward = max(dot(-VIEW, sun_v), 0.0);
+	SPECULAR = mix(0.09, 0.14, COLOR.a) * (1.0 - 0.75 * toward * COLOR.a);
 	BACKLIGHT = base * 0.36 * COLOR.a;
+	vec3 nw = mat3(INV_VIEW_MATRIX) * NORMAL;
+	float edge = 1.0 - abs(dot(NORMAL, VIEW));
+	float sunny_side = smoothstep(-0.25, 0.45, dot(nw, sun_dir));
+	float through = toward * toward * toward * (0.2 + edge * edge) * sunny_side;
+	// The underside of a crown is lit by the sunny grass around it, not
+	// only by the sky (which a down-facing leaf barely sees), so it is
+	// dark green, not black: a soft bounce of the leaf's own hue at a
+	// fixed fraction of the sunlight, strongest on leaves facing down.
+	float below = clamp(-nw.y, 0.0, 1.0);
+	float alb_lum = dot(ALBEDO, vec3(0.30, 0.59, 0.11));
+	vec3 hue = min(ALBEDO / max(alb_lum, 0.004), vec3(2.5)) * vec3(0.92, 1.04, 0.7);
+	float sun_lum = dot(sun_light, vec3(0.30, 0.59, 0.11)) * max(sun_dir.y, 0.0);
+	vec3 bounce = hue * (sun_lum * (OUTPUT_IS_SRGB ? 0.05 : 0.009) * (0.15 + 0.85 * below));
+	EMISSION = COLOR.a * (bounce + ALBEDO * sun_light * (through * vec3(0.95, 0.85, 0.32)));
 }
