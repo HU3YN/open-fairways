@@ -119,6 +119,23 @@ func glide_to_aim() -> float:
 	return _glide_len
 
 
+## Round 71: about how long glide_to_aim() would take from here to the aim
+## view of a ball at p_ball (for planning the golfer's walk up to it).
+func glide_estimate(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> float:
+	var d3 := Vector3(p_dir.x, 0.0, p_dir.y)
+	var r3 := Vector3(-d3.z, 0.0, d3.x)
+	var tp := p_ball - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95
+	if p_putting:
+		tp = p_ball - d3 * 3.4 + r3 * 0.55 + Vector3.UP * 1.45
+	tp = _clear_of_trees(p_ball + Vector3.UP * 1.2, tp, 1.6)
+	var a := Vector2(global_position.x - p_ball.x, global_position.z - p_ball.z)
+	var b := Vector2(tp.x - p_ball.x, tp.z - p_ball.z)
+	var turn := 0.0
+	if a.length() > 0.3 and b.length() > 0.3:
+		turn = absf(a.angle_to(b))
+	return clampf(0.95 + 1.9 * turn / PI + global_position.distance_to(tp) / 70.0, 0.95, 3.0)
+
+
 func gliding() -> bool:
 	return _glide_t >= 0.0
 
