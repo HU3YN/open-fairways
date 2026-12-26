@@ -28,6 +28,7 @@ changes what tools/make_sounds.py makes.
   cart_brake      a short brake squeal and the pedal's ratchet click
   cart_seat       someone getting in or out: seat creak, springs settling
   cart_bump       the cart bumping something: a thump and clubs rattling
+  cart_horn       round 82: the cart's little electric horn, two short beeps
 
 How the strikes are built: a real club-on-ball sound is mostly a very
 short broadband "click" (the impact itself, a millisecond or two), a body
@@ -425,6 +426,31 @@ def cart_reverse():
     return tone * gate
 
 
+def cart_horn():
+    """Round 82: a small 12 V disc horn, as on a golf cart: a steel
+    diaphragm buzzed by a contact breaker. The breaker gives a rich,
+    slightly ragged pulse train near 410 Hz; the diaphragm and the horn's
+    little bell ring at a few kHz on top. Two short presses, "meep-meep",
+    the second a touch longer. Built from fixed numbers (no random draws),
+    so adding it changes none of the other sounds."""
+    s = 0.72
+    t = t_axis(s)
+    out = np.zeros_like(t)
+    for st, dur in ((0.0, 0.15), (0.22, 0.24)):
+        gate = np.clip((t - st) / 0.008, 0, 1) * np.clip((st + dur - t) / 0.02, 0, 1)
+        # The pitch sags a little as the breaker's contacts warm up.
+        f = 410.0 * (1.0 - 0.025 * np.clip((t - st) / dur, 0, 1)) * (1 + 0.004 * np.sin(2 * np.pi * 31 * t))
+        ph = np.cumsum(f) / SR
+        # Pulse train with a short duty cycle, softened: buzzy, not a pure tone.
+        saw = (ph % 1.0)
+        pulse = np.tanh(6.0 * (np.cos(2 * np.pi * ph) - 0.35)) + 0.2 * (saw - 0.5)
+        out += pulse * gate
+    body = bandpass(out, 300, 5200, 2)
+    ring = bandpass(out, 2300, 3100, 2) * 1.6 + bandpass(out, 1150, 1500, 2) * 0.9
+    tone = np.tanh(1.4 * (body * 0.8 + ring))
+    return outdoors(lowpass(tone, 6500, 2), 0.6)
+
+
 def main():
     save("strike_driver", strike_driver(), 0.93)
     save("strike_wood", strike_wood(), 0.9)
@@ -448,6 +474,7 @@ def main():
     save("cart_brake", cart_brake(), 0.55)
     save("cart_seat", cart_seat(), 0.55)
     save("cart_bump", cart_bump(), 0.7)
+    save("cart_horn", cart_horn(), 0.6)
     print("sounds written to", os.path.abspath(OUT))
 
 

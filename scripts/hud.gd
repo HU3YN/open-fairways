@@ -1292,6 +1292,14 @@ class Minimap extends Control:
 	var land := Vector2.ZERO
 	var show_land := false
 	var flight := PackedVector2Array()
+	# Round 82 (Free roam only): the hole's cart path, your cart and, while
+	# it drives itself, the way ahead. Empty / off in every other mode.
+	var path := PackedVector2Array()       # world points
+	var show_cart := false
+	var cart := Vector2.ZERO
+	var cart_dir := Vector2(0, 1)
+	var ahead := PackedVector2Array()      # world points
+	var _path_px := PackedVector2Array()   # path on the map, made once per hole
 
 	const COLORS := {
 		HoleLayout.Surf.ROUGH: Color(0.27, 0.40, 0.19),
@@ -1329,6 +1337,18 @@ class Minimap extends Control:
 				# Trees as dark dots would be costly; keep it clean.
 				img.set_pixel(x, y, c)
 		tex = ImageTexture.create_from_image(img)
+		path = PackedVector2Array()
+		_path_px = PackedVector2Array()
+		ahead = PackedVector2Array()
+		show_cart = false
+		queue_redraw()
+
+	## Round 82: the cart path to draw (Free roam); mapped once here.
+	func set_path(line: PackedVector2Array) -> void:
+		path = line
+		_path_px = PackedVector2Array()
+		for q in line:
+			_path_px.append(to_map(q))
 		queue_redraw()
 
 	func _to_world(px: Vector2) -> Vector2:
@@ -1350,6 +1370,8 @@ class Minimap extends Control:
 		if tex == null:
 			return
 		draw_texture(tex, Vector2.ZERO)
+		if _path_px.size() >= 2:
+			draw_polyline(_path_px, Color(0.86, 0.82, 0.72, 0.75), 2.0, true)
 		var pin := to_map(layout.pin)
 		draw_line(pin, pin - Vector2(0, 14), Color(1, 1, 1), 1.5)
 		draw_colored_polygon(PackedVector2Array([pin - Vector2(0, 14), pin - Vector2(-8, 11), pin - Vector2(0, 8)]), Color(0.92, 0.3, 0.25))
@@ -1365,6 +1387,29 @@ class Minimap extends Control:
 			draw_polyline(pts, Color(1, 0.95, 0.8, 0.9), 1.5, true)
 		draw_circle(b, 4.0, Color(0.1, 0.1, 0.1))
 		draw_circle(b, 3.0, Color(1, 1, 1))
+		if show_cart:
+			_draw_cart()
+
+	## Round 82: the way ahead (dashed gold) and the cart, a small gold
+	## arrow pointing the way it faces.
+	func _draw_cart() -> void:
+		var c := to_map(cart)
+		c = c.clamp(Vector2(4, 4), custom_minimum_size - Vector2(4, 4))
+		if ahead.size() >= 1:
+			var prev := c
+			for p in ahead:
+				var q := to_map(p)
+				draw_dashed_line(prev, q, Color(0.96, 0.76, 0.33, 0.95), 2.0, 5.0)
+				prev = q
+		var right := HoleLayout.right_of(up)
+		var d := Vector2(cart_dir.dot(right), -cart_dir.dot(up)).normalized()
+		if d == Vector2.ZERO:
+			d = Vector2(0, -1)
+		var sd := Vector2(-d.y, d.x)
+		var tri := PackedVector2Array([c + d * 8.0, c - d * 5.0 + sd * 5.5, c - d * 2.5, c - d * 5.0 - sd * 5.5])
+		var edge := PackedVector2Array([c + d * 9.5, c - d * 6.2 + sd * 6.8, c - d * 3.0, c - d * 6.2 - sd * 6.8])
+		draw_colored_polygon(edge, Color(0.08, 0.08, 0.08, 0.9))
+		draw_colored_polygon(tri, Color(0.96, 0.76, 0.33))
 
 
 class ScorecardView extends Control:

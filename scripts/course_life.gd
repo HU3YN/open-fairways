@@ -172,6 +172,13 @@ class Person:
 	var seat := Vector3.ZERO
 	var on_strike: Callable      # called at the moment of impact
 	var hidden := false
+	# Round 82: the Free roam cart's horn. They look round at it for a
+	# moment, and anyone just in front of the cart steps out of its way.
+	var glance_t := 0.0
+	var glance_at := Vector2.ZERO
+	var dodge_t := 0.0
+	var dodge_to := Vector2.INF   # where they stepped to (their target while it lasts)
+	var dodge_back := Vector2.ZERO
 
 
 class Vehicle:
@@ -1208,6 +1215,43 @@ func cart_blocked(p: Vector2, skip: Vehicle) -> String:
 		if pr.vehicle == null and not pr.hidden and pr.p.distance_squared_to(p) < 0.9 * 0.9:
 			return "person"
 	return ""
+
+
+## Round 82: the player's cart sounded its horn at p, heading fwd. People
+## on foot within earshot look round at it for a couple of seconds (unless
+## they are mid-swing); anyone in the cart's way, a few metres ahead,
+## steps to the side and goes back to what they were doing afterwards.
+## Returns how many people reacted.
+func honk(p: Vector2, fwd: Vector2) -> int:
+	var n := 0
+	var right := Vector2(-fwd.y, fwd.x)
+	for pr: Person in _people:
+		if pr.vehicle != null or pr.hidden or pr.seated:
+			continue
+		var to := pr.p - p
+		var d := to.length()
+		if d > HORN_HEAR:
+			continue
+		n += 1
+		if pr.swing_t < 0.0:
+			pr.glance_t = rng.randf_range(1.8, 3.2) * clampf(1.6 - d / HORN_HEAR, 0.6, 1.2)
+			pr.glance_at = p
+		var ahead := to.dot(fwd)
+		var side := to.dot(right)
+		if ahead > -1.0 and ahead < HORN_CLEAR and absf(side) < 2.4 and pr.swing_t < 0.0 and pr.dodge_t <= 0.0 and is_nan(pr.y):
+			var sgn := 1.0 if side >= 0.0 else -1.0
+			var spot := pr.p + right * sgn * (2.9 - absf(side))
+			# Never into a pond.
+			var h := _gy(spot.x, spot.y)
+			if layout.surface_at(spot, h) != HoleLayout.Surf.WATER:
+				pr.dodge_back = pr.target
+				pr.dodge_to = spot
+				pr.target = spot
+				pr.dodge_t = rng.randf_range(3.0, 4.0)
+	return n
+
+const HORN_HEAR := 32.0    # m: how far away people look round at the horn
+const HORN_CLEAR := 9.0    # m: how far ahead of the cart people step aside
 
 
 ## The greenkeeper mows stripes up and down the near part of the fairway.
@@ -2418,6 +2462,15 @@ func _update_people(dt: float) -> void:
 				if pr.clap_t > 3.2:
 					pr.clap_t = -1.0
 					state = 0.0
+			pr.glance_t = maxf(0.0, pr.glance_t - dt)
+			if pr.dodge_t > 0.0:
+				pr.dodge_t -= dt
+				if pr.dodge_t <= 0.0:
+					# Back to where they were going, unless their group has
+					# sent them somewhere new meanwhile.
+					if pr.target == pr.dodge_to:
+						pr.target = pr.dodge_back
+					pr.dodge_to = Vector2.INF
 			if pr.swing_t < 0.0 and pr.p.distance_to(pr.target) > 0.05:
 				var step := pr.target - pr.p
 				var dist := step.length()
@@ -2427,8 +2480,13 @@ func _update_people(dt: float) -> void:
 				pr.yaw = lerp_angle(pr.yaw, want, clampf(dt * 6.0, 0.0, 1.0))
 				state = (1.0 if dist > 0.3 else dist / 0.3) * _move_k
 			else:
-				var want2 := atan2(pr.face.x, pr.face.y)
-				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * 3.0, 0.0, 1.0))
+				var fc := pr.face
+				if pr.glance_t > 0.0:
+					# Round 82: looking round at the cart's horn.
+					if pr.swing_t < 0.0 and pr.glance_at.distance_squared_to(pr.p) > 0.01:
+						fc = pr.glance_at - pr.p
+				var want2 := atan2(fc.x, fc.y)
+				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * (5.0 if pr.glance_t > 0.0 else 3.0), 0.0, 1.0))
 			var gy := pr.y if not is_nan(pr.y) else _stand_y(pr.p) + 0.04
 			xf = Transform3D(Basis(Vector3.UP, pr.yaw).scaled(Vector3.ONE * pr.size), Vector3(pr.p.x, gy, pr.p.y))
 			if pr.club >= 0 and state >= 2.0 and state < 3.0:

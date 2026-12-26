@@ -14,7 +14,8 @@ const NAMES := ["whoosh",
 	"strike_driver", "strike_wood", "strike_iron", "strike_wedge", "strike_putt", "strike_sand",
 	"strike_thin", "strike_heavy", "turf_fairway", "turf_rough",
 	"land_fairway", "land_rough", "land_bunker", "land_path", "tree_branch",
-	"cart_brake", "cart_seat", "cart_bump"]
+	"cart_brake", "cart_seat", "cart_bump",
+	"cart_horn"]   # round 82: the Free roam cart's horn
 
 ## Ambient bird calls for each course kind (WAVs made by tools/make_bird_sounds.py).
 ## A name listed twice is picked twice as often, a cheap way to weight the choice.

@@ -3126,6 +3126,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == S.LOADING or state == S.ROUND_DONE:
 		return
+	# Round 82: the Free roam course map takes the keys while it is open.
+	if _map and _map.visible:
+		if _map.handle(event):
+			get_viewport().set_input_as_handled()
+		return
+	if roam and state == S.DRIVE and not paused and not _riding and event.is_action_pressed("roam_map"):
+		get_viewport().set_input_as_handled()
+		if help_open:
+			_toggle_help(false)
+		_open_map()
+		return
 	if event.is_action_pressed("pause") or (paused and hud.settings_open and event.is_action_pressed("ui_cancel")):
 		if paused and hud.settings_open:
 			hud.show_settings(false)
@@ -4345,8 +4356,13 @@ func _roam_start_hole() -> void:
 	_spawn_cart()
 	var h: int = holes[hole_k]
 	hud.toast("Hole %d  ·  %s" % [h + 1, course["holes"][h]["n"]], "Par %d  ·  %d yards  ·  drive up to the tee to play" % [layout.par, _hole_yards], Hud.TEXT, 3.2)
+	_auto_drive = false
+	_auto_parked = false
 	_enter_drive()
 	cam.snap()
+	# Round 82: the cart path and your cart on the minimap.
+	hud.minimap.set_path(cart.path_line)
+	_minimap_cart()
 
 
 ## The cart starts at the near end of the hole's cart path, by the tee,
@@ -4405,9 +4421,28 @@ func _drive_update(dt: float) -> void:
 		var r := _autopilot(dt)
 		throttle = r.x
 		turn = r.y
+	elif _map and _map.visible:
+		_auto_drive = false     # round 82: the cart rolls to a stop while you look at the map
 	else:
 		throttle = Input.get_action_strength("spin_up") + Input.get_action_strength("shape_fade") - Input.get_action_strength("spin_down") - Input.get_action_strength("shape_draw")
 		turn = Input.get_action_strength("aim_left") - Input.get_action_strength("aim_right")
+		# Round 82: hold G (RB) and the cart drives itself to your ball
+		# along the cart path; touch the pedals or the wheel, or let go,
+		# and it's yours again.
+		var want := roam and not _roam_done and Input.is_action_pressed("cart_auto")
+		if want and absf(throttle) < 0.2 and absf(turn) < 0.2 and not _auto_parked:
+			var r := _cart_auto(dt)
+			throttle = r.x
+			turn = r.y
+		else:
+			if _auto_drive:
+				_auto_drive = false
+				_roam_hint_t = 0.0
+			if not want:
+				_auto_parked = false
+		if Input.is_action_just_pressed("horn"):
+			_honk()
+	_horn_t = maxf(0.0, _horn_t - dt)
 	var was_blocked := cart.blocked_by
 	var was_speed := cart.speed
 	cart.step(dt, clampf(throttle, -1.0, 1.0), clampf(turn, -1.0, 1.0), false)
@@ -4418,6 +4453,12 @@ func _drive_update(dt: float) -> void:
 		cart_v.xf = cart.xf()
 	cam.cart_xf = cart.xf()
 	cam.cart_speed = cart.speed
+	if roam:
+		_drove_m += absf(cart.speed) * minf(dt, 0.05)
+		_mm_t -= dt
+		if _mm_t <= 0.0:
+			_mm_t = 0.1
+			_minimap_cart()
 	_engine_sound(dt)
 	var near := _cart_to_ball() < _reach() and not _roam_done
 	_roam_hint_t -= dt
@@ -4428,6 +4469,8 @@ func _drive_update(dt: float) -> void:
 			_roam_hint = t
 			hud.hint(t)
 	var press := _take_press() >= 0
+	if _map and _map.visible:
+		press = false
 	if _riding:
 		_ride_check(press)
 		return
@@ -4469,11 +4512,15 @@ func _drive_hint(near: bool) -> String:
 	if absf(cart.speed) > 0.4:
 		why = "%d mph   ·   " % roundi(absf(cart.speed) * 2.237) + why
 	if _roam_done:
-		return why + "Hole finished   ·   N for the next hole   ·   W/S drive, A/D steer"
+		return why + "Hole finished   ·   N for the next hole   ·   M course map   ·   W/S drive, A/D steer"
 	if near:
 		return why + ("Space to tee off" if strokes == 0 else "Space to walk to your ball   ·   %s" % _ball_words())
 	var d := _cart_to_ball()
-	return why + "Your ball is %d yds away   ·   W/S drive, A/D steer   ·   N next hole" % roundi(d * ShotMaker.YD)
+	if _auto_drive:
+		return why + "Driving to your ball, %d yds   ·   let go of G to take the wheel" % roundi(d * ShotMaker.YD)
+	# Round 82: the driving keys until you've got going, then the map.
+	var keys := "W/S drive, A/D steer   ·   " if _drove_m < 60.0 else ""
+	return why + "Your ball is %d yds away   ·   hold G to drive there   ·   %sM course map   ·   N next hole" % [roundi(d * ShotMaker.YD), keys]
 
 
 func _ball_words() -> String:
@@ -4527,6 +4574,10 @@ func _cart_seat_sound() -> void:
 
 
 func _leave_cart() -> void:
+	_auto_drive = false
+	_auto_parked = false
+	if roam:
+		_minimap_cart()
 	cart.speed = 0.0
 	if cart_v and not cart_v.riders.is_empty():
 		cart_v.riders[0].hidden = true
@@ -4548,16 +4599,208 @@ func _roam_hole_over() -> void:
 	hud.intro_card.dismiss()
 	_roam_done = true
 	_enter_drive()
+	# Round 82: how the session is going.
+	var ss := _session()
+	var sub := "%d strokes (%s)" % [int(ss["strokes"]), Hud.to_par_text(int(ss["to_par"]))]
+	if int(ss["best_k"]) >= 0:
+		sub += "   ·   best: hole %d, %s" % [holes[int(ss["best_k"])] + 1, CourseMap._rel_word(int(ss["best_rel"])).to_lower()]
+	sub += "   ·   %s in the cart" % CourseMap._miles_text(_drove_m).to_lower()
+	hud.toast("%d hole%s played this session" % [int(ss["played"]), "" if int(ss["played"]) == 1 else "s"], sub, Hud.TEXT, 3.6)
 
 
 func _roam_next() -> void:
+	_roam_go((hole_k + 1) % holes.size())
+
+
+## Round 82: off to the k-th hole of the round (the next one, or one
+## picked on the course map), starting in the cart by its tee.
+func _roam_go(k: int) -> void:
+	if _map:
+		_map.close()
 	_open_scorecard(false)
 	hud.intro_card.dismiss()
 	sfx.cart_stop()
+	_auto_drive = false
 	cart = null
 	cart_v = null
-	hole_k = (hole_k + 1) % holes.size()
+	hole_k = k
 	load_hole()
+
+
+# ---------------------------------------------------------------------------
+# Round 82: Free roam extras. The course map (M), the horn (B), the cart
+# driving itself to your ball while G is held, your cart and the cart path
+# on the minimap, and the session's tally (holes, strokes, best hole, how
+# far you've driven). Free roam still counts nothing for records.
+# ---------------------------------------------------------------------------
+
+var _map: CourseMap = null
+var _drove_m := 0.0               # metres driven in the cart this session
+var _mm_t := 0.0
+var _horn_t := 0.0
+var _auto_drive := false          # the cart is driving itself to the ball
+var _auto_parked := false         # it got there (or gave up): G again after letting go
+var _auto_tries := 0
+var honks := 0                    # how many times the horn sounded (tests)
+
+
+func _open_map() -> void:
+	if _map == null:
+		_map = CourseMap.new()
+		_map.name = "CourseMap"
+		_map.hud = hud
+		_map.sfx = sfx
+		hud.root.add_child(_map)
+		_map.picked.connect(_roam_pick)
+		_map.closed.connect(func() -> void: _block_input(0.25))
+	var cards: Array = []
+	for i in holes.size():
+		var h: int = holes[i]
+		var spec: Dictionary = course["holes"][h]
+		cards.append({"spec": spec, "hole": h, "yards": int(spec["y"]), "score": scores[i]})
+	_map.open(course_i, String(course["name"]), cards, hole_k, _session())
+	sfx.play("ui_select", -8)
+	_block_input(0.2)
+
+
+func _roam_pick(k: int) -> void:
+	sfx.play("ui_select", -6)
+	_roam_go(k)
+
+
+## The session so far: holes finished (a hole played twice counts its
+## latest score), strokes and strokes against par, the best hole against
+## its par, and the distance driven in the cart.
+func _session() -> Dictionary:
+	var played := 0
+	var total := 0
+	var rel_sum := 0
+	var best_k := -1
+	var best_rel := 99
+	for i in holes.size():
+		if scores[i] == null:
+			continue
+		var rel := int(scores[i]) - int(course["holes"][holes[i]]["p"])
+		played += 1
+		total += int(scores[i])
+		rel_sum += rel
+		if rel < best_rel:
+			best_rel = rel
+			best_k = i
+	return {"played": played, "strokes": total, "to_par": rel_sum, "best_k": best_k, "best_rel": best_rel, "drove_m": _drove_m}
+
+
+## The horn: a short double beep, and people nearby look round (anyone
+## right in front of the cart steps aside). Returns how many reacted, or
+## -1 if it was pressed again too soon.
+func _honk() -> int:
+	if _horn_t > 0.0 or cart == null:
+		return -1
+	_horn_t = 0.55
+	honks += 1
+	sfx.play("cart_horn", -9.0, randf_range(0.98, 1.02))
+	if _life and is_instance_valid(_life) and _life.has_method("honk"):
+		return int(_life.honk(cart.pos, cart.forward()))
+	return 0
+
+
+## The way to the ball for the cart to drive itself: from where it is,
+## along the cart path (as a ride does) to beside the ball.
+func _auto_route() -> PackedVector2Array:
+	var plan := _ride_plan()
+	var pts := PackedVector2Array([cart.pos])
+	for q in plan:
+		if pts.size() == 1 and q.distance_to(cart.pos) < 5.0:
+			continue
+		pts.append(q)
+	if pts.size() < 2 and plan.size() > 0:
+		pts.append(plan[plan.size() - 1])
+	# A ride parks on the path and you walk the rest; in Free roam the cart
+	# has to be within reach of the ball, so carry on across the grass
+	# toward it where the ground allows (never onto a green, into sand or
+	# water, or through a tree).
+	var bp := Vector2(ball_pos.x, ball_pos.z)
+	var end := pts[pts.size() - 1]
+	var gap := end.distance_to(bp)
+	if gap > ROAM_REACH * 0.75:
+		var dir := (bp - end) / gap
+		var d := 3.0
+		while d < gap - 7.0:
+			var q := end + dir * d
+			var h := world.terrain.height(q.x, q.y)
+			var sf := layout.surface_at(q, h)
+			if sf in [HoleLayout.Surf.GREEN, HoleLayout.Surf.SAND, HoleLayout.Surf.WATER, HoleLayout.Surf.FRINGE] or not world.tree_hit(Vector3(q.x, h + 0.7, q.y)).is_empty():
+				break
+			d += 3.0
+		if d > 3.0:
+			pts.append(end + dir * (d - 3.0))
+	return pts
+
+
+## One step of driving itself (throttle, turn): the ride's pilot at full
+## speed on the straights, easing off in the bends; backing up and trying
+## again when something is in the way, and giving up after a few tries.
+func _cart_auto(dt: float) -> Vector2:
+	if not _auto_drive:
+		_auto_drive = true
+		_ride_pts = _auto_route()
+		_ride_i = 1
+		_auto_best = 1e9
+		_auto_stuck = 0.0
+		_auto_back = 0.0
+		_auto_tries = 0
+		_roam_hint_t = 0.0
+	if _ride_pts.size() < 2:
+		_auto_end(false)
+		return Vector2.ZERO
+	var left := cart.pos.distance_to(_ride_pts[_ride_pts.size() - 1])
+	if (left < 2.2 and absf(cart.speed) < 0.6) or (_cart_to_ball() < _reach() and absf(cart.speed) < 0.6 and _ride_i >= _ride_pts.size() - 1):
+		_auto_end(true)
+		return Vector2(-1.0, 0.0)
+	if left < _auto_best - 0.4:
+		_auto_best = left
+		_auto_stuck = 0.0
+	else:
+		_auto_stuck += dt
+	if _auto_stuck > 2.0:
+		_auto_tries += 1
+		_auto_stuck = 0.0
+		_auto_best = left
+		_auto_back = 1.3
+		if _auto_tries > 4:
+			_auto_end(false)
+			return Vector2.ZERO
+	var r := _ride_pilot(dt)
+	if _auto_back > 0.0:
+		_auto_back -= dt
+		return Vector2(-0.8, -r.y)
+	if r.x > 0.0:
+		r.x = minf(r.x / 0.85, 1.0) * lerpf(1.0, 0.5, absf(r.y))
+	return r
+
+
+func _auto_end(arrived: bool) -> void:
+	_auto_drive = false
+	_auto_parked = true
+	_roam_hint_t = 0.0
+	if not arrived:
+		hud.toast("Can't get through", "Take the wheel: W/S drive, A/D steer", Hud.DIM, 2.4)
+
+
+## Your cart on the minimap, and the way ahead while it drives itself.
+func _minimap_cart() -> void:
+	var mm := hud.minimap
+	mm.show_cart = cart != null
+	if cart == null:
+		return
+	mm.cart = cart.pos
+	mm.cart_dir = cart.forward()
+	var ahead := PackedVector2Array()
+	if _auto_drive:
+		for i in range(_ride_i, _ride_pts.size()):
+			ahead.append(_ride_pts[i])
+	mm.ahead = ahead
+	mm.queue_redraw()
 
 
 ## Autoplay (tests): drive at the ball, backing off and turning when stuck.
