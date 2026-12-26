@@ -93,6 +93,17 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 	return t
 
 
+## True when the full Ultra look is on (bounce light and volumetric haze);
+## the colour choices for Balanced and High apply otherwise.
+static func ultra_look(p_quality: int) -> bool:
+	return p_quality >= 2 and not Perf.laptop and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+## Round 70: the ground shader's colour shift for the first cut and the
+## rough on Balanced and High (Ultra keeps the shader's own values).
+const TURF_DYE := {"fringe": Vector3(0.66, 0.72, 0.94), "rough": Vector3(0.78, 0.74, 0.92)}
+
+
 ## Unit vector pointing toward the sun.
 func sun_dir() -> Vector3:
 	return sun.global_transform.basis.z.normalized() if sun.is_inside_tree() else sun.transform.basis.z.normalized()
@@ -118,7 +129,13 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	sky_mat.set_shader_parameter("horizon_glow_col", _vec(t["glow_col"]))
 	sky_mat.set_shader_parameter("horizon_glow", float(t["glow"]))
 	sky_mat.set_shader_parameter("dome_clouds", true)
-	sky_mat.set_shader_parameter("gradient_pow", float(t["gradient_pow"]))
+	var gp := float(t["gradient_pow"])
+	if light == 0 and not ultra_look(quality):
+		# Round 70: a clear midday sky turns deep blue a short way above the
+		# pale band on the horizon; the slower blend left the whole upper
+		# sky a washed-out blue on Balanced and High.
+		gp = 0.45
+	sky_mat.set_shader_parameter("gradient_pow", gp)
 	sky_mat.set_shader_parameter("mid_col", t["mid"])
 	sky_mat.set_shader_parameter("mid_amount", float(t["mid_amount"]))
 	# Round 25 (art notes): the skyline kind comes from the course, not from
@@ -194,6 +211,11 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.91
 	env.adjustment_contrast = 1.025
+	if not ultra_look(quality):
+		# Round 70: with the rough no longer pushed teal (TURF_DYE), the
+		# overall colour no longer needs damping that hard: the sky
+		# overhead keeps a clear blue instead of going grey.
+		env.adjustment_saturation = 0.96
 	if light == 2:
 		env.adjustment_saturation = 1.01
 		env.glow_intensity = 0.18

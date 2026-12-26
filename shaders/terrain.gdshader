@@ -58,6 +58,10 @@ uniform bool art_lite = false;
 
 // Off when the 3D cup model is placed at the pin.
 uniform bool draw_cup = true;
+// Round 70: the colour shift of the first cut and the rough (see "dye"
+// below). HoleWorld sets them per graphics level; Ultra keeps these.
+uniform vec3 fringe_dye = vec3(0.57, 0.68, 1.06);
+uniform vec3 rough_dye = vec3(0.568, 0.58, 1.17);
 
 varying vec3 wpos;
 varying vec3 wnorm;
@@ -361,8 +365,8 @@ void fragment() {
 	float turf = aw[0] + aw[1] + aw[2] + aw[3];
 	vec3 dye = aw[0] * vec3(0.803, 0.792, 1.24)
 		+ aw[1] * vec3(0.651, 0.64, 1.261)
-		+ aw[2] * vec3(0.57, 0.68, 1.06)
-		+ aw[3] * vec3(0.568, 0.58, 1.17);
+		+ aw[2] * fringe_dye
+		+ aw[3] * rough_dye;
 	dye += aw[4] * vec3(1.08, 1.065, 1.01) + vec3(aw[5] + aw[6]);
 	// In Forward+ the surface colour is linear, so apply the equivalent
 	// reflectance ratio there. Preserve the course's sand and rock masks.
