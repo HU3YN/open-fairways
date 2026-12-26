@@ -14,6 +14,10 @@ extends SceneTree
 ##   replay: the new hole has no REPLAY badge left up and the golfer is on
 ##   the tee.
 ## Run: SWEEP=replay godot --headless --path . --script tools/sweep3_test.gd -- --quick --course 2 --holes 1 --quality 0 --autoplay
+## SWEEP=tees: every hole of every course from every tee row: the spot is on
+##   a teeing ground, clear of trees, and the hole plays shorter from the
+##   middle and forward tees, but not absurdly so.
+## Run: SWEEP=tees godot --headless --path . --script tools/sweep3_test.gd
 ## (It keeps a copy of user://settings.cfg and puts it back at the end.)
 
 var fails := 0
@@ -32,6 +36,9 @@ func _init() -> void:
 		_backup = f.get_as_text()
 		f.close()
 	var mode := OS.get_environment("SWEEP")
+	if mode == "tees":
+		_run_tees()
+		return
 	if mode == "" or mode == "resume":
 		_setup_resume()
 	var main: Node = load("res://scenes/main.tscn").instantiate()
@@ -102,6 +109,11 @@ func _run_resume(main: Node) -> void:
 	_check(game.tee_level == 1, "it keeps the middle tees it was started from (tees %d)" % game.tee_level)
 	_check(game.wind_level == 0, "it keeps the Calm wind it was started in (wind %d)" % game.wind_level)
 	_check(game.stableford, "it is still a Stableford round")
+	var line := SavedRound.summary(SavedRound.load_round("play"))
+	print("  menu line: ", line)
+	var c1 := CourseCatalog.get_course(1)
+	var want := Game.points_for(5, int(c1["holes"][0]["p"])) + Game.points_for(6, int(c1["holes"][1]["p"]))
+	_check(line.contains("Stableford %d point" % want), "the menu's Resume line says Stableford and its %d points" % want)
 	# Its next save carries the same conditions.
 	game._save_resume(3)
 	var d := SavedRound.load_round("play")
@@ -136,4 +148,37 @@ func _run_replay(main: Node) -> void:
 	_check(back and game.strokes == 0, "restart hole mid-replay: back on the tee")
 	_check(not game.hud.replay_badge.visible, "no REPLAY badge left up on the restarted hole")
 	_check(game.golfer.visible, "the golfer is on the tee")
+	_finish()
+
+
+func _run_tees() -> void:
+	var bad := 0
+	var g := Game.new()
+	for c in CourseCatalog.course_count():
+		var line := ""
+		for h in 18:
+			var lay := HoleLayout.new(c, h)
+			var w := HoleWorld.create_physics_only(lay)
+			var ball := BallPhysics.new(w)
+			g.layout = lay
+			var prev := lay.yards
+			for lv in [1, 2]:
+				g.tee_level = lv
+				var ts: Dictionary = g._tee_spot()
+				var p: Vector2 = ts["pos"]
+				var y := int(ts["yards"])
+				var p3 := Vector3(p.x, w.terrain.height(p.x, p.y) + BallPhysics.RADIUS, p.y)
+				var sf := ball.surface_at(p3)
+				var tree := not w.tree_hit(p3 + Vector3.UP * 0.8).is_empty()
+				var ok := sf == HoleLayout.Surf.TEE and not tree and y <= prev and y >= int(lay.yards * 0.6) and y > 80
+				if not ok:
+					bad += 1
+					print("  c%d h%d %s tees: surface %d, tree %s, %d yds (back %d, previous %d)" % [c, h + 1, Game.TEE_LEVELS[lv], sf, tree, y, lay.yards, prev])
+				prev = y
+				line += "%d/" % y
+			line += "%d " % lay.yards
+			w.free()
+		print("  c%d middle/forward/back: %s" % [c, line])
+	g.free()
+	_check(bad == 0, "every tee row of every hole is a clear teeing ground that plays a little shorter (%d bad)" % bad)
 	_finish()

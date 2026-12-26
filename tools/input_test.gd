@@ -243,8 +243,11 @@ func _run(main: Node) -> void:
 	_check(long_putt and chip_in and not short_putt, "highlights: a 40 ft putt and a chip-in yes, a 6 ft birdie putt no")
 	# 9. Round 36: free play's wind setting is on Course unless chosen.
 	var th: Dictionary = game.course["theme"]
-	_check(game.wind_level == Game.load_wind_level() and game.wind_mph <= (float(th["wind_max"]) + 0.01) * Game.WIND_SCALE[game.wind_level],
-		"wind setting %s, wind %.1f mph within the course's range" % [Game.WIND_LEVELS[game.wind_level], game.wind_mph])
+	# (Round 87: the hole's own wind; round 58's shifts between shots may
+	# take the wind of the moment a fifth above it, which failed now and then.)
+	_check(game.wind_level == Game.load_wind_level() and game._wind_base_mph <= (float(th["wind_max"]) + 0.01) * Game.WIND_SCALE[game.wind_level]
+			and game.wind_mph <= game._wind_base_mph * (1.0 + Game.WIND_GUST) + 0.01,
+		"wind setting %s, hole wind %.1f mph within the course's range (now %.1f)" % [Game.WIND_LEVELS[game.wind_level], game._wind_base_mph, game.wind_mph])
 	# 10. Round 37: the flagstick is in play. A ball thrown flat at the pole
 	# at waist height bounces back off it; one dropping onto the base of
 	# the pole falls into the cup.
