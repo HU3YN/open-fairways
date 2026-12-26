@@ -59,6 +59,7 @@ var stats := {}
 var tee_boxes: Array = []
 var tee_sets: Array = []      # [{"name", "col", "yards", "s"}], back to front
 var path_line := PackedVector2Array()
+var extra_paths: Array = []        # round 68: other paved cart ways (PackedVector2Array each)
 
 var _d0 := Vector2(0, 1)
 var _r0 := Vector2(-1, 0)
@@ -103,6 +104,7 @@ func build() -> void:
 	_build_yardages()
 	_build_stakes()
 	_build_cart_path()
+	_build_club_lot()
 	_build_rakes()
 	_build_landmarks()
 	if quality >= 1:
@@ -790,6 +792,18 @@ func _build_cart_path() -> void:
 			rad += 1.5
 		if rad < rg + 40.0:
 			pts.append(layout.green_c + dir * rad)
+	# Round 68: then on past the green toward the next tee, as far as the
+	# ground stays clear (up to about 45 m), instead of stopping dead.
+	if pts.size() >= 3:
+		var ex := (pts[pts.size() - 1] - pts[pts.size() - 2]).normalized()
+		var last := pts[pts.size() - 1]
+		for k in 11:
+			ex = ex.rotated(-0.05 * side).normalized()
+			var q := last + ex * 4.0
+			if not terrain.in_grid(q.x, q.y) or not _path_clear(q) or not _free(q, 1.6):
+				break
+			pts.append(q)
+			last = q
 	# 3. Drop points that double back, round the corners, keep clear of trees.
 	var clean := PackedVector2Array([pts[0]])
 	for i in range(1, pts.size()):
@@ -1977,3 +1991,78 @@ func _build_footbridge(a: Vector2, b: Vector2, level: float, half_w := 0.9) -> v
 	_mesh_node("Footbridge", [[wood, wmat]], 0.0)
 	_take((a + b) * 0.5, L * 0.5)
 	landmarks.append("footbridge")
+
+
+## Round 68: by the clubhouse (holes 1 and 10), the row of parked carts
+## stands on a paved cart park, and a cart way runs from it out to the
+## hole's cart path, so the carts you see have somewhere to come from.
+func _build_club_lot() -> void:
+	if _life == null or path_line.size() < 4 or float(_life.get("park_side")) == 0.0:
+		return
+	var club: Node3D = _life.get("_club_root")
+	if club == null:
+		return
+	var xf := club.transform
+	var sx: float = _life.get("park_side")
+	var n: int = CourseLife.PARKED[quality]
+	var z_hi := 8.0 + 1.6
+	var z_lo := 8.0 - (n - 1) * 1.6 - 1.6
+	var lot := PackedVector2Array()
+	var z := z_lo
+	while z <= z_hi + 0.01:
+		var w := xf * Vector3(sx, 0.0, z)
+		lot.append(Vector2(w.x, w.z))
+		z += 1.0
+	var pmat := _path_material()
+	var mi := MeshInstance3D.new()
+	mi.name = "CartPark"
+	mi.mesh = _ribbon(lot, 1.9)
+	mi.material_override = pmat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	world.clear_grass_along(lot, 1.9 + 0.5)
+	# Out from the front of the park, across the lawn and on to the nearest
+	# point of the cart path, keeping off the fairway and clear of trees.
+	var w0 := xf * Vector3(sx, 0.0, z_hi + 1.0)
+	var w1 := xf * Vector3(sx + (2.5 if sx > 0.0 else -2.5), 0.0, 24.0)
+	var a := Vector2(w0.x, w0.z)
+	var b := Vector2(w1.x, w1.z)
+	var best := 0
+	var bd := 1e18
+	for i in path_line.size():
+		var d := path_line[i].distance_squared_to(b)
+		if d < bd:
+			bd = d
+			best = i
+	var c := path_line[best]
+	if b.distance_to(c) > 260.0:
+		return
+	var way := PackedVector2Array([a, b, b.lerp(c, 0.5), c])
+	for it in 3:
+		way = _chaikin(way)
+	way = _resample(way, 1.5)
+	for i in way.size():
+		var p := way[i]
+		for t in layout.trees:
+			var tp: Vector2 = t["pos"]
+			var need := 2.2 + 0.6 * float(t.get("scale", 1.0))
+			var dd := p.distance_to(tp)
+			if dd < need and dd > 0.01:
+				p = tp + (p - tp) / dd * need
+		way[i] = p
+		if not terrain.in_grid(p.x, p.y):
+			return
+		var h := terrain.height(p.x, p.y)
+		var sf := layout.surface_at(p, h)
+		if sf in [HoleLayout.Surf.FAIRWAY, HoleLayout.Surf.GREEN, HoleLayout.Surf.SAND, HoleLayout.Surf.WATER, HoleLayout.Surf.TEE] or terrain.normal(p.x, p.y).y < 0.85:
+			return
+	var wm := MeshInstance3D.new()
+	wm.name = "CartWay"
+	wm.mesh = _ribbon(way, 1.25)
+	wm.material_override = pmat
+	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wm)
+	world.clear_grass_along(way, 1.25 + 0.6)
+	extra_paths.append(lot)
+	extra_paths.append(way)
+	stats["club_way_m"] = roundi(_cumulate(way)[way.size() - 1])

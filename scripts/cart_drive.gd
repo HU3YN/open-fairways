@@ -28,6 +28,7 @@ var lift := 0.06
 var blocked_by := ""      # what stopped the cart last (for a hint), or ""
 var _blocked_t := 0.0
 var path_line := PackedVector2Array()   # the hole's cart path, for the off-path slowdown
+var more_paths: Array = []               # round 68: the clubhouse cart park and its way out
 var extra_block: Callable               # q -> "" or what of the course's life is in the way
 var _pitch := 0.0
 var _roll := 0.0
@@ -104,7 +105,7 @@ func _ground_factor() -> float:
 		f = 0.72
 	elif s == HoleLayout.Surf.FIRST_CUT or s == HoleLayout.Surf.COLLECTION:
 		f = 0.9
-	if not path_line.is_empty() and _near_path(pos, 2.2):
+	if (not path_line.is_empty() or not more_paths.is_empty()) and _near_path(pos, 2.2):
 		f = 1.0
 	var ny := world.terrain.normal(pos.x, pos.y).y
 	f *= clampf(remap(ny, 0.8, 0.95, 0.45, 1.0), 0.45, 1.0)
@@ -116,6 +117,10 @@ func _near_path(p: Vector2, r: float) -> bool:
 	for i in range(0, path_line.size(), 2):
 		if path_line[i].distance_squared_to(p) < r2:
 			return true
+	for line: PackedVector2Array in more_paths:
+		for i in line.size():
+			if line[i].distance_squared_to(p) < r2:
+				return true
 	return false
 
 
