@@ -48,25 +48,31 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 	t["gradient_pow"] = 0.60
 	t["mid"] = Color(0.8, 0.8, 0.7)
 	t["mid_amount"] = 0.0
+	# Round 78: a camera opens up for the lower light of morning and
+	# evening (the land is exposed, not the sky).
+	t["exposure"] = 1.0
 	match p_light:
 		1:
 			# Morning: lower, fresher sun from the other side, pale sky and
 			# a little mist lying in the low ground.
 			t["sun_elev"] = minf(float(theme["sun_elev"]), 24.0)
 			t["sun_az"] = float(theme["sun_az"]) - 95.0
-			t["sun_col"] = sun_col.lerp(Color(1.0, 0.88, 0.74), 0.55)
+			t["sun_col"] = sun_col.lerp(Color(1.0, 0.88, 0.74), 0.8)
 			t["sun_energy"] = float(theme["sun_energy"]) * 0.9
 			t["horizon"] = hz.lerp(Color(0.90, 0.88, 0.86), 0.4)
 			t["zenith"] = zn.lerp(Color(0.38, 0.56, 0.84), 0.3)
 			t["fog"] = fog.lerp(Color(0.92, 0.90, 0.88), 0.45)
-			t["fog_density"] = float(theme["fog_density"]) * 1.7
+			# Round 78: the mist was a white wall over the far half of the
+			# course on Balanced; a lighter haze still lies in the distance.
+			t["fog_density"] = float(theme["fog_density"]) * 1.25
 			t["clouds"] = float(theme["clouds"]) * 0.85
 			t["cloud_tint"] = Color(1.0, 0.93, 0.86)
 			t["cloud_shade"] = Color(0.66, 0.66, 0.72)
 			t["glow_col"] = Color(1.0, 0.62, 0.35)
 			t["glow"] = 0.18
-			t["ambient"] = 0.85
+			t["ambient"] = 0.9
 			t["haze"] = 1.0
+			t["exposure"] = 1.1
 		2:
 			# Golden hour: the sun low and warm, long shadows, a warm sky
 			# around the sun and a golden haze in the distance.
@@ -86,8 +92,12 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 			t["gradient_pow"] = 0.42
 			t["mid"] = Color(0.96, 0.84, 0.62)
 			t["mid_amount"] = 0.75
-			t["ambient"] = 0.8
+			# Round 78: the low sun lights the ground weakly, so the whole open
+			# sky fills the shade: shade stays open (it was near-black green)
+			# and the land is exposed brighter, as in an evening photo.
+			t["ambient"] = 1.7
 			t["haze"] = 1.0
+			t["exposure"] = 1.3
 	# Scale once for the sun, cloud and water materials together.
 	t["sun_energy"] = float(t["sun_energy"]) * 0.87
 	return t
@@ -100,7 +110,7 @@ static func ultra_look(p_quality: int) -> bool:
 
 
 ## Round 70: the ground shader's colour shift for the first cut and the
-## rough on Balanced and High (Ultra keeps the shader's own values).
+## rough (round 78: on every level, Ultra included).
 const TURF_DYE := {"fringe": Vector3(0.66, 0.72, 0.94), "rough": Vector3(0.78, 0.74, 0.92)}
 
 
@@ -165,7 +175,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.ambient_light_energy = float(t["ambient"])
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.96
+	env.tonemap_exposure = 0.96 * float(t["exposure"])
 	env.tonemap_white = 6.0
 	# Ambient occlusion darkens creases and contact points (golfer's feet,
 	# under trees). Ultra adds indirect light bounce (SSIL): green light
