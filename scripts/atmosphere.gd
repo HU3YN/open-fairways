@@ -41,6 +41,10 @@ func setup(p_env: WorldEnv, p_theme: Dictionary, p_quality: int) -> void:
 	var se := float(theme["sun_energy"])
 	_sun_light = Vector3(sc.r, sc.g, sc.b) * se
 	_build_dome()
+	# Round 80: a hole found before setup got the default sun; give it this one.
+	var w: HoleWorld = world_ref.get_ref() if world_ref else null
+	if w and is_instance_valid(w):
+		_attach_world(w)
 	# Round 8: the floating sun motes read as bugs, so they're off.
 
 
@@ -75,6 +79,16 @@ func _attach_world(w: HoleWorld) -> void:
 		m.set_shader_parameter("cloud_shadow_tex", Textures.cloud_tex)
 		m.set_shader_parameter("cloud_shadow_amount", float(w.theme.get("clouds", 0.3)))
 		m.set_shader_parameter("sparkle_detail", quality)
+	# Round 80: leaves, blades and petals glow when you look toward the sun
+	# (light through them), and crown undersides catch the grass's bounce.
+	var plant_mats: Array = [w.foliage_mat, w.grass_mat]
+	if w.landscape:
+		plant_mats.append_array([w.landscape.fescue_mat, w.landscape.flower_mat])
+	for m in plant_mats:
+		if m:
+			m.set_shader_parameter("sun_dir", _sun_dir)
+	if w.foliage_mat:
+		w.foliage_mat.set_shader_parameter("sun_light", _sun_light)
 
 
 # ---------------------------------------------------------------------------

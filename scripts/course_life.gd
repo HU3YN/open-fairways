@@ -2133,6 +2133,12 @@ func _slow_update() -> void:
 		return
 	if sfx.has_method("set_wind_strength"):
 		sfx.call("set_wind_strength", ws)
+	# Round 80: the gusts heard are the ones the grass and trees show.
+	if sfx.has_method("set_wind_field") and world.foliage_mat:
+		var fd = world.foliage_mat.get_shader_parameter("wind_dir")
+		var fs = world.foliage_mat.get_shader_parameter("wind_strength")
+		if fd is Vector2 and (fs is float or fs is int):
+			sfx.call("set_wind_field", fd, float(fs), Vector2(_cam_pos.x, _cam_pos.z))
 	var cp := _cam_pos
 	if _mower:
 		_sfx_level("mower", _falloff(cp.distance_to(_mower.xf.origin), 40.0, 420.0) * 0.9)

@@ -10,6 +10,8 @@ uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind_strength = 0.4;
 uniform float fade_start = 45.0;
 uniform float fade_end = 85.0;
+// Round 80: direction toward the sun (world), set by Atmosphere.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/wind_gust.gdshaderinc"
@@ -133,8 +135,11 @@ void fragment() {
 	ALBEDO = c * vec3(0.79, 0.78, 0.94);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.11;
-	// Thin blades glow when the sun is behind them.
-	BACKLIGHT = c * 0.31;
+	// Thin blades glow when the sun is behind them, most when looking
+	// toward it (round 80: light scatters forward through a blade).
+	vec3 sun_v = mat3(VIEW_MATRIX) * sun_dir;
+	float toward = max(dot(-VIEW, sun_v), 0.0);
+	BACKLIGHT = c * (vec3(0.31) + toward * toward * toward * vec3(0.95, 0.9, 0.5));
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}

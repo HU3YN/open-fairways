@@ -103,6 +103,11 @@ static func looped(st: AudioStream) -> AudioStreamWAV:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Round 80: the first Sfx is made at start-up (start menu, or the game
+	# straight away with --quick), just before the first frame is drawn,
+	# which is where the shaders' TIME starts.
+	if _field_t0 < 0:
+		_field_t0 = Time.get_ticks_msec()
 	apply_volumes()
 	for n in NAMES:
 		streams[n] = load("res://audio/%s.wav" % n)
@@ -449,6 +454,16 @@ var _gust_stage := 0     # 0 calm, 1 swelling, 2 holding, 3 fading
 var _gust_t := 0.0
 var _gust_len := 6.0
 var _gust_peak := 1.0
+## Round 80: where the gusts are. When set (set_wind_field), the gust you
+## hear is the one the grass and trees show around the camera: the same
+## bands of wind (shaders/wind_gust.gdshaderinc) on the same clock, so a
+## swell of sound arrives with the ripple through the rough. Otherwise the
+## gusts come at random, as before.
+var _field_on := false
+var _field_dir := Vector2(1, 0)
+var _field_strength := 0.4
+var _field_pos := Vector2.ZERO
+static var _field_t0 := -1
 
 
 func _setup_life(kind: String) -> void:
@@ -490,6 +505,38 @@ func set_life_level(n: String, level: float) -> void:
 ## Overall wind strength 0..1 (about mph / 15). Gusts swell on top of it.
 func set_wind_strength(s: float) -> void:
 	wind_strength = clampf(s, 0.0, 1.3)
+
+
+## Round 80: the hole's wind (unit direction and the shaders' strength,
+## mph / 15) and the camera's ground position, so gusts follow the
+## visible ones. Cheap: called twice a second.
+func set_wind_field(dir: Vector2, strength: float, cam_xz: Vector2) -> void:
+	_field_on = dir.length() > 0.01
+	_field_dir = dir.normalized() if _field_on else Vector2(1, 0)
+	_field_strength = strength
+	_field_pos = cam_xz
+
+
+## The shaders' wind_gust() on the CPU (keep the two in step). t is the
+## shaders' TIME.
+static func gust_at(xz: Vector2, dir: Vector2, strength: float, t: float) -> float:
+	var d := dir.normalized() if dir.length_squared() > 0.0001 else Vector2(1, 0)
+	var side := Vector2(-d.y, d.x)
+	var along := xz.dot(d)
+	var across := xz.dot(side)
+	var speed := 3.5 + strength * 8.0
+	var bend := sin(across * 0.041 + t * 0.13) * 9.0 + sin(across * 0.13 - t * 0.27) * 2.5
+	var ph := (along - bend - t * speed) / 58.0
+	var k := floorf(ph)
+	var b := ph - k
+	var g := smoothstep(0.0, 0.14, b) * (1.0 - smoothstep(0.16, 0.62, b))
+	g *= 0.5 + 0.5 * sin(across * 0.027 + k * 2.39 + sin(k * 1.7) * 2.0)
+	var d2 := (d + side * 0.35).normalized()
+	var ph2 := (xz.dot(d2) - t * speed * 1.15) / 23.0
+	var b2 := ph2 - floorf(ph2)
+	var g2 := smoothstep(0.0, 0.2, b2) * (1.0 - smoothstep(0.22, 0.7, b2))
+	g2 *= 0.5 + 0.5 * sin(xz.dot(side) * 0.06 + floorf(ph2) * 1.31)
+	return clampf(g + g2 * 0.45, 0.0, 1.0)
 
 
 ## A far-away one-shot ("strike" or "clap") at volume_db (already quiet).
@@ -552,6 +599,21 @@ func _make_life_player(n: String) -> AudioStreamPlayer:
 
 ## Gusts: calm for a while, swell over a few seconds, hold, then fade.
 func _update_gust(dt: float) -> void:
+	if _field_on:
+		# The shaders' TIME runs from the first frame drawn (see _ready)
+		# and wraps every hour.
+		if _field_t0 < 0:
+			_field_t0 = 0
+		var t := fmod((Time.get_ticks_msec() - _field_t0) * 0.001, 3600.0)
+		# Wind is heard from all round: the camera's spot and two spots
+		# across the wind 25 m away, the nearest band counting most.
+		var side := Vector2(-_field_dir.y, _field_dir.x) * 25.0
+		var g0 := gust_at(_field_pos, _field_dir, _field_strength, t)
+		var g1 := gust_at(_field_pos + side, _field_dir, _field_strength, t)
+		var g2 := gust_at(_field_pos - side, _field_dir, _field_strength, t)
+		var want := clampf(g0 * 0.6 + maxf(g1, g2) * 0.4, 0.0, 1.0)
+		gust = move_toward(gust, want, dt * 0.8)
+		return
 	_gust_t += dt
 	var f := clampf(_gust_t / _gust_len, 0.0, 1.0)
 	match _gust_stage:
