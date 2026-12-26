@@ -15,13 +15,15 @@ signal challenge(course: int, quality: int, light: int, kind: int)   # round 53
 signal match_play(course: int, mode: int, quality: int, light: int, rival: int)   # round 47
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 signal resume(kind: String, quality: int)   # round 23: carry on the saved round
+signal roam(course: int, quality: int, light: int)   # round 66: Free roam
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
 const QUALITY := ["Balanced", "High", "Ultra"]
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges", "Records"]
-const RECORDS_PAGE := 5
+const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges", "Free roam", "Records"]
+const ROAM_PAGE := 5         # round 66
+const RECORDS_PAGE := 6
 
 var course_i := 0
 var mode := 0
@@ -372,6 +374,20 @@ func _refresh() -> void:
 		par += int(hs[i]["p"])
 		yds += int(hs[i]["y"])
 	course_info.text = ("PAR %d  ·  %s YARDS  ·  %s" % [par, _thousands(yds), MODES[mode]]).to_upper()
+	if menu_mode == ROAM_PAGE:
+		# Round 66: drive the course in a cart and play any hole you like.
+		var p18 := 0
+		var y18 := 0
+		for hh in hs:
+			p18 += int(hh["p"])
+			y18 += int(hh["y"])
+		course_info.text = "PAR %d  ·  %s YARDS  ·  18 HOLES" % [p18, _thousands(y18)]
+		detail.visible = true
+		detail.text = "Drive the course in a golf cart. Pull up at the tee to play the hole, drive to your ball between shots, and move on to the next hole whenever you like. Nothing is scored for your records."
+		records_label.visible = false
+		for r in rows:
+			r.queue_redraw()
+		return
 	if menu_mode == 4:
 		# Round 53: the challenge's hole and your best there.
 		var hk := Game.challenge_hole(c, ch_kind)
@@ -595,6 +611,8 @@ func _on_action(id: String) -> void:
 			match_play.emit(course_i, mode, quality, light, rival)
 		elif menu_mode == 4:
 			challenge.emit(course_i, quality, light, ch_kind)
+		elif menu_mode == ROAM_PAGE:
+			roam.emit(course_i, quality, light)
 		else:
 			play.emit(course_i, mode, quality, light)
 	elif id == "resume":

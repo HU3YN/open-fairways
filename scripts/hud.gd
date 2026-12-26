@@ -967,7 +967,7 @@ func hide_shot_stats() -> void:
 ## INTRO while the camera flies over a new hole (only the hole card);
 ## SWING while you swing (the bar and your club, the rest fades away);
 ## FLIGHT while the ball is in the air (nothing but the ball).
-enum Focus { FULL, INTRO, SWING, FLIGHT }
+enum Focus { FULL, INTRO, SWING, FLIGHT, DRIVE }
 const METER_SCALE := 0.74
 const METER_ALPHA := 0.8
 const FOCUS_ALPHA := {
@@ -975,6 +975,7 @@ const FOCUS_ALPHA := {
 	Focus.INTRO: {"info": 0.0, "club": 0.0, "meter": 0.0, "pin": 0.0},
 	Focus.SWING: {"info": 0.0, "club": 0.85, "meter": METER_ALPHA, "pin": 0.0},
 	Focus.FLIGHT: {"info": 0.0, "club": 0.0, "meter": 0.0, "pin": 0.0},
+	Focus.DRIVE: {"info": 1.0, "club": 0.0, "meter": 0.0, "pin": 1.0},     # round 66: driving the cart
 }
 var focus := Focus.FULL
 var _focus_items := {"info": [], "club": [], "meter": [], "pin": []}
