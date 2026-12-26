@@ -172,6 +172,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	# bouncing off the turf onto the golfer and tree trunks.
 	var full := not Perf.laptop and RenderingServer.get_current_rendering_method() == "forward_plus"
 	env.ssao_enabled = full and quality >= 1
+	# Round 75: where SSAO is off, GroundAO (ground_ao.gd) paints soft
+	# contact shade into the ground and grass shaders instead.
 	env.ssao_radius = 0.74
 	env.ssao_intensity = 1.32
 	env.ssao_power = 1.4

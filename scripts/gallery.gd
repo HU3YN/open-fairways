@@ -1172,6 +1172,53 @@ func _build_static(standing: Array, seated: Array) -> void:
 		_groups.append(g)
 
 
+## Round 75: for the ground's contact shade (GroundAO). Where the standing
+## spectators' feet are, leaving out the ones hidden round the golfer and
+## anyone off the ground (grandstand seats, the camera tower).
+func ao_crowd_spots() -> PackedVector2Array:
+	var hidden := {}
+	for h in _hidden:
+		for gi in _groups.size():
+			if is_same(_groups[gi], h[0]):
+				hidden[gi * 1000000 + int(h[1])] = true
+				break
+	var out := PackedVector2Array()
+	for gi in _groups.size():
+		var xf: Array = _groups[gi]["xf"]
+		for i in xf.size():
+			var o: Vector3 = (xf[i] as Transform3D).origin
+			if hidden.has(gi * 1000000 + i) or absf(o.y - terrain.height(o.x, o.z)) > 0.5:
+				continue
+			out.append(Vector2(o.x, o.z))
+	return out
+
+
+## Round 75: the following gallery and the marshals near the camera (x, z).
+func ao_moving_spots(cam: Vector2, reach: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var r2 := reach * reach
+	for f in _followers:
+		var p := _line_pos(f["line"], f["u"], f["d"])
+		if p.distance_squared_to(cam) < r2:
+			out.append(p)
+	for m in _marshals:
+		var o: Vector3 = (m["xf"] as Transform3D).origin
+		var p2 := Vector2(o.x, o.z)
+		if o.y > -100.0 and p2.distance_squared_to(cam) < r2:
+			out.append(p2)
+	return out
+
+
+## Round 75: the grandstands, camera towers and the leaderboard.
+func ao_structures() -> Array:
+	var out: Array = []
+	for c in get_children():
+		var nm := String(c.name)
+		if c is Node3D and (nm.begins_with("Grandstand") or nm.begins_with("CamTower") or c == board):
+			out.append(c)
+	return out
+
+
 ## Held items for one group of people: one MultiMesh per kind, skinned to
 ## each holder's right forearm by the crowd shader (so they share the
 ## person's transform and custom data). Only drawn up close.

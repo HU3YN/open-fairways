@@ -2433,6 +2433,42 @@ func _update_people(dt: float) -> void:
 			_mm_club.set_instance_transform(pr.club, club_xf)
 
 
+## Round 75: what stands still, for the ground's contact shade (GroundAO):
+## the clubhouse, the next tee, houses and the parked carts. Moving carts,
+## animals and the people's MultiMeshes are left out.
+func ao_still_nodes() -> Array:
+	var skip := {}
+	for v: Vehicle in _vehicles:
+		if v.driven or v.park_t < 1e8:
+			skip[v.node] = true
+	for a in _animals:
+		skip[a["node"]] = true
+	var out: Array = []
+	for c in get_children():
+		if c is Node3D and not (c is GeometryInstance3D and not (c is MeshInstance3D)) and not skip.has(c):
+			out.append(c)
+	return out
+
+
+## Round 75: carts and people on foot within reach of the camera (x, z):
+## ["cart", node, mesh] or ["person", Vector2].
+func ao_moving(cam: Vector2, reach: float) -> Array:
+	var out: Array = []
+	var r2 := reach * reach
+	for v: Vehicle in _vehicles:
+		if not v.driven and v.park_t >= 1e8:
+			continue   # parked for good: painted once
+		var o := v.xf.origin
+		if Vector2(o.x, o.z).distance_squared_to(cam) < r2 and v.node.is_visible_in_tree() and v.node.get_child_count() > 0:
+			var mi := v.node.get_child(0) as MeshInstance3D
+			if mi:
+				out.append(["cart", mi, mi.mesh])
+	for pr: Person in _people:
+		if pr.vehicle == null and not pr.hidden and is_nan(pr.y) and pr.p.distance_squared_to(cam) < r2:
+			out.append(["person", pr.p])
+	return out
+
+
 ## Named points of interest (for tests and tools): the clubhouse, people
 ## and vehicles, at about chest height.
 func debug_points() -> Array:
