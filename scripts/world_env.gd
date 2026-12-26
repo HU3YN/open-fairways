@@ -163,6 +163,16 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.ssil_radius = 6.0
 	env.ssil_intensity = 0.7
 	env.ssil_sharpness = 0.98
+	if not env.ssil_enabled:
+		# Round 65: without the bounce light (SSIL, Ultra only), shade was lit
+		# almost only by the blue sky, so grass in a tree's or a person's
+		# shadow read blue-teal. Real shade on turf also gets the green light
+		# bouncing off the grass round it: less of the sky's colour, a
+		# green-warm fill in its place, a touch more of it to keep the shade
+		# as open as before.
+		env.ambient_light_color = Color(0.70, 0.76, 0.62).lerp(t["sun_col"], 0.16)
+		env.ambient_light_sky_contribution = 0.5
+		env.ambient_light_energy *= 1.12
 
 	env.glow_enabled = true
 	env.glow_intensity = 0.13
