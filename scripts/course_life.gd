@@ -2149,7 +2149,16 @@ func _sfx_event(n: String, at: Vector3, loud_db: float) -> void:
 	var d := _cam_pos.distance_to(at)
 	if d > 700.0:
 		return
-	sfx.call("life_event", n, loud_db - 20.0 * log(maxf(d, 25.0) / 25.0) / log(10.0))
+	var db := loud_db - 20.0 * log(maxf(d, 25.0) / 25.0) / log(10.0)
+	# Round 72: sound takes its time over distance (343 m/s), so a strike
+	# seen across the course is heard a beat later, as on a broadcast.
+	var lag := d / 343.0
+	if lag < 0.05 or not is_inside_tree():
+		sfx.call("life_event", n, db)
+	else:
+		get_tree().create_timer(lag, false).timeout.connect(func() -> void:
+			if is_instance_valid(sfx):
+				sfx.call("life_event", n, db))
 
 
 func _on_near_strike(pr: Person) -> void:

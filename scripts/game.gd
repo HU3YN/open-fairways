@@ -1189,19 +1189,52 @@ func _on_impact() -> void:
 	last_bounce_sound = 0.0
 
 
+## Round 72: the strike by club, lie and contact. The driver off a tee
+## cracks and pings, a fairway wood is the same crack with less ping, an
+## iron is a tight click and a compressed knock, a wedge lighter still, the
+## putter a soft tock. Off the grass an iron or wedge takes a divot you hear
+## just after the ball; from the rough the club rips through long grass and
+## the strike is muffled. A strike outside the swing meter's zone is a
+## mishit: early (above the line) catches it thin, a clack and a sting up
+## the shaft; late (below it, or no click at all) hits the ground first, a
+## heavy thump. The cleaner the strike, the less of either you hear.
 func _play_hit_sound() -> void:
 	var c := Clubs.get_club(club)
+	var kind: String = c["kind"]
 	var vol := lerpf(-12.0, 0.0, locked_power)
-	if c["kind"] == "putter":
-		_esfx("hit_putt", lerpf(-14.0, -4.0, locked_power))
-	elif lie == HoleLayout.Surf.SAND:
-		_esfx("hit_sand", vol)
-	elif c["kind"] == "wood":
-		_esfx("hit_driver", vol, randf_range(0.97, 1.03))
-	elif c["kind"] == "wedge":
-		_esfx("hit_wedge", vol, randf_range(0.97, 1.03))
-	else:
-		_esfx("hit_iron", vol, randf_range(0.97, 1.03))
+	var jitter := randf_range(0.98, 1.02)
+	if kind == "putter":
+		_esfx("strike_putt", lerpf(-15.0, -5.0, locked_power), jitter)
+		return
+	var zone: float = Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
+	var off := clampf((absf(accuracy) - zone) / 0.2, 0.0, 1.0)
+	var rough := lie == HoleLayout.Surf.ROUGH or lie == HoleLayout.Surf.OOB
+	var main_vol := vol - 5.0 * off - (3.0 if rough else 0.0)
+	if lie == HoleLayout.Surf.SAND:
+		_esfx("strike_sand", vol)
+		return
+	match kind:
+		"wood":
+			_esfx("strike_driver" if club == 0 and lie == HoleLayout.Surf.TEE else "strike_wood", main_vol, jitter)
+		"wedge":
+			_esfx("strike_wedge", main_vol, jitter)
+		_:
+			# Longer irons a touch deeper, shorter ones a touch brighter.
+			_esfx("strike_iron", main_vol, jitter * lerpf(0.96, 1.03, clampf((club - 3) / 5.0, 0.0, 1.0)))
+	if off > 0.05:
+		# (The heavy thump is long and low, so it sits further down to match.)
+		_esfx("strike_thin" if accuracy > 0.0 else "strike_heavy", vol + linear_to_db(off) - (3.0 if accuracy > 0.0 else 9.0), jitter)
+	if rough:
+		_esfx("turf_rough", vol - 3.0, randf_range(0.95, 1.05))
+	elif lie == HoleLayout.Surf.WASTE:
+		_esfx("land_bunker", vol - 8.0)
+	elif kind != "wood" or lie != HoleLayout.Surf.TEE:
+		# A divot: full off the fairway for irons and wedges, a brush for a
+		# wood off the deck, a little nick of turf off a tee peg.
+		var turf := -5.0 if kind != "wood" else -12.0
+		if lie == HoleLayout.Surf.TEE:
+			turf = -14.0
+		_esfx("turf_fairway", vol + turf, randf_range(0.95, 1.05))
 
 
 ## Round 26: plays a shot sound and keeps it for the replay.
@@ -1315,16 +1348,26 @@ func _handle_events() -> void:
 					last_bounce_sound = state_t
 					var s: int = e["surface"]
 					var v := clampf(-24.0 + sp * 1.2, -24.0, -4.0)
+					# Round 72: each surface its own landing, a little different each bounce.
+					var pj := randf_range(0.94, 1.06)
 					if s == HoleLayout.Surf.SAND:
-						_esfx("land_sand", v)
+						_esfx("land_bunker", v, pj)
 					elif s == HoleLayout.Surf.WASTE:
-						_esfx("land_hard", v + 2.0)
+						_esfx("land_hard", v + 2.0, pj)
 					elif s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE:
-						_esfx("land_green", v)
+						_esfx("land_green", v, pj)
+					elif _on_paving(e["pos"]):
+						_esfx("land_path", v + 6.0, pj)
+					elif s == HoleLayout.Surf.ROUGH or s == HoleLayout.Surf.OOB:
+						_esfx("land_rough", v - 2.0, pj)
 					else:
-						_esfx("land_grass", v)
+						_esfx("land_fairway", v, pj)
 			"tree":
-				_esfx("tree_hit" if e.get("wood", false) else "leaves", -6)
+				# Round 72: a trunk knocks, thin branches crack and shed leaves.
+				if e.get("wood", false):
+					_esfx("tree_hit" if randf() < 0.5 else "tree_branch", -6, randf_range(0.92, 1.08))
+				else:
+					_esfx("leaves", -6, randf_range(0.9, 1.1))
 				if e.get("wood", false):
 					_rumble(0.3, 0.45, 0.1)
 			"water":
@@ -1349,6 +1392,16 @@ func _handle_events() -> void:
 				_esfx("lip", clampf(-12.0 + ls * 3.0, -12.0, -2.0), 0.95 if e.get("hop", false) else 1.0)
 				_lipped = true
 	ball.events.clear()
+
+
+## Round 72: is a point on the paved cart path (the hole's own or the
+## clubhouse ways)? Only asked when the ball bounces, so a plain scan is fine.
+func _on_paving(p: Vector3) -> bool:
+	if world == null or world.furniture == null:
+		return false
+	var lines: Array = [world.furniture.path_line]
+	lines.append_array(world.furniture.extra_paths)
+	return CartDrive.near_lines(Vector2(p.x, p.z), lines, 1.4)
 
 
 func _on_ball_stopped() -> void:
@@ -4216,7 +4269,6 @@ var cart_v = null                 # CourseLife.Vehicle drawn for the cart
 var _roam_done := false           # the current hole is finished
 var _roam_hint_t := 0.0
 var _roam_hint := ""
-var _engine: AudioStreamPlayer = null
 var _auto_stuck := 0.0            # autoplay: time without getting closer
 var _auto_best := 1e9
 var _auto_back := 0.0
@@ -4253,6 +4305,8 @@ func _spawn_cart() -> void:
 func _enter_drive() -> void:
 	_set_state(S.DRIVE)
 	_crowd_quiet(false)
+	if golfer.visible:
+		_cart_seat_sound()     # round 72: climbing in
 	golfer.visible = false
 	vis.hide_aim()
 	vis.tracer_alpha = 0.0
@@ -4287,7 +4341,12 @@ func _drive_update(dt: float) -> void:
 	else:
 		throttle = Input.get_action_strength("spin_up") + Input.get_action_strength("shape_fade") - Input.get_action_strength("spin_down") - Input.get_action_strength("shape_draw")
 		turn = Input.get_action_strength("aim_left") - Input.get_action_strength("aim_right")
+	var was_blocked := cart.blocked_by
+	var was_speed := cart.speed
 	cart.step(dt, clampf(throttle, -1.0, 1.0), clampf(turn, -1.0, 1.0), false)
+	_cart_throttle = throttle
+	if cart.blocked_by != "" and was_blocked == "" and absf(was_speed) > 1.0:
+		_cart_hit(cart.blocked_by, absf(was_speed))
 	if cart_v:
 		cart_v.xf = cart.xf()
 	cam.cart_xf = cart.xf()
@@ -4355,35 +4414,57 @@ func _ball_words() -> String:
 	return ("%d ft to the pin" % roundi(d * 3.281)) if d < 30.0 else ("%d yds to the pin" % roundi(d * ShotMaker.YD))
 
 
-## The engine: the course carts' hum, louder and higher as the cart speeds up.
+## Round 72: the cart's sounds (scripts/sfx.gd cart_drive): the electric
+## motor's whine rising with speed, the tyres on grass or on the paved path,
+## the beeper in reverse, a short brake squeal when it is pulled up hard from speed, and a thump
+## with the clubs rattling in the bag when it runs into something.
+var _cart_throttle := 0.0
+var _cart_paved := false
+var _cart_paved_t := 0.0
+var _brake_from := 0.0      # fastest speed in the current hard stop, m/s
+
+
 func _engine_sound(dt: float) -> void:
-	if _engine == null:
-		var st = load("res://audio/life_cart.wav")
-		if st is AudioStreamWAV:
-			var w: AudioStreamWAV = st.duplicate()
-			w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-			w.loop_begin = 0
-			w.loop_end = w.data.size() / (4 if w.stereo else 2)
-			_engine = AudioStreamPlayer.new()
-			_engine.stream = w
-			_engine.bus = "Effects"
-			_engine.volume_db = -80.0
-			add_child(_engine)
-			_engine.play()
-		else:
-			return
 	var k := clampf(absf(cart.speed) / CartDrive.TOP, 0.0, 1.0) if state == S.DRIVE else 0.0
-	var want := lerpf(-34.0, -15.0, k) if state == S.DRIVE else -80.0
-	_engine.volume_db = lerpf(_engine.volume_db, want, 1.0 - exp(-dt * 6.0))
-	_engine.pitch_scale = lerpf(0.8, 1.25, k)
+	_cart_paved_t -= dt
+	if _cart_paved_t <= 0.0:
+		_cart_paved_t = 0.2
+		_cart_paved = cart.on_paving()
+	sfx.cart_drive(k, _cart_paved, clampf(absf(_cart_throttle), 0.0, 1.0), dt, state == S.DRIVE and cart.speed < -0.3)
+	# The brakes: pressing against the way the cart is rolling.
+	var braking := _cart_throttle * signf(cart.speed) < -0.3 and absf(cart.speed) > 0.2
+	if braking:
+		_brake_from = maxf(_brake_from, absf(cart.speed))
+	elif absf(cart.speed) < 0.5 and _brake_from > 2.5:
+		sfx.play("cart_brake", lerpf(-24.0, -15.0, clampf((_brake_from - 2.5) / 4.0, 0.0, 1.0)), randf_range(0.95, 1.05))
+		_brake_from = 0.0
+	elif not braking and absf(cart.speed) > 0.5:
+		_brake_from = 0.0
+
+
+## The cart ran into something at speed (m/s): a thump and the bag's
+## clubs rattling for a tree, the clubhouse or another cart; a quick stop
+## with a squeal at a green, a bunker, water, a slope or a person.
+func _cart_hit(what: String, speed: float) -> void:
+	var k := clampf(speed / CartDrive.TOP, 0.0, 1.0)
+	if what in ["tree", "clubhouse", "cart"]:
+		sfx.play("cart_bump", lerpf(-20.0, -10.0, k), randf_range(0.94, 1.06))
+	elif speed > 2.5:
+		sfx.play("cart_brake", lerpf(-22.0, -15.0, k), randf_range(0.95, 1.05))
+	_brake_from = 0.0
+
+
+## Getting in or out of the cart: the seat creaks and the springs settle.
+func _cart_seat_sound() -> void:
+	sfx.play("cart_seat", -15.0, randf_range(0.94, 1.06))
 
 
 func _leave_cart() -> void:
 	cart.speed = 0.0
 	if cart_v and not cart_v.riders.is_empty():
 		cart_v.riders[0].hidden = true
-	if _engine:
-		_engine.volume_db = -80.0
+	sfx.cart_stop()
+	_cart_seat_sound()
 	golfer.visible = true
 	_after_result()
 
@@ -4405,8 +4486,7 @@ func _roam_hole_over() -> void:
 func _roam_next() -> void:
 	_open_scorecard(false)
 	hud.intro_card.dismiss()
-	if _engine:
-		_engine.volume_db = -80.0
+	sfx.cart_stop()
 	cart = null
 	cart_v = null
 	hole_k = (hole_k + 1) % holes.size()
@@ -4605,8 +4685,9 @@ func _ride_check(press: bool) -> void:
 	cart.speed = 0.0
 	if cart_v and not cart_v.riders.is_empty():
 		cart_v.riders[0].hidden = true
-	if _engine:
-		_engine.volume_db = -80.0
+	sfx.cart_stop()
+	if not _skip_ride:
+		_cart_seat_sound()
 	golfer.visible = true
 	if _skip_ride or cam.global_position.distance_to(ball_pos) > 60.0:
 		_dipping = true
