@@ -737,6 +737,25 @@ func _path_clear(p: Vector2) -> bool:
 	return true
 
 
+## Round 76: the ground shader wears the turf where golfers step off the
+## cart path: the path point nearest the tee and the one nearest the green.
+func _set_path_wear(line: PackedVector2Array) -> void:
+	var mat := world.terrain_mat
+	if mat == null or line.is_empty():
+		return
+	var at_tee := line[0]
+	var at_green := line[0]
+	for q in line:
+		if q.distance_squared_to(layout.tee_pos) < at_tee.distance_squared_to(layout.tee_pos):
+			at_tee = q
+		if q.distance_squared_to(layout.green_c) < at_green.distance_squared_to(layout.green_c):
+			at_green = q
+	# The worn patch sits on the grass side of the paving, toward the play.
+	at_tee = at_tee.move_toward(layout.tee_pos, 2.6)
+	at_green = at_green.move_toward(layout.green_c, 2.6)
+	mat.set_shader_parameter("path_ends", Vector4(at_tee.x, at_tee.y, at_green.x, at_green.y))
+
+
 func _build_cart_path() -> void:
 	var total := layout.route_cum[layout.route_cum.size() - 1]
 	var main: Dictionary = tee_boxes[_main_box()]
@@ -873,6 +892,7 @@ func _build_cart_path() -> void:
 	if keep.size() < 12:
 		return
 	path_line = keep
+	_set_path_wear(keep)
 	# Paving 1.25 m either side; keep blades a little further off its edge.
 	world.clear_grass_along(keep, 1.25 + 0.6)
 	var pmat := _path_material()

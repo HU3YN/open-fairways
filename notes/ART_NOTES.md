@@ -243,3 +243,19 @@ Balanced and High only; Ultra keeps the planar mirror and render layer 20 stays 
 - Ponds and creeks now reflect the banks, trees and flags without the mirror: `shaders/water.gdshader` reflects the view ray off the gently rippled surface and walks it across the depth buffer (8 steps on Balanced, 12 on High, then three halvings), and where it passes behind something drawn on screen it reflects that colour, weighted by the existing Fresnel term. Misses keep the sky reflection your Lakeside table describes. The march only runs when `use_planar` is off and `ssr_steps` > 0, so Ultra with the mirror skips it; the sea keeps `ssr_steps` 0.
 - Water also fades out over its last 14 cm of depth, so the waterline is a soft wet edge instead of a hard cut (foam on the sea is unaffected).
 - Known limit: a screen-space reflection can only show what is on screen. Very close to a bank, where the reflected ray leaves the picture at the side, the reflection fades back to sky in visible steps. A terrain wetness band at the waterline, or reed/stone props at pond edges, would hide that edge well if you want to add them.
+
+## Round 76 turf and ground detail (Claude)
+
+Shader maths only (`shaders/terrain.gdshader`); no texture was edited, and Balanced gains no texture read (it loses one on far ground).
+
+- Mowing stripes now behave like real ones: a pass looks light when its blades lie away from you and dark when they lie toward you, so the bands swap when you turn round, fade when you look across them and stand out more at low angles. Edges are crisp close up and fade out (instead of shimmering) once a band is a pixel or two wide. Greens are striped a greens mower's width (1.1 m) along the line of play.
+- Fixed shadow acne on the ground: the turf shadowed itself in fine contour bands that read as rings and wood grain on every sunlit fairway and green (it disappeared with the sun's shadows off and stayed with flat albedo and no normal map). The ground is now drawn 0.3 m further from the sun in the sun's shadow map only (`shadow_push`), so trees, the golfer and props still shadow the turf exactly as before.
+- The detail normal map is also faded by how much ground a pixel covers (and not read once gone), so its sub-pixel bumps no longer flicker at a distance.
+- Rough: clumps with shaded hollows (from the noise already read); a darker band where the rough stands up beside the first cut.
+- Bunkers: sand a little darker (it clipped to white), floor raked in straight strokes with tine furrows that tilt the normal, edge rakes round the slope, a narrower shaded soil face and a lit turf lip.
+- Divots in the landing zones, on the approach and on the tee, and worn turf where golfers step off the cart path and walk off the tee, all procedural.
+
+Requests, if you want to take the ground further:
+- A tileable **divot / sand-and-seed patch** decal set (albedo + normal, 512 px, a few variants on one sheet). The shader draws flat ellipses today.
+- A **raked sand** normal map (straight tine furrows, ~2.5 cm pitch, tileable across about 1 m) for `assets/terrain/bunker/`. The current bunker normal reads as grain only, so rake lines come from maths.
+- A **macro variation** texture for turf (a 1024 px greyscale, tileable over ~40 m, soft patches and wear) would break up the medium-distance repeat better than the noise does. It could go in a spare channel of an existing texture so Balanced needs no extra read.
