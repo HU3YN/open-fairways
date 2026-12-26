@@ -48,6 +48,8 @@ var env: WorldEnv
 var golfer: Golfer
 var cam: CameraRig
 var vis: ShotVisuals
+var fx: ShotFx                     # round 85: divots, sand, splashes, marks (per hole)
+var _fx_landed := false            # round 85: the shot's first landing has been shown
 var hud: Hud
 var sfx: Sfx
 var ball: BallPhysics
@@ -411,6 +413,13 @@ func load_hole() -> void:
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	cam.terrain = world.terrain
+	# Round 85: shot effects live in the hole's world and go with it.
+	fx = ShotFx.new()
+	fx.name = "ShotFx"
+	world.add_child(fx)
+	fx.setup(theme, world.terrain, layout, quality)
+	fx.prewarm(cam)
+	vis.terrain = world.terrain
 	cam.world = world
 	ball = BallPhysics.new(world)
 	hole_rng.randomize()
@@ -794,7 +803,9 @@ func _process(dt: float) -> void:
 			t.rotate_y(dt * 0.55)
 	_update_pin_label()
 	_update_wind_widget()
-	vis.set_ball(_rp_pos if state == S.REPLAY else (ball_pos if state != S.FLIGHT else ball.pos))
+	# Round 85: no contact shadow once the ball is in the water or the cup.
+	var ball_down := state == S.FLIGHT and (ball.state == BallPhysics.State.WATER or ball.state == BallPhysics.State.HOLED)
+	vis.set_ball(_rp_pos if state == S.REPLAY else (ball_pos if state != S.FLIGHT else ball.pos), not ball_down)
 
 
 ## Round 8: marshals raise QUIET signs while the player sets up.
@@ -1215,12 +1226,13 @@ func _on_impact() -> void:
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
 	ball.launch(ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
 	_rec = {"from": ball_pos, "dir": dir, "putt": club == Clubs.PUTTER, "hole": hole_k,
-		"snd": [], "water_y": -1e6}
+		"snd": [], "water_y": -1e6, "fx": []}
 	_rec_p = PackedVector3Array([ball.pos])
 	_rec_ts = PackedFloat32Array([0.0])
 	_rec_fly = PackedByteArray([1])
 	_rec_t = 0.0
 	_play_hit_sound()
+	_impact_fx(dir)
 	# Round 79: the golfer feels the strike: holds a pure one, lets go of a mishit.
 	var zone: float = Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
 	var acc_a := absf(accuracy)
@@ -1292,6 +1304,42 @@ func _play_hit_sound() -> void:
 		if lie == HoleLayout.Surf.TEE:
 			turf = -14.0
 		_esfx("turf_fairway", vol + turf, randf_range(0.95, 1.05))
+
+
+## Round 85: what the club throws up: a divot off the short grass, a
+## spray from the rough, a blast of sand. A fat strike (late on the meter)
+## digs a bigger divot, a thin one barely brushes the turf.
+func _impact_fx(dir: Vector2) -> void:
+	_fx_landed = false
+	if fx == null or club == Clubs.PUTTER:
+		return
+	var kind: String = Clubs.get_club(club)["kind"]
+	var zone: float = Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
+	var off := clampf((absf(accuracy) - zone) / 0.2, 0.0, 1.0)
+	var heavy := off if accuracy < 0.0 else 0.0
+	var pw := locked_power * (1.0 - 0.6 * off if accuracy > 0.0 else 1.0)
+	fx.impact(ball_pos, lie, kind, dir, pw, heavy)
+	_rec_fx(["impact", ball_pos, lie, kind, dir, pw, heavy])
+
+
+## Round 85: keeps an effect for the replay, like _esfx does for sounds.
+func _rec_fx(e: Array) -> void:
+	if not _rec.is_empty() and _rec.has("fx"):
+		(_rec["fx"] as Array).append([_rec_t, e])
+
+
+## Round 85: where a ball that went into the water crossed its surface
+## (the water event comes when it reaches the bed).
+func _water_entry(wp: Vector3) -> Vector3:
+	var wl := layout.water_level_at(Vector2(wp.x, wp.z), world.terrain.height(wp.x, wp.z))
+	if wl < -1e8:
+		return Vector3(wp.x, wp.y, wp.z)
+	var at := wp
+	var i := _rec_p.size() - 1
+	while i > 0 and _rec_p[i].y < wl:
+		at = _rec_p[i - 1]
+		i -= 1
+	return Vector3(at.x, wl, at.z)
 
 
 ## Round 26: plays a shot sound and keeps it for the replay.
@@ -1395,6 +1443,17 @@ func _handle_events() -> void:
 		match e["type"]:
 			"bounce":
 				var sp: float = e["speed"]
+				# Round 85: what the landing throws up (not for putts).
+				if fx != null and club != Clubs.PUTTER and sp > 3.0:
+					var es: int = e["surface"]
+					var first := not _fx_landed
+					_fx_landed = true
+					var paved := false
+					if sp >= 5.0 and es != HoleLayout.Surf.SAND and es != HoleLayout.Surf.GREEN and es != HoleLayout.Surf.ROUGH \
+							and es != HoleLayout.Surf.OOB and es != HoleLayout.Surf.WASTE:
+						paved = _on_paving(e["pos"])
+					fx.land(e["pos"], es, sp, ball.vel, first, paved)
+					_rec_fx(["land", e["pos"], es, sp, ball.vel, first, paved])
 				if not _felt_land and club != Clubs.PUTTER and sp > 3.0:
 					# Round 38: feel the first landing, softer in sand.
 					_felt_land = true
@@ -1429,6 +1488,11 @@ func _handle_events() -> void:
 					_rumble(0.3, 0.45, 0.1)
 			"water":
 				_esfx("splash", -4)
+				if fx != null:
+					var we := _water_entry(e["pos"])
+					var wsp := maxf(ball.vel.length(), 4.0 if ball.landed else 12.0)
+					fx.splash(we, we.y, wsp)
+					_rec_fx(["splash", we, wsp])
 				_rumble(0.0, 0.3, 0.3)
 				var wp: Vector3 = e["pos"]
 				cam.water_y = wp.y
@@ -2166,6 +2230,7 @@ var _replay := {}
 var _rp_t := -1.0         # replay clock; below 0 while dipping in or out
 var _rp_i := 0
 var _rp_snd := 0
+var _rp_fx := 0
 var _rp_cams := 1
 var _rp_cut_t := 0.0
 var _rp_pos := Vector3.ZERO
@@ -2242,6 +2307,7 @@ func _start_replay() -> void:
 				break
 	_rp_i = 0
 	_rp_snd = 0
+	_rp_fx = 0
 	_rp_pos = pts[0]
 	cam.ball = _rp_pos
 	cam.ball_vel = Vector3.ZERO
@@ -2288,8 +2354,25 @@ func _replay_update(dt: float) -> void:
 		var e: Array = snd[_rp_snd]
 		sfx.play(e[1], e[2], e[3])
 		_rp_snd += 1
+	# Round 85: the divot, the sand, the splash again (the marks are already down).
+	var rfx: Array = _replay.get("fx", [])
+	while _rp_fx < rfx.size() and float(rfx[_rp_fx][0]) <= _rp_t:
+		_replay_fx(rfx[_rp_fx][1])
+		_rp_fx += 1
 	if _rp_t >= end_t + RP_HOLD:
 		_end_replay()
+
+
+func _replay_fx(e: Array) -> void:
+	if fx == null:
+		return
+	match String(e[0]):
+		"impact":
+			fx.impact(e[1], e[2], e[3], e[4], e[5], e[6], false)
+		"land":
+			fx.land(e[1], e[2], e[3], e[4], e[5], e[6], false)
+		"splash":
+			fx.splash(e[1], (e[1] as Vector3).y, e[2])
 
 
 func _end_replay() -> void:

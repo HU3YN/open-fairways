@@ -7,6 +7,10 @@ extends Node3D
 ##   - a short aim line on the green when putting
 
 var ball_mesh: MeshInstance3D
+var ball_shadow: MeshInstance3D
+var _shadow_mat: ShaderMaterial
+var _shadow_k := -1.0
+var terrain: Terrain              # round 85: for the ball's contact shadow
 var tracer: MeshInstance3D
 var tracer_mesh := ImmediateMesh.new()
 var tracer_pts := PackedVector3Array()
@@ -31,17 +35,30 @@ func _ready() -> void:
 	var s := SphereMesh.new()
 	s.radius = BallPhysics.RADIUS
 	s.height = BallPhysics.RADIUS * 2.0
-	s.radial_segments = 16
-	s.rings = 8
+	# Round 85: round enough for the close cameras (photo mode, replays).
+	s.radial_segments = 32
+	s.rings = 16
 	ball_mesh.mesh = s
-	var bm := StandardMaterial3D.new()
-	bm.albedo_color = Color(0.97, 0.97, 0.95)
-	bm.roughness = 0.45
-	bm.emission_enabled = true
-	bm.emission = Color(1, 1, 1)
-	bm.emission_energy_multiplier = 0.08
+	# Round 85: a dimpled, glossy white cover (shaders/golf_ball.gdshader).
+	var bm := ShaderMaterial.new()
+	bm.shader = load("res://shaders/golf_ball.gdshader")
 	ball_mesh.material_override = bm
 	add_child(ball_mesh)
+	# Round 85: a soft contact shadow under the ball while it sits or rolls
+	# on the ground (one tiny quad; hidden in the air).
+	ball_shadow = MeshInstance3D.new()
+	var sq := QuadMesh.new()
+	sq.size = Vector2(1, 1)
+	sq.orientation = PlaneMesh.FACE_Y
+	ball_shadow.mesh = sq
+	_shadow_mat = ShaderMaterial.new()
+	_shadow_mat.shader = load("res://shaders/shot_mark.gdshader")
+	_shadow_mat.set_shader_parameter("kind", 5)
+	_shadow_mat.set_shader_parameter("age", 0.0)
+	ball_shadow.material_override = _shadow_mat
+	ball_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ball_shadow.visible = false
+	add_child(ball_shadow)
 
 	tracer = _ribbon_node(tracer_mesh, Color(1.0, 0.97, 0.9))
 	arc = _ribbon_node(arc_mesh, Color(1, 1, 1))
@@ -77,12 +94,43 @@ func _ribbon_node(m: ImmediateMesh, c: Color) -> MeshInstance3D:
 	return mi
 
 
-func set_ball(p: Vector3) -> void:
+func set_ball(p: Vector3, on_ground := true) -> void:
 	ball_mesh.global_position = p
+	var s := 1.0
 	if camera:
 		var d := camera.global_position.distance_to(p)
-		var s := maxf(1.0, d * 0.0055 * _zoom())
+		s = maxf(1.0, d * 0.0055 * _zoom())
 		ball_mesh.scale = Vector3.ONE * s
+	_place_shadow(p, s, on_ground)
+
+
+## Round 85: the contact shadow fades in over the last few centimetres
+## above the ground and out with distance (the ground's own shading takes
+## over there), and hides under water, in the cup or buried.
+func _place_shadow(p: Vector3, s: float, on_ground: bool) -> void:
+	var k := 0.0
+	var h := 0.0
+	if on_ground and terrain != null and terrain.in_grid(p.x, p.z) and ball_mesh.visible:
+		h = terrain.height(p.x, p.z)
+		var gap := p.y - BallPhysics.RADIUS - h
+		if gap > -0.012 and gap < 0.25:
+			k = 1.0 - clampf(gap / 0.25, 0.0, 1.0)
+			if camera:
+				k *= 1.0 - smoothstep(40.0, 90.0, camera.global_position.distance_to(p))
+	if k < 0.02:
+		if ball_shadow.visible:
+			ball_shadow.visible = false
+		return
+	var n := terrain.normal(p.x, p.z)
+	var side := n.cross(Vector3.FORWARD if absf(n.z) < 0.9 else Vector3.RIGHT).normalized()
+	var fwd := side.cross(n).normalized()
+	var w := BallPhysics.RADIUS * 4.2 * s
+	ball_shadow.global_transform = Transform3D(Basis(side * w, n, fwd * w), Vector3(p.x, h, p.z) + n * 0.004)
+	ball_shadow.visible = true
+	k = snappedf(k * 0.6, 0.02)
+	if k != _shadow_k:
+		_shadow_k = k
+		_shadow_mat.set_shader_parameter("age", k)
 
 
 func clear_tracer() -> void:
