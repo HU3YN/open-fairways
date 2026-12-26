@@ -137,6 +137,7 @@ var _club_count := 0
 var _groups: Array = []
 var _vehicles: Array = []
 var _player_cart: Vehicle = null   # round 66
+var park_side := 0.0               # round 68: local x of the clubhouse cart park (0: none)
 var _mower = null
 
 # Small life.
@@ -1502,6 +1503,7 @@ func _build_clubhouse(near_tee: bool) -> void:
 			pr.y = best_y + TERRACE_Y
 	# A row of parked carts beside the clubhouse.
 	var side_x := 19.5 if rng.randf() < 0.5 else -21.5
+	park_side = side_x     # round 68: the cart park is paved under them
 	for i in PARKED[quality]:
 		var lp := Vector3(side_x, 0, 8.0 - i * 1.6)
 		var wp := xf * lp

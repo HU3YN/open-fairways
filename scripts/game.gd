@@ -4242,6 +4242,7 @@ func _spawn_cart() -> void:
 		face = (line[3] - line[0]).normalized()
 	cart = CartDrive.new(world, at, face)
 	cart.path_line = line
+	cart.more_paths = world.furniture.extra_paths if world.furniture else []
 	cart.extra_block = func(q: Vector2) -> String: return _life.cart_blocked(q, cart_v) if _life and is_instance_valid(_life) else ""
 	cart_v = _life.player_cart(cart.xf()) if _life else null
 	_auto_best = 1e9
