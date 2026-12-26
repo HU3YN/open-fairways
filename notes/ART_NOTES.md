@@ -235,3 +235,11 @@ Balanced and High only; Ultra keeps its look.
 
 - The turf "dye" in `shaders/terrain.gdshader` (from the turf commit 19f44c1) multiplied the rough by (0.568, 0.58, 1.17) and the first cut by (0.57, 0.68, 1.06). With the course's rough colours that gives an albedo of hue ~145 with very little red (about 0.12 in sRGB), and the filmic (ACES) curve crushes that low red further, so sunlit rough rendered teal (in-game hue 145-155) and its shade near-black teal. The two dyes are now uniforms (`rough_dye`, `fringe_dye`) with your values as defaults; HoleWorld sets `WorldEnv.TURF_DYE` on Balanced and High: rough (0.78, 0.74, 0.92), first cut (0.66, 0.72, 0.94). Sunlit rough now renders hue ~100-115 (olive to mid green). Fairway and green dyes are unchanged.
 - If you rework the turf textures or dyes, please aim for an albedo whose red stays above ~0.2 (sRGB) for the rough: darker than that, ACES pushes it toward saturated blue-green whatever the light does. Ultra still uses the old dye; worth checking whether the new one looks better there too (with SSIL's bounce it may matter less).
+
+## Round 74 water reflections (Claude)
+
+Balanced and High only; Ultra keeps the planar mirror and render layer 20 stays reserved for water.
+
+- Ponds and creeks now reflect the banks, trees and flags without the mirror: `shaders/water.gdshader` reflects the view ray off the gently rippled surface and walks it across the depth buffer (8 steps on Balanced, 12 on High, then three halvings), and where it passes behind something drawn on screen it reflects that colour, weighted by the existing Fresnel term. Misses keep the sky reflection your Lakeside table describes. The march only runs when `use_planar` is off and `ssr_steps` > 0, so Ultra with the mirror skips it; the sea keeps `ssr_steps` 0.
+- Water also fades out over its last 14 cm of depth, so the waterline is a soft wet edge instead of a hard cut (foam on the sea is unaffected).
+- Known limit: a screen-space reflection can only show what is on screen. Very close to a bank, where the reflected ray leaves the picture at the side, the reflection fades back to sky in visible steps. A terrain wetness band at the waterline, or reed/stone props at pond edges, would hide that edge well if you want to add them.
