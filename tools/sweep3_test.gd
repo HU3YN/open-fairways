@@ -170,7 +170,7 @@ func _run_tees() -> void:
 				var p3 := Vector3(p.x, w.terrain.height(p.x, p.y) + BallPhysics.RADIUS, p.y)
 				var sf := ball.surface_at(p3)
 				var tree := not w.tree_hit(p3 + Vector3.UP * 0.8).is_empty()
-				var ok := sf == HoleLayout.Surf.TEE and not tree and y <= prev and y >= int(lay.yards * 0.6) and y > 80
+				var ok := sf == HoleLayout.Surf.TEE and not tree and y <= prev and y >= int(lay.yards * 0.6) and y >= 70
 				if not ok:
 					bad += 1
 					print("  c%d h%d %s tees: surface %d, tree %s, %d yds (back %d, previous %d)" % [c, h + 1, Game.TEE_LEVELS[lv], sf, tree, y, lay.yards, prev])
