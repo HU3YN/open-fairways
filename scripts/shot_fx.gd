@@ -54,9 +54,9 @@ func setup(p_theme: Dictionary, p_terrain: Terrain, p_layout: HoleLayout, p_qual
 	set_process(false)
 
 
-## Balanced gets a little over half the particles.
+## Balanced gets three quarters of the particles.
 func _n(full: int) -> int:
-	return maxi(1, int(round(full * (0.6 if quality == 0 else 1.0))))
+	return maxi(1, int(round(full * (0.75 if quality == 0 else 1.0))))
 
 
 func _process(dt: float) -> void:
@@ -104,10 +104,12 @@ func impact(pos: Vector3, lie: int, kind: String, dir: Vector2, power: float, he
 			var f := 0.5 if waste else 1.0
 			# A fan of sand thrown forward and up, most of it falling back
 			# within a couple of metres; a haze drifting off it.
-			_burst(g + d3 * 0.08 + Vector3.UP * 0.03, _n(int(80 * f)), 1.25, (d3 + Vector3.UP * 1.25).normalized(), 34.0,
-				1.8, 6.5 * (0.6 + 0.4 * k), 9.8, 0.008, 0.022, [sc * 0.92, sc * 1.05, sc * 0.8], "grain", 1.6)
-			_burst(g + d3 * 0.3 + Vector3.UP * 0.15, _n(int(7 * f)), 2.4, (d3 + Vector3.UP).normalized(), 50.0,
-				0.4, 1.3, -0.15, 0.25, 0.55, [Color(sc, 0.45), Color(sc * 1.05, 0.3)], "dust", 1.2)
+			# (Thrown sand is damp from underneath: a shade darker than the
+			# raked top, which is what lets it read against the bunker.)
+			_burst(g + d3 * 0.08 + Vector3.UP * 0.03, _n(int(150 * f)), 1.25, (d3 + Vector3.UP * 1.25).normalized(), 30.0,
+				1.2, 4.8 * (0.6 + 0.4 * k), 9.8, 0.009, 0.024, [sc * 0.62, sc * 0.72, sc * 0.54], "grain", 2.4)
+			_burst(g + d3 * 0.3 + Vector3.UP * 0.15, _n(int(8 * f)), 2.4, (d3 + Vector3.UP).normalized(), 50.0,
+				0.4, 1.3, -0.15, 0.25, 0.55, [Color(sc * 0.85, 0.55), Color(sc * 0.9, 0.4)], "dust", 1.2)
 			if marks and not waste:
 				_mark(g + d3 * 0.12, d3, Vector2(0.22, 0.42), 1)
 		HoleLayout.Surf.ROUGH, HoleLayout.Surf.OOB:
@@ -146,10 +148,10 @@ func impact(pos: Vector3, lie: int, kind: String, dir: Vector2, power: float, he
 func _divot(g: Vector3, d3: Vector3, k: float, heavy: float, grass: Color, marks: bool) -> void:
 	var soil := Color(0.27, 0.19, 0.12)
 	var big := 1.0 + 0.6 * heavy
-	_burst(g + d3 * 0.12 + Vector3.UP * 0.02, _n(3) + (1 if heavy > 0.3 else 0), 1.4, (d3 + Vector3.UP * 0.45).normalized(), 14.0,
-		3.0 * k, 8.5 * k, 9.8, 0.04 * big, 0.075 * big, [grass * 0.85, grass * 0.7, soil * 1.2], "chunk", 0.2)
-	_burst(g + d3 * 0.1 + Vector3.UP * 0.02, _n(26), 1.0, (d3 + Vector3.UP * 0.6).normalized(), 32.0,
-		2.0, 6.5 * k, 9.8, 0.006, 0.016, [soil, soil * 1.3, grass, _col["tip"]], "bit", 0.6)
+	_burst(g + d3 * 0.12 + Vector3.UP * 0.02, _n(4) + (1 if heavy > 0.3 else 0), 1.2, (d3 + Vector3.UP * 0.55).normalized(), 16.0,
+		2.5 * k, 6.5 * k, 9.8, 0.04 * big, 0.075 * big, [grass * 0.85, grass * 0.7, soil * 1.2], "chunk", 0.2)
+	_burst(g + d3 * 0.1 + Vector3.UP * 0.02, _n(34), 0.9, (d3 + Vector3.UP * 0.7).normalized(), 36.0,
+		1.2, 4.5 * k, 9.8, 0.006, 0.016, [soil, soil * 1.3, grass, _col["tip"]], "bit", 0.6)
 	if marks:
 		_mark(g + d3 * (0.14 + 0.04 * k), d3, Vector2(0.045, 0.1) * big * (0.75 + 0.25 * k), 0)
 
@@ -172,8 +174,8 @@ func land(pos: Vector3, surface: int, speed: float, vel: Vector3, first: bool, o
 	match surface:
 		HoleLayout.Surf.SAND, HoleLayout.Surf.WASTE:
 			var sc: Color = _col["waste" if surface == HoleLayout.Surf.WASTE else "sand"]
-			_burst(g + Vector3.UP * 0.02, _n(int(14 + 22 * k)), 0.9, up, 50.0,
-				0.8, 1.5 + 2.5 * k, 9.8, 0.007, 0.018, [sc * 0.92, sc * 1.05, sc * 0.8], "grain", 1.2)
+			_burst(g + Vector3.UP * 0.02, _n(int(24 + 36 * k)), 0.9, up, 50.0,
+				0.8, 1.5 + 2.5 * k, 9.8, 0.008, 0.02, [sc * 0.62, sc * 0.72, sc * 0.54], "grain", 1.2)
 			if k > 0.25:
 				_burst(g + Vector3.UP * 0.08, _n(3), 1.8, up, 60.0, 0.2, 0.7, -0.1, 0.15, 0.32,
 					[Color(sc, 0.35), Color(sc * 1.05, 0.25)], "dust", 1.0)
@@ -181,7 +183,7 @@ func land(pos: Vector3, surface: int, speed: float, vel: Vector3, first: bool, o
 				_mark(g, d3, Vector2(0.075, 0.09) * (0.8 + 0.4 * k), 2)
 		HoleLayout.Surf.GREEN:
 			if first and marks and speed > 5.0:
-				_mark(g + d3 * 0.01, d3, Vector2(0.026, 0.032) * (0.8 + 0.4 * k), 3)
+				_mark(g + d3 * 0.01, d3, Vector2(0.032, 0.04) * (0.8 + 0.4 * k), 3)
 		HoleLayout.Surf.ROUGH, HoleLayout.Surf.OOB:
 			var rc: Color = _col["rough"]
 			_burst(g + Vector3.UP * 0.04, _n(int(8 + 12 * k)), 0.9, up, 55.0,
@@ -194,8 +196,8 @@ func land(pos: Vector3, surface: int, speed: float, vel: Vector3, first: bool, o
 			if speed < 5.0:
 				return
 			var fc: Color = _col["fairway"]
-			_burst(g + Vector3.UP * 0.02, _n(int(6 + 10 * k)), 0.7, up, 55.0,
-				0.6, 1.0 + 2.0 * k, 9.8, 0.006, 0.014, [fc, _col["tip"], Color(0.3, 0.22, 0.14)], "bit", 0.8)
+			_burst(g + Vector3.UP * 0.02, _n(int(10 + 14 * k)), 0.75, up, 55.0,
+				0.6, 1.0 + 2.0 * k, 9.8, 0.009, 0.02, [Color(0.3, 0.22, 0.14), _col["tip"] * 1.15, Color(0.38, 0.29, 0.19), fc], "bit", 0.8)
 	spawned += 1
 
 
@@ -205,11 +207,16 @@ func splash(pos: Vector3, surface_y: float, speed: float) -> void:
 	var g := Vector3(pos.x, surface_y, pos.z)
 	var k := clampf(speed / 25.0, 0.15, 1.0)
 	var wc := Color(0.9, 0.94, 0.96)
-	_burst(g + Vector3.UP * 0.02, _n(int(18 + 26 * k)), 1.1, Vector3.UP, 22.0,
-		1.5, 2.0 + 3.5 * k, 9.8, 0.008, 0.022, [wc, Color(0.8, 0.88, 0.9), Color(1, 1, 1)], "drop", 0.3)
-	_burst(g + Vector3.UP * 0.1, _n(int(2 + 4 * k)), 1.4, Vector3.UP, 40.0, 0.2, 0.8, 0.3, 0.12, 0.3 * (0.5 + k),
-		[Color(1, 1, 1, 0.35), Color(0.9, 0.95, 1.0, 0.25)], "dust", 0.8)
-	_ring(g + Vector3.UP * 0.012, 0.6 + 1.0 * k, 1.8)
+	# The crown: drops thrown up and out all round.
+	_burst(g + Vector3.UP * 0.02, _n(int(36 + 36 * k)), 1.1, Vector3.UP, 28.0,
+		1.5, 2.0 + 3.0 * k, 9.8, 0.012, 0.03, [wc, Color(0.8, 0.88, 0.9), Color(1, 1, 1)], "drop", 0.3)
+	# The column straight up the ball's hole, a little taller.
+	_burst(g + Vector3.UP * 0.02, _n(int(14 + 16 * k)), 1.2, Vector3.UP, 6.0,
+		2.5, 3.0 + 3.0 * k, 9.8, 0.014, 0.034, [wc, Color(1, 1, 1)], "drop", 0.2)
+	_burst(g + Vector3.UP * 0.15, _n(int(3 + 5 * k)), 1.4, Vector3.UP, 30.0, 0.4, 1.4, 0.6, 0.18, 0.4 * (0.5 + k),
+		[Color(1, 1, 1, 0.5), Color(0.92, 0.96, 1.0, 0.4)], "dust", 0.8)
+	# (A little above the surface so the waves don't swallow it.)
+	_ring(g + Vector3.UP * 0.04, 0.6 + 1.0 * k, 1.8)
 	spawned += 1
 
 
@@ -224,13 +231,14 @@ func _burst(at: Vector3, amount: int, life: float, dir: Vector3, spread: float, 
 	var p := CPUParticles3D.new()
 	p.name = "Fx_" + kind
 	p.one_shot = true
-	p.explosiveness = 0.92
+	# Sand pours off the club face for a moment; the rest flies off at once.
+	p.explosiveness = 0.7 if kind == "grain" else 0.92
 	p.randomness = 0.4
 	p.amount = maxi(1, amount)
 	p.lifetime = life
 	p.local_coords = false
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = 0.03 if kind != "dust" else 0.12
+	p.emission_sphere_radius = 0.12 if kind == "dust" else (0.07 if kind == "grain" else 0.03)
 	p.direction = dir
 	p.spread = spread
 	p.initial_velocity_min = v_min
@@ -238,8 +246,11 @@ func _burst(at: Vector3, amount: int, life: float, dir: Vector3, spread: float, 
 	p.gravity = Vector3(0.0, -grav, 0.0)
 	p.damping_min = drag * 0.6
 	p.damping_max = drag
-	p.scale_amount_min = s_min
-	p.scale_amount_max = s_max
+	# Sizes are a little over life size so they read from the playing
+	# camera a few metres back (true-size crumbs would be a pixel or two).
+	var big := 1.0 if kind == "dust" else 1.6
+	p.scale_amount_min = s_min * big
+	p.scale_amount_max = s_max * big
 	p.angle_min = -180.0
 	p.angle_max = 180.0
 	if kind != "dust":
@@ -247,9 +258,11 @@ func _burst(at: Vector3, amount: int, life: float, dir: Vector3, spread: float, 
 		p.angular_velocity_max = 540.0 if kind != "blade" else 900.0
 	p.scale_amount_curve = _scale_curve(kind)
 	if kind != "dust":
-		# Darker shades are made by scaling a colour; keep them opaque so
-		# the cut-out keeps its shape.
-		cols = cols.map(func(c: Color): return Color(c, 1.0))
+		# Opaque (darker shades are made by scaling a colour, alpha too, and
+		# the cut-out would shrink), and a touch darker than the lawn: bits
+		# in the air face the camera full on and catch all the sun.
+		var dk := 1.0 if kind == "drop" else 0.72
+		cols = cols.map(func(c: Color): return Color(c * dk, 1.0))
 	var gi := Gradient.new()
 	gi.offsets = PackedFloat32Array([0.0, 1.0])
 	gi.colors = PackedColorArray([cols[0], cols[cols.size() - 1]])
@@ -309,27 +322,34 @@ func _material(kind: String) -> Material:
 	var key := "dust" if kind == "dust" else ("drop" if kind == "drop" else "solid")
 	if _mats.has(key):
 		return _mats[key]
-	var m := StandardMaterial3D.new()
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.vertex_color_use_as_albedo = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.roughness = 0.9
+	var mat: Material
 	if key == "dust":
+		var m := StandardMaterial3D.new()
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.billboard_keep_scale = true      # each particle's size comes from its scale
+		m.vertex_color_use_as_albedo = true
+		# The colours are written as seen (sRGB); the full renderer lights in
+		# linear space, the laptop one takes them as they are.
+		m.vertex_color_is_srgb = RenderingServer.get_current_rendering_method() != "gl_compatibility"
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.roughness = 0.9
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.albedo_texture = _blob_tex(true)
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+		# Unshaded: a lit card goes dark against the sun, and a haze of fine
+		# sand or spray scatters light rather than shading.
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat = m
 	else:
-		# Ragged little cut-outs (no blending, so no sorting).
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		m.alpha_scissor_threshold = 0.5
-		m.albedo_texture = _blob_tex(false)
-		if key == "drop":
-			m.roughness = 0.15
-			m.emission_enabled = true
-			m.emission = Color(0.35, 0.4, 0.42)
-	_mats[key] = m
-	return m
+		# Ragged little cut-outs (no blending, so no sorting), lit like the
+		# ground they came from (shaders/shot_bits.gdshader).
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/shot_bits.gdshader")
+		sm.set_shader_parameter("shape", _blob_tex(false))
+		sm.set_shader_parameter("gloss", 1.0 if key == "drop" else 0.0)
+		mat = sm
+	_mats[key] = mat
+	return mat
 
 
 ## A small texture made once: a ragged blob for bits and chunks (cut out at

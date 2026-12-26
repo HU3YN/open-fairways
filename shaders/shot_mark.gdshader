@@ -59,8 +59,8 @@ void fragment() {
 		col = mix(soil, turf, rim * 0.85);
 		a = inside;
 		// A faint shade just round the outside, where the turf was lifted.
-		a = max(a, (1.0 - smoothstep(edge, edge + 0.14, r)) * 0.25);
-		col = mix(col, turf * 0.7, step(edge, r));
+		a = max(a, (1.0 - smoothstep(edge, edge + 0.14, r)) * 0.18);
+		col = mix(col, vec3(0.0), step(edge, r));
 	} else if (kind == 1) {
 		float edge = 0.86 + 0.1 * vnoise(vec2(ang * 2.0 + seed, seed));
 		float inside = 1.0 - smoothstep(edge - 0.18, edge, r);
@@ -68,7 +68,7 @@ void fragment() {
 		// thrown sand heaped lighter at the front.
 		float streak = vnoise(vec2(q.x * 14.0 + seed, q.y * 2.0));
 		float dish = (1.0 - r) * smoothstep(0.6, -0.4, q.y);
-		vec3 sd = lin(sand_col);
+		vec3 sd = lin(sand_col) * 0.7;
 		col = sd * (0.86 - 0.18 * dish + 0.1 * streak);
 		float heap = smoothstep(0.3, 0.8, q.y) * (1.0 - smoothstep(0.75, 1.0, r));
 		col = mix(col, sd * 1.06, heap);
@@ -76,7 +76,7 @@ void fragment() {
 		rough = 1.0;
 	} else if (kind == 2) {
 		float edge = 1.0 - 0.08 * vnoise(vec2(ang * 3.0 + seed, seed));
-		vec3 sd = lin(sand_col);
+		vec3 sd = lin(sand_col) * 0.7;
 		// The ball's hole (in shadow, darkest down at the far side), a
 		// raised rim catching the light, then fading into the bunker.
 		float hole = 1.0 - smoothstep(0.32, 0.42, r);
@@ -92,7 +92,7 @@ void fragment() {
 		// a crescent lip of torn turf and a bit of soil on the far side.
 		float dent = 1.0 - smoothstep(0.55 - aa, 0.62 + aa, r);
 		float lip = smoothstep(0.45, 0.65, r) * (1.0 - smoothstep(0.8, 0.95, r)) * smoothstep(0.0, 0.6, q.y);
-		col = gc * mix(0.62, 0.78, smoothstep(-0.6, 0.6, q.y));
+		col = gc * mix(0.5, 0.7, smoothstep(-0.6, 0.6, q.y));
 		col = mix(col, mix(gc * 1.18, lin(vec3(0.35, 0.27, 0.18)), 0.35), lip);
 		a = max(dent * 0.85, lip);
 	} else if (kind == 5) {
@@ -107,7 +107,7 @@ void fragment() {
 		float w = 0.035 + 0.06 * age;
 		float ring = exp(-pow((r - rr) / w, 2.0));
 		float ring2 = exp(-pow((r - rr * 0.62) / (w * 0.8), 2.0)) * 0.55;
-		a = (ring + ring2) * pow(1.0 - age, 1.4) * 0.55 * (1.0 - smoothstep(0.92, 1.0, r));
+		a = (ring + ring2) * pow(1.0 - age, 1.4) * 0.8 * (1.0 - smoothstep(0.92, 1.0, r));
 		col = vec3(0.85, 0.9, 0.92);
 		rough = 0.2;
 	}
