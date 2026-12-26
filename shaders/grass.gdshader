@@ -24,6 +24,16 @@ varying float blade_seed;
 varying float plume;
 varying float gao;
 uniform float accent_near = 12.0;
+// Round 83 (laptop mode): near chunks draw every clump, far chunks every
+// third. The clumps a far chunk leaves out carry a stagger value below 1 in
+// their instance alpha (the kept ones carry 1) and shrink away one by one
+// over these bands, so the change from near to far chunk no longer pops:
+// x..y of the plant's own distance, and z..w of its chunk's centre distance
+// (the chunk's bounding box is its whole grid cell of chunk_size, so the
+// centre is known here). By w every left-out clump is gone, which is before
+// the near chunk hands over to the far one. x < 0: off.
+uniform vec4 thin_bands = vec4(-1.0, 0.0, 0.0, 0.0);
+uniform float chunk_size = 40.0;
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -89,6 +99,17 @@ void vertex() {
 		float ad = length(MODEL_MATRIX[3].xyz - CAMERA_POSITION_WORLD);
 		float far_side = smoothstep(accent_near - 1.5, accent_near, ad);
 		VERTEX *= INSTANCE_CUSTOM.r > 1.5 ? 1.0 - far_side : far_side;
+	} else if (thin_bands.x >= 0.0 && COLOR.a < 0.99) {
+		vec3 o = MODEL_MATRIX[3].xyz;
+		vec2 cell = (floor(o.xz / chunk_size) + 0.5) * chunk_size;
+		float dc = length(vec3(cell.x, o.y, cell.y) - CAMERA_POSITION_WORLD);
+		float dp = length(o - CAMERA_POSITION_WORLD);
+		const float ramp = 4.0;
+		float s0 = mix(thin_bands.x, thin_bands.y - ramp, COLOR.a);
+		float c0 = mix(thin_bands.z, thin_bands.w - ramp, COLOR.a);
+		float gone = max(smoothstep(s0, s0 + ramp, dp), smoothstep(c0, c0 + ramp, dc));
+		VERTEX *= 1.0 - gone;
+		VERTEX.y -= gone * 0.1;
 	}
 }
 

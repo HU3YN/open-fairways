@@ -678,10 +678,66 @@ func _build_grass() -> void:
 	var lod_at: float = [45.0, 70.0, 110.0][q] + 15.0
 	_grass_clump_mesh = clump
 	_grass_view = Vector2(lod_at, view_end)
+	if Perf.laptop:
+		# Round 83: the clumps a far chunk leaves out shrink away one by
+		# one before the near chunk hands over (see thin_bands in
+		# grass.gdshader); the chunk-centre band ends early by the most a
+		# clump's height can put the shader's centre off the box's.
+		var half_y := 0.0
+		for key in chunks:
+			half_y = maxf(half_y, _cell_box(key, chunks[key][0]).size.y * 0.5)
+		grass_mat.set_shader_parameter("chunk_size", CHUNK)
+		var done_by := lod_at - half_y - 0.5
+		grass_mat.set_shader_parameter("thin_bands", Vector4(lod_at - 20.0, lod_at, minf(lod_at - 16.0, done_by - 6.0), done_by))
 	for key in chunks:
 		_grass_chunks[key] = chunks[key]
 		_add_grass_chunk(key)
 	_rebuild_standins()
+	# Round 83: a chunk is cut off whole once its centre passes its range
+	# (the renderer measures to the centre of the bounding box, and the
+	# laptop renderer does not fade), so every blade must have shrunk to
+	# nothing before the nearest one in any chunk can be cut.
+	var cut := INF
+	for key in _grass_nodes:
+		for n in _grass_nodes[key]:
+			cut = minf(cut, _cut_reach(n as MultiMeshInstance3D))
+	for n in _standin_nodes:
+		cut = minf(cut, _cut_reach(n as MultiMeshInstance3D))
+	if cut < float(grass_mat.get_shader_parameter("fade_end")):
+		grass_mat.set_shader_parameter("fade_end", cut)
+		grass_mat.set_shader_parameter("fade_start", minf(float(grass_mat.get_shader_parameter("fade_start")), cut - 15.0))
+
+
+## Round 83: the box a laptop-mode grass chunk is culled by: its whole grid
+## cell (a little wider, for blades leaning over the edge), so the grass
+## shader can work out the centre the renderer measures the range to.
+func _cell_box(key: Vector2i, xforms: Array) -> AABB:
+	var lo := INF
+	var hi := -INF
+	for xf in xforms:
+		var y: float = (xf as Transform3D).origin.y
+		lo = minf(lo, y)
+		hi = maxf(hi, y)
+	const C := 40.0
+	return AABB(Vector3(key.x * C - 1.0, lo - 0.3, key.y * C - 1.0), Vector3(C + 2.0, hi - lo + 1.3, C + 2.0))
+
+
+## Round 83: the distance from the camera inside which every plant of a
+## batch must have shrunk away, so its range end never cuts a visible
+## plant: where the batch is cut, less the furthest any of it reaches from
+## its box's centre. INF for batches that hand over to another (the laptop
+## near grass) or hide their plants themselves (the close-up models).
+static func _cut_reach(m: MultiMeshInstance3D) -> float:
+	if m == null or m.visibility_range_end <= 0.0 or m.has_meta("handover"):
+		return INF
+	var mm := m.multimesh
+	if mm == null or mm.instance_count == 0 or mm.use_custom_data and mm.get_instance_custom_data(0).r > 1.5:
+		return INF
+	var box := m.custom_aabb
+	if box.size == Vector3.ZERO:
+		box = mm.get_aabb()
+	var cut := m.visibility_range_end + (m.visibility_range_end_margin if m.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED else 0.0)
+	return cut - box.size.length() * 0.5 - 0.5
 
 
 ## Lakeside integration: the procedural clumps that BentFescue replaces up
@@ -737,8 +793,17 @@ func _add_grass_chunk(key: Vector2i) -> void:
 	var nodes: Array = []
 	if not px.is_empty():
 		if Perf.laptop:
-			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.x, 0.0))
-			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 3, _grass_view.x, _grass_view.y, 25.0))
+			# Round 83: both halves culled by the same cell box, so they
+			# swap at the same moment; the near half carries the thinning
+			# stagger, and its kept clumps are the far half's.
+			var box := _cell_box(key, px)
+			var near := _grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.x, 0.0, 0.0, 0, true)
+			near.custom_aabb = box
+			near.set_meta("handover", true)
+			nodes.append(near)
+			var far := _grass_chunk(_grass_clump_mesh, px, pt, 3, _grass_view.x, _grass_view.y, 25.0)
+			far.custom_aabb = box
+			nodes.append(far)
 		else:
 			nodes.append(_grass_chunk(_grass_clump_mesh, px, pt, 1, 0.0, _grass_view.y, 25.0))
 	if not sx.is_empty():
@@ -821,7 +886,7 @@ static func _dist_to_line(p: Vector2, line: PackedVector2Array) -> float:
 
 ## One chunk of grass, keeping every `every`-th clump, drawn between the
 ## given distances from the camera.
-func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float, begin_margin := 0.0, mark := 0) -> MultiMeshInstance3D:
+func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: int, from: float, to: float, margin: float, begin_margin := 0.0, mark := 0, thin := false) -> MultiMeshInstance3D:
 	var n := ceili(float(xforms.size()) / every)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -836,7 +901,10 @@ func _grass_chunk(clump: Mesh, xforms: Array, tints: PackedFloat32Array, every: 
 		var i := j * every
 		mm.set_instance_transform(j, xforms[i])
 		var t := tints[i]
-		mm.set_instance_color(j, Color(t, t, t * 0.95))
+		# Round 83: with thin set, the clumps every third leaves out carry
+		# their shrink stagger (0..0.95) in alpha; see thin_bands.
+		var a := 1.0 if not thin or i % 3 == 0 else fmod(float(i) * 0.6180339, 1.0) * 0.95
+		mm.set_instance_color(j, Color(t, t, t * 0.95, a))
 		if marks:
 			mm.set_instance_custom_data(j, Color(float(mark), 0.0, 0.0, 0.0))
 	var mmi := MultiMeshInstance3D.new()

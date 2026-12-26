@@ -108,6 +108,20 @@ func _add_batch(list: Array, mark: int, mesh: Mesh, mat: Material, view_end: flo
 	mmi.visibility_range_end_margin = 20.0 if fade else 0.0
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if fade else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(mmi)
+	if mat is ShaderMaterial:
+		_cut_at[mat] = minf(_cut_at.get(mat, INF), HoleWorld._cut_reach(mmi))
+
+
+## Round 83: per plant material, the distance by which its plants must have
+## shrunk away so no batch's range end cuts a visible one (see
+## HoleWorld._cut_reach); applied once the batches are built.
+var _cut_at := {}
+func _fit_fades() -> void:
+	for mat in [fescue_mat, flower_mat]:
+		var cut: float = _cut_at.get(mat, INF)
+		if mat and cut < float(mat.get_shader_parameter("fade_end")):
+			mat.set_shader_parameter("fade_end", cut)
+			mat.set_shader_parameter("fade_start", minf(float(mat.get_shader_parameter("fade_start")), cut - 15.0))
 
 
 static func _put(chunks: Dictionary, p: Vector3, xf: Transform3D, col: Color, mark := 0, cell := CHUNK) -> void:
@@ -221,6 +235,7 @@ func _build_fescue_and_flowers() -> void:
 	# The models only while their chunk is near; the shader hides each one
 	# beyond DAISY_NEAR anyway.
 	_add_chunked(daisy_chunks, daisy, flower_mat, DAISY_NEAR + DAISY_CELL * 0.75, false, false)
+	_fit_fades()
 
 
 const DAISY_NEAR := 16.0
