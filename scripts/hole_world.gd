@@ -241,8 +241,20 @@ func _mirror_wanted() -> bool:
 	return quality >= 2 and not Perf.laptop and (layout.has_sea or layout.pond_count > 0) and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 
+## Balanced: the ground shader without round 76's per-pixel detail
+## (TURF_LITE), made once and shared by every hole.
+static var _lite_terrain: Shader = null
+
+
 func _terrain_shader() -> Shader:
 	var base: Shader = load("res://shaders/terrain.gdshader")
+	if quality <= 0:
+		if _lite_terrain == null:
+			var lcode := base.code
+			var le := lcode.find(";", lcode.find("shader_type")) + 1
+			_lite_terrain = Shader.new()
+			_lite_terrain.code = lcode.left(le) + "\n#define TURF_LITE\n" + lcode.substr(le)
+		return _lite_terrain
 	if not _mirror_wanted():
 		return base
 	if _mirror_terrain == null:

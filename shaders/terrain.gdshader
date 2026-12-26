@@ -82,6 +82,14 @@ varying vec4 feat;
 // fine contour bands ("shadow acne") that read as rings and wood grain on
 // every fairway and green in the sun.
 uniform float shadow_push = 0.3;
+// Round 76 detail (rough clumps, divots, worn turf, raked bunker floors,
+// the turf lip and the rough's step) is worked out per pixel; Balanced
+// (the laptop renderer) leaves it out to keep main's frame rate.
+#ifdef TURF_LITE
+const bool turf_fx = false;
+#else
+const bool turf_fx = true;
+#endif
 
 // Three cheap pseudo-random numbers per grid cell (no texture read).
 vec3 hash32(vec2 p) {
@@ -244,7 +252,9 @@ void fragment() {
 	// smaller than a pixel, and shows more when seen side-on.
 	float clump = smoothstep(0.32, 0.68, n_fine * 0.55 + n_tiny * 0.45);
 	float clump_k = (1.0 - smoothstep(18.0, 80.0, dist_cam)) * mix(0.55, 1.0, graze);
-	col *= mix(1.0, 0.8 + 0.3 * clump, clump_k);
+	if (turf_fx) {
+		col *= mix(1.0, 0.8 + 0.3 * clump, clump_k);
+	}
 	float rough_amt = 1.0;
 
 	// Desert waste areas.
@@ -299,7 +309,9 @@ void fragment() {
 	// cut, a darker band of grass sides that marks the step in height.
 	float fco = min(fw - first_cut_width(p), gd - fringe_w - 1.6);
 	float rough_step = inside(fco - 0.45) * (1.0 - inside(fco));
-	col *= 1.0 - 0.11 * rough_step * (1.0 - smoothstep(50.0, 200.0, dist_cam) * 0.6);
+	if (turf_fx) {
+		col *= 1.0 - 0.11 * rough_step * (1.0 - smoothstep(50.0, 200.0, dist_cam) * 0.6);
+	}
 	// Where the longer first cut meets the fairway it stands up in a crisp,
 	// darker line.
 	float cut_edge = inside(fw - 0.4) * (1.0 - inside(fw)) * (1.0 - smoothstep(60.0, 220.0, dist_cam) * 0.6);
@@ -381,7 +393,9 @@ void fragment() {
 	// Round 76: the turf lip itself, a thin lit edge of grass tips right
 	// where it overhangs the sand, so the edge reads crisp.
 	float lip_line = (1.0 - smoothstep(0.02, 0.1 + fwidth(bd), bd)) * (1.0 - bm);
-	col *= 1.0 + 0.2 * lip_line * (1.0 - smoothstep(25.0, 90.0, dist_cam));
+	if (turf_fx) {
+		col *= 1.0 + 0.2 * lip_line * (1.0 - smoothstep(25.0, 90.0, dist_cam));
+	}
 	// Round 76: a touch darker (it clipped to white in the sun) with more
 	// grain, so it reads as sand rather than snow.
 	vec3 scol = sand_col * 0.81 * (0.9 + 0.14 * n_fine + 0.08 * (n_tiny - 0.5) + 0.08 * (n_mid - 0.5));
@@ -414,7 +428,9 @@ void fragment() {
 	float floor_w = (1.0 - edge_rake) * (1.0 - face);
 	float seam_b = abs(fract(lane) - 0.5);
 	float ridge = smoothstep(0.42, 0.5, seam_b) * (1.0 - smoothstep(0.2, 0.6, fwidth(lane)));
-	scol *= 1.0 + floor_w * ((lh.x - 0.5) * 0.11 + 0.06 * ridge + 0.06 * tine_teeth * sin(TAU * tine));
+	if (turf_fx) {
+		scol *= 1.0 + floor_w * ((lh.x - 0.5) * 0.11 + 0.06 * ridge + 0.06 * tine_teeth * sin(TAU * tine));
+	}
 	// Rake lines and footprint-like dimples.
 	scol *= 1.0 + 0.024 * sin(bd * 8.6 + n_mid * 2.0) * (1.0 - smoothstep(20.0, 70.0, dist_cam));
 	if (bm > 0.0) {
@@ -511,7 +527,7 @@ void fragment() {
 	float worn = max(1.0 - length(p - path_ends.xy) / 5.5, 1.0 - length(p - path_ends.zw) / 5.5);
 	float tee_ahead = smoothstep(-1.0, 2.0, dot(p - tee_box.xy, sdir) - tee_box.w);
 	worn = max(worn, (1.0 - smoothstep(0.5, 5.0, td)) * (1.0 - tm) * tee_ahead * 0.8);
-	worn = clamp(worn, 0.0, 1.0) * (aw[1] + aw[2] + aw[3]) * (1.0 - gm);
+	worn = turf_fx ? clamp(worn, 0.0, 1.0) * (aw[1] + aw[2] + aw[3]) * (1.0 - gm) : 0.0;
 	if (worn > 0.0) {
 		float w2 = worn * (0.55 + 0.6 * n_fine);
 		vec3 thin = col * vec3(1.13, 1.02, 0.72);
@@ -531,7 +547,7 @@ void fragment() {
 	float dens = (smoothstep(0.0, 0.6, land) * 0.22 + appr * 0.2) * fm * (1.0 - cm) * (1.0 - tm) + tm * 0.16;
 	float divot = 0.0;
 	float pix_m = max(length(dpx), length(dpy));
-	if (dens > 0.005 && dist_cam < 70.0) {
+	if (turf_fx && dens > 0.005 && dist_cam < 70.0) {
 		vec2 dq = vec2(dot(p, sperp) / 0.7, dot(p, sdir) / 0.9);
 		vec2 dcell = floor(dq);
 		vec3 dh = hash32(dcell + 31.0);
@@ -561,7 +577,7 @@ void fragment() {
 	}
 	// Further off, many small scars thin and pale the busy zones a little.
 	float far_scars = dens * smoothstep(25.0, 70.0, dist_cam) * (1.0 - tm);
-	col = mix(col, col * vec3(1.08, 1.02, 0.86), far_scars * 0.5);
+	col = mix(col, col * vec3(1.08, 1.02, 0.86), turf_fx ? far_scars * 0.5 : 0.0);
 
 	// Art textures: each ground type's own grass blades, sand grains or
 	// stone, as a brightness pattern around its average colour, so the
@@ -700,7 +716,7 @@ void fragment() {
 	float det2 = dpx.x * dpy.y - dpx.y * dpy.x;
 	float bdx = dFdx(bd);
 	float bdy = dFdy(bd);
-	if (bm > 0.0) {
+	if (turf_fx && bm > 0.0) {
 		vec2 gbd = abs(det2) > 1e-9 ? vec2(dpy.y * bdx - dpx.y * bdy, -dpy.x * bdx + dpx.x * bdy) / det2 : vec2(0.0);
 		gbd /= max(length(gbd), 1.0);
 		vec2 slope = gbd * cos(TAU * rake) * teeth * edge_rake * 0.3;
