@@ -272,6 +272,8 @@ func _ready() -> void:
 	swing_level = 1 if autoplay else load_swing_level()
 	rumble_on = load_rumble()
 	hud.set_rumble_label(rumble_on)
+	highlights = load_highlights()
+	hud.set_highlights_label(highlights)
 	# Round 67: cart rides between shots (Settings, saved): free play and
 	# match play for one player; the computer player walks unless a test asks.
 	rides = (not autoplay or OS.has_environment("RIDES")) and load_rides() and champ == null and not practice and not roam and party_size <= 1
@@ -765,6 +767,9 @@ func _process(dt: float) -> void:
 		S.DRIVE:
 			_drive_update(dt)
 		S.RESULT:
+			if _hl_pending != "" and state_t >= HL_AFTER and not _dipping:
+				_start_highlight()
+				return
 			result_wait -= dt
 			vis.fade_tracer(dt)
 			if not roam and not _dipping and result_wait <= DIP_OUT and _next_shot_needs_cut() and not (rides and cart != null and _ride_wanted()):
@@ -824,6 +829,7 @@ func _enter_aim() -> void:
 	_set_state(S.AIM)
 	_block_input(0.2)
 	hud.set_focus(Hud.Focus.FULL)
+	hud.flight_trace.fade()     # round 89: the club card comes back where it was
 	# Round 86: the last swing's PERFECT / FADE tag doesn't come back with
 	# the bar for the next shot (it was read at impact).
 	hud.meter.show_result = false
@@ -1207,6 +1213,7 @@ func _on_impact() -> void:
 	shot_from = ball_pos
 	shot_dist0 = _dist_to_pin()
 	min_pin_d = 1e9
+	_hl_pending = ""
 	strokes += 1
 	shot_speed = float(sp["speed"])
 	shot_apex = 0.0
@@ -1229,7 +1236,12 @@ func _on_impact() -> void:
 	ball.wind = wind if club != Clubs.PUTTER else Vector3.ZERO
 	ball.launch(ball_pos, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"])
 	_rec = {"from": ball_pos, "dir": dir, "putt": club == Clubs.PUTTER, "hole": hole_k,
-		"snd": [], "water_y": -1e6, "fx": []}
+		"snd": [], "water_y": -1e6, "fx": [], "speed": shot_speed, "tag": _trace_tag()}
+	# Round 89: the live trace card (full shots; a putt never shows it).
+	if club != Clubs.PUTTER:
+		hud.flight_trace.begin(_rec["tag"], shot_speed, ball_pos)
+	else:
+		hud.flight_trace.hide_now()
 	_rec_p = PackedVector3Array([ball.pos])
 	_rec_ts = PackedFloat32Array([0.0])
 	_rec_fly = PackedByteArray([1])
@@ -1372,6 +1384,7 @@ func _flight_update(dt: float) -> void:
 	_update_roll_sound()
 	cam.ball = ball.pos
 	cam.ball_vel = ball.vel
+	hud.flight_trace.follow(ball.pos, ball.state == BallPhysics.State.FLYING, dt * mult)
 	if ball.state == BallPhysics.State.FLYING:
 		vis.add_tracer_point(ball.pos)
 		shot_apex = maxf(shot_apex, ball.pos.y - shot_from.y)
@@ -1530,6 +1543,7 @@ func _on_paving(p: Vector3) -> bool:
 
 func _on_ball_stopped() -> void:
 	_walked_to = Vector3.INF
+	hud.flight_trace.finish()
 	_track_shot()
 	if not _rec.is_empty():
 		_rec["holed"] = ball.state == BallPhysics.State.HOLED
@@ -1585,6 +1599,10 @@ func _on_ball_stopped() -> void:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
 			hud.toast(head, sub, Hud.TEXT, 2.4)
 			round_stats.shot_end(d, s, total, 0, false)
+			# Round 89: a shot worth seeing again plays back once it settles.
+			if highlights >= 2 and not autoplay and not practice and not roam:
+				_hl_pending = big_shot_caption(club == Clubs.PUTTER, lie == HoleLayout.Surf.TEE, shot_dist0, d, total,
+					s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE, ball.pin_hit, _lipped)
 			if (lie == HoleLayout.Surf.TEE or practice) and club != Clubs.PUTTER:
 				_show_shot_stats(carry, total)
 			if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER:
@@ -2260,6 +2278,7 @@ func _start_replay() -> void:
 		_open_scorecard(false)
 		hud.intro_card.dismiss()
 	_rp_golfer = golfer.visible
+	_rp_cam_mode = cam.mode
 	_rp_chase = cam.chase_dir
 	_rp_shot_start = cam.shot_start
 	sfx.set_roll(0.0)
@@ -2291,8 +2310,13 @@ func _start_replay() -> void:
 	hud.hide_shot_stats()
 	_caddy_token += 1
 	_show_caddy("")
-	hud.show_replay(true)
+	hud.show_replay(true, _rp_caption if _rp_auto else "")
 	hud.hint("Space or R to skip" if _rp_auto else "Hold Space to speed up   ·   R to skip")
+	# Round 89: the trace card runs again with the replay.
+	if not bool(_replay["putt"]):
+		hud.flight_trace.begin(String(_replay.get("tag", "REPLAY")), float(_replay.get("speed", 0.0)), from)
+	else:
+		hud.flight_trace.hide_now()
 	_rp_cams = cam.start_replay(from, to, pts[-1], _replay["dir"], short)
 	cam.water_y = float(_replay["water_y"])
 	# Cut to the second camera once the ball has come down past the
@@ -2338,6 +2362,7 @@ func _replay_update(dt: float) -> void:
 	if Input.is_action_pressed("swing") and _rp_t > 0.3 and not _rp_auto:
 		speed = 3.0
 	_rp_t += dt * speed
+	_rp_dt = dt * speed
 	if _rp_cams > 1 and cam._rp_cam == 0 and _rp_t >= _rp_cut_t:
 		cam.replay_cut(1)
 	while _rp_i < pts.size() - 2 and ts[_rp_i + 1] <= _rp_t:
@@ -2350,6 +2375,9 @@ func _replay_update(dt: float) -> void:
 	cam.ball_vel = (nxt - pts[_rp_i]) / maxf(b - a, 1e-4)
 	_rp_pos = p
 	cam.ball = p
+	hud.flight_trace.follow(p, fly[_rp_i] == 1 and _rp_t < end_t, _rp_dt)
+	if _rp_t >= end_t:
+		hud.flight_trace.finish()
 	if fly[_rp_i] == 1:
 		vis.add_tracer_point(p)
 	var snd: Array = _replay["snd"]
@@ -2386,6 +2414,8 @@ func _end_replay() -> void:
 	if state != S.REPLAY:
 		return
 	hud.show_replay(false)
+	hud.flight_trace.hide_now()
+	_rp_caption = ""
 	vis.clear_tracer()
 	vis.tracer_alpha = 0.0
 	golfer.visible = _rp_golfer
@@ -2401,6 +2431,16 @@ func _end_replay() -> void:
 		# The shot tracker comes back, then the scorecard as usual.
 		_show_tracker(_hole_picked)
 		_scorecard_later()
+	elif _rp_back == S.RESULT:
+		# Round 89: a big-shot highlight: back on the ball where it lies,
+		# then on to the next shot the usual way.
+		_set_state(S.RESULT)
+		result_wait = HL_BACK
+		cam.mode = _rp_cam_mode
+		cam.ball = ball_pos
+		cam.ball_vel = Vector3.ZERO
+		cam.snap()
+		hud.hint("")
 	else:
 		landing_view = false
 		world.set_grid(lie == HoleLayout.Surf.GREEN or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
@@ -2833,10 +2873,12 @@ func _hole_finished(picked_up: bool) -> void:
 		return
 	# Round 33: an ace, a chip-in, a long putt or an eagle plays its replay
 	# straight away, like a broadcast highlight (Space or R skips it).
-	if not picked_up and _highlight_worthy(diff) and _replay_ready():
+	if highlights >= 1 and not picked_up and _highlight_worthy(diff) and _replay_ready():
+		var cap := holed_caption(strokes, diff, club == Clubs.PUTTER, shot_dist0)
 		await get_tree().create_timer(HIGHLIGHT_DELAY).timeout
 		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready():
 			_rp_auto = true
+			_rp_caption = cap
 			_start_replay()
 			return
 	_scorecard_later()
@@ -2854,6 +2896,84 @@ func _scorecard_later() -> void:
 ## Round 33: holes worth an automatic highlight replay.
 const HIGHLIGHT_DELAY := 1.4
 var _rp_auto := false
+
+
+## Round 89: the Replays setting (Settings, saved): 0 off, 1 holed shots
+## only (round 33's highlights), 2 big shots too: an approach stuffed close,
+## a ball off the flagstick, a lip-out, a huge drive. R still replays any
+## shot by hand whatever it is set to.
+const HIGHLIGHT_NAMES := ["Off", "Holed shots", "Big shots"]
+const HL_AFTER := 0.9      # seconds after the ball stops before a big shot replays
+const HL_BACK := 0.9       # seconds on the ball after it, before the next shot
+var highlights := 2
+var _hl_pending := ""      # the caption of a big shot waiting to replay
+var _rp_caption := ""
+var _rp_cam_mode := CameraRig.Mode.LANDING
+var _rp_dt := 0.0
+
+
+static func load_highlights() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 2
+	return clampi(int(cfg.get_value("play", "highlights", 2)), 0, HIGHLIGHT_NAMES.size() - 1)
+
+
+static func save_highlights(v: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "highlights", v)
+	cfg.save(Championship.SETTINGS)
+
+
+## Round 89: a shot that stayed out but is worth a replay, as a broadcast
+## would show it: its caption, or "" for none. Distances in metres.
+static func big_shot_caption(putt: bool, from_tee: bool, start_m: float, end_m: float, total_m: float, near_green: bool, pin_hit: bool, lipped: bool) -> String:
+	if lipped and end_m < 1.2 and start_m * 3.281 >= (15.0 if putt else 25.0):
+		return "LIPPED OUT FROM %d FT" % roundi(start_m * 3.281) if putt else "LIPPED OUT FROM %d YDS" % roundi(start_m * ShotMaker.YD)
+	if putt:
+		return ""
+	if pin_hit and start_m >= 15.0:
+		return "OFF THE FLAGSTICK FROM %d YDS" % roundi(start_m * ShotMaker.YD)
+	if near_green and start_m >= 45.0 and end_m <= 2.0:
+		return "%d FT FROM %d YDS" % [maxi(1, roundi(end_m * 3.281)), roundi(start_m * ShotMaker.YD)]
+	if from_tee and total_m * ShotMaker.YD >= 310.0:
+		return "%d YARD DRIVE" % roundi(total_m * ShotMaker.YD)
+	return ""
+
+
+## Round 89: the caption on a holed shot's highlight.
+static func holed_caption(n: int, diff: int, putt: bool, start_m: float) -> String:
+	if n == 1:
+		return "HOLE IN ONE FROM %d YDS" % roundi(start_m * ShotMaker.YD)
+	var for_what := " FOR EAGLE" if diff <= -2 else (" FOR BIRDIE" if diff == -1 else (" FOR PAR" if diff == 0 else ""))
+	if putt:
+		return "%d FT PUTT%s" % [roundi(start_m * 3.281), for_what]
+	return "HOLED FROM %d YDS%s" % [roundi(start_m * ShotMaker.YD), for_what]
+
+
+## Round 89: plays the waiting big-shot highlight (from RESULT, the ball at rest).
+func _start_highlight() -> void:
+	var cap := _hl_pending
+	_hl_pending = ""
+	if _replay.is_empty() or int(_replay["hole"]) != hole_k or (_replay["p"] as PackedVector3Array).size() < 2:
+		return
+	_rp_auto = true
+	_rp_caption = cap
+	_start_replay()
+
+
+## Round 89: the trace card's tag for the shot about to be hit.
+func _trace_tag() -> String:
+	if practice:
+		return "PRACTICE"
+	if lie == HoleLayout.Surf.TEE:
+		return "TEE SHOT"
+	var n := strokes
+	var suf := "TH"
+	if n % 100 < 11 or n % 100 > 13:
+		suf = ["TH", "ST", "ND", "RD", "TH", "TH", "TH", "TH", "TH", "TH"][n % 10]
+	return "%d%s SHOT" % [n, suf]
 
 
 func _highlight_worthy(diff: int) -> bool:
@@ -3405,6 +3525,10 @@ func _on_menu(id: String) -> void:
 				if rides and cart == null and world != null and state != S.LOADING:
 					_spawn_cart()
 					_park_cart_by_ball()
+		"highlights":
+			highlights = (load_highlights() + 1) % HIGHLIGHT_NAMES.size()
+			save_highlights(highlights)
+			hud.set_highlights_label(highlights)
 		"rumble":
 			rumble_on = not rumble_on
 			save_rumble(rumble_on)
