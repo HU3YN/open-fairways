@@ -43,6 +43,8 @@ var tracker := false
 var shots: Array = []          # tracker: [{"n", "club", "track", "dist", "res", "pen"}, ...]
 var result := ""
 var result_col := Color.WHITE
+var _sb: StyleBoxFlat
+var _gold: StyleBoxFlat
 
 
 func setup(p_hud: Hud) -> void:
@@ -67,9 +69,9 @@ func present(p_layout: HoleLayout, terrain: Terrain, p_hole_no: int, p_big: bool
 	var mw := 150 if big else 118
 	var mh := 296 if big else 228
 	map = HoleMap.make(layout, terrain, mw, mh)
-	offset_right = -40.0
+	offset_right = -Hud.EDGE
 	offset_left = offset_right - sz.x
-	offset_top = 226.0
+	offset_top = Hud.EDGE + 164.0 + Hud.GAP     # under the wind card
 	offset_bottom = offset_top + sz.y
 	size = sz
 	facts = _facts(terrain, float(extra.get("wind", -1.0)))
@@ -277,20 +279,18 @@ func _draw() -> void:
 	var s := 1.0 if big else 0.84
 	draw_set_transform(Vector2(slide_px, 0.0))
 	# Card and shadow.
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.045, 0.058, 0.062, 0.93)
-	sb.set_corner_radius_all(8)
-	sb.shadow_color = Color(0, 0, 0, 0.3)
-	sb.shadow_size = 14
-	draw_style_box(sb, Rect2(0, 0, W, H))
+	# Round 86: the HUD's one card style, made once.
+	if _sb == null:
+		_sb = Hud.card_style(Hud.PANEL_DEEP)
+		_gold = StyleBoxFlat.new()
+		_gold.bg_color = Hud.ACCENT
+		_gold.corner_radius_top_left = Hud.RADIUS
+	draw_style_box(_sb, Rect2(0, 0, W, H))
 	# Header: gold number block, then name and par / yards.
 	var hh := 92.0 * s
-	var gold := StyleBoxFlat.new()
-	gold.bg_color = Hud.ACCENT
-	gold.corner_radius_top_left = 8
 	var bw := 104.0 * s
-	draw_style_box(gold, Rect2(0, 0, bw, hh))
-	var dark := Color(0.08, 0.07, 0.04)
+	draw_style_box(_gold, Rect2(0, 0, bw, hh))
+	var dark := Hud.INK
 	draw_string(hud.f_cond_semi, Vector2(0, 26 * s), "HOLE", HORIZONTAL_ALIGNMENT_CENTER, bw, int(19 * s), dark)
 	draw_string(hud.f_cond, Vector2(0, 80 * s), str(hole_no), HORIZONTAL_ALIGNMENT_CENTER, bw, int(60 * s), dark)
 	var tx := bw + 18.0 * s

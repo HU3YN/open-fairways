@@ -216,6 +216,23 @@ void fragment() {
 	if (!(dot(base, base) >= 0.0)) {
 		base = vec3(0.05, 0.08, 0.04);
 	}
+	// Round 83: seen from under a crown, its leaves sat at about black (RGB
+	// near (0,2,0)): the dark core colour (TreeFactory shades the lower
+	// crown and the core darker), the underside tint above, and almost no
+	// sky light on a leaf facing down. Real undersides are shaded but still
+	// green, lit by the sunny grass and the light through the leaves above.
+	// So only when looking up into a crown, raise its darkest leaves to a
+	// shaded-green floor (brighter ones keep their colour) and give them a
+	// soft green glow of their own below (with the bounce further down),
+	// most on leaves facing down. From the side or above nothing changes,
+	// so a crown keeps its dark core and its depth in normal views.
+	vec3 nw = mat3(INV_VIEW_MATRIX) * NORMAL;
+	float below = clamp(-nw.y, 0.0, 1.0);
+	float look_up = smoothstep(0.15, 0.6, -(mat3(INV_VIEW_MATRIX) * VIEW).y);
+	float under = look_up * (0.4 + 0.6 * below) * COLOR.a;
+	float lum0 = dot(base, vec3(0.30, 0.59, 0.11));
+	float floor_lum = OUTPUT_IS_SRGB ? 0.12 : 0.014;
+	base *= mix(1.0, clamp(floor_lum / max(lum0, 0.003), 1.0, 2.6), under);
 	ALBEDO = base * cloud_light(fwpos);
 	ROUGHNESS = rough;
 	AO = cavity;
@@ -232,7 +249,6 @@ void fragment() {
 	float toward = max(dot(-VIEW, sun_v), 0.0);
 	SPECULAR = mix(0.09, 0.14, COLOR.a) * (1.0 - 0.75 * toward * COLOR.a);
 	BACKLIGHT = base * 0.36 * COLOR.a;
-	vec3 nw = mat3(INV_VIEW_MATRIX) * NORMAL;
 	float edge = 1.0 - abs(dot(NORMAL, VIEW));
 	float sunny_side = smoothstep(-0.25, 0.45, dot(nw, sun_dir));
 	float through = toward * toward * toward * (0.2 + edge * edge) * sunny_side;
@@ -240,10 +256,14 @@ void fragment() {
 	// only by the sky (which a down-facing leaf barely sees), so it is
 	// dark green, not black: a soft bounce of the leaf's own hue at a
 	// fixed fraction of the sunlight, strongest on leaves facing down.
-	float below = clamp(-nw.y, 0.0, 1.0);
 	float alb_lum = dot(ALBEDO, vec3(0.30, 0.59, 0.11));
 	vec3 hue = min(ALBEDO / max(alb_lum, 0.004), vec3(2.5)) * vec3(0.92, 1.04, 0.7);
 	float sun_lum = dot(sun_light, vec3(0.30, 0.59, 0.11)) * max(sun_dir.y, 0.0);
-	vec3 bounce = hue * (sun_lum * (OUTPUT_IS_SRGB ? 0.05 : 0.009) * (0.15 + 0.85 * below));
+	vec3 bounce = hue * (sun_lum * (OUTPUT_IS_SRGB ? 0.05 : 0.009) * (0.15 + 0.85 * below + 1.6 * under));
+	// Round 83: and from below, a shaded-green floor of its own: the leaf's
+	// hue half-desaturated (the bounce above alone came out as pure, nearly
+	// black green), in step with the sun so a dim sky keeps it dim.
+	vec3 shade = mix(vec3(1.0), hue, 0.5);
+	bounce += shade * (sun_lum * (OUTPUT_IS_SRGB ? 0.16 : 0.16 * 0.14) * under);
 	EMISSION = COLOR.a * (bounce + ALBEDO * sun_light * (through * vec3(0.95, 0.85, 0.32)));
 }
