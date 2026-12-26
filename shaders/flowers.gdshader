@@ -75,51 +75,67 @@ vec3 srgb_to_linear(vec3 c) {
 }
 
 void fragment() {
-	vec3 c = OUTPUT_IS_SRGB ? COLOR.rgb : srgb_to_linear(COLOR.rgb);
+	// Round 84: with edge smoothing (MSAA) a pixel on the edge of a petal or
+	// stem is shaded at its centre, which can lie outside the triangle; the
+	// vertex values are then extrapolated, and on the sliver-thin triangles
+	// of stems, of plants shrinking away in the distance and of stand-ins
+	// shrinking as a daisy model takes over, far out of range. On Ultra
+	// (HDR) a negative colour made the sRGB curve below return NaN (black
+	// specks along the flower drifts) and a huge one bloomed into a soft
+	// white disc near the camera. Pull them back into range first; pixels
+	// inside a triangle never reach these limits, so they look the same.
+	vec3 vcol = clamp(COLOR.rgb, vec3(0.0), vec3(2.0));
+	vec2 uv = clamp(UV, vec2(-1.0), vec2(1.0));
+	float pet = clamp(petal, 0.0, 1.0);
+	float near_d = clamp(close_detail, 0.0, 1.0);
+	vec3 wpos = clamp(fl_wpos, CAMERA_POSITION_WORLD - vec3(1000.0), CAMERA_POSITION_WORLD + vec3(1000.0));
+	vec3 c = OUTPUT_IS_SRGB ? vcol : srgb_to_linear(vcol);
 	float coverage = 1.0;
 	if (part >= 0.0) {
-		float r = length(UV);
+		float r = length(uv);
 		if (part > 3.5) {
 			// Seed disk with a darker edge and small flecks of pollen.
 			coverage = step(r, 0.87);
-			float grain = fract(52.982 * fract(dot(floor(UV * 8.0), vec2(0.0671, 0.00584))));
+			float grain = fract(52.982 * fract(dot(floor(uv * 8.0), vec2(0.0671, 0.00584))));
 			c *= vec3(0.79, 0.59, 0.36) * (1.0 - 0.47 * smoothstep(0.42, 0.88, r));
-			c *= 1.0 + close_detail * (grain - 0.5) * 0.48;
+			c *= 1.0 + near_d * (grain - 0.5) * 0.48;
 		} else if (part > 1.5) {
 			float reach = part < 2.5 ? 0.98 : 0.78;
 			float outline = 0.81;
 			float vein = 0.0;
-			if (close_detail > 0.0) {
-				float angle = atan(UV.y, UV.x + 0.00001);
+			if (near_d > 0.0) {
+				float angle = atan(uv.y, uv.x + 0.00001);
 				float ray = fract(angle * lobes / TAU + 0.5) - 0.5;
 				float width = abs(ray) * 2.0;
 				float tip = sqrt(max(0.0, 1.0 - width * width));
 				float scallop = mix(0.27, reach, tip) + 0.042 * sin(angle * 3.0);
-				outline = mix(outline, scallop, close_detail);
-				vein = close_detail * (0.13 * cos(ray * TAU) - 0.09 * exp(-width * 14.0));
+				outline = mix(outline, scallop, near_d);
+				vein = near_d * (0.13 * cos(ray * TAU) - 0.09 * exp(-width * 14.0));
 			}
 			coverage = step(r, outline);
 			float throat = smoothstep(0.20, 0.83, r);
 			c *= mix(vec3(0.46, 0.34, 0.20), vec3(0.78, 0.79, 0.80), throat) * (1.0 + vein);
 		} else if (part > 0.5) {
-			float width = 1.0 - UV.x * UV.x;
-			coverage = step(abs(UV.y), width);
-			c *= 0.70 + 0.20 * UV.x + 0.24 * exp(-abs(UV.y) * 15.0);
+			float width = 1.0 - uv.x * uv.x;
+			coverage = step(abs(uv.y), width);
+			c *= 0.70 + 0.20 * uv.x + 0.24 * exp(-abs(uv.y) * 15.0);
 		} else {
-			c *= 0.78 + 0.20 * (1.0 - UV.x * UV.x);
+			c *= 0.78 + 0.20 * (1.0 - uv.x * uv.x);
 		}
 	}
 	ALPHA = coverage;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
-	c *= cloud_light(fl_wpos);
+	c *= cloud_light(wpos);
 	ALBEDO = c;
-	ROUGHNESS = mix(0.91, 0.81, petal);
+	ROUGHNESS = mix(0.91, 0.81, pet);
 	SPECULAR = 0.11;
 	// Petals are thin and glow when backlit.
 	vec3 sun_v = mat3(VIEW_MATRIX) * sun_dir;
 	float toward = max(dot(-VIEW, sun_v), 0.0);
-	BACKLIGHT = c * (mix(0.27, 0.37, petal) + toward * toward * toward * mix(0.5, 0.8, petal));
+	BACKLIGHT = c * (mix(0.27, 0.37, pet) + toward * toward * toward * mix(0.5, 0.8, pet));
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}
+	ALBEDO = clamp(ALBEDO, vec3(0.0), vec3(2.0));
+	BACKLIGHT = clamp(BACKLIGHT, vec3(0.0), vec3(2.0));
 }
