@@ -10,6 +10,10 @@ extends SceneTree
 ## Run: SWEEP=resume godot --headless --path . --script tools/sweep3_test.gd -- --resume play --quality 0
 ## (No --autoplay: the computer player never takes the players row, so it
 ## would hide the bug. Nothing needs swinging; it waits on the tee.)
+## SWEEP=replay: restart hole from the pause menu in the middle of a
+##   replay: the new hole has no REPLAY badge left up and the golfer is on
+##   the tee.
+## Run: SWEEP=replay godot --headless --path . --script tools/sweep3_test.gd -- --quick --course 2 --holes 1 --quality 0 --autoplay
 ## (It keeps a copy of user://settings.cfg and puts it back at the end.)
 
 var fails := 0
@@ -27,10 +31,27 @@ func _init() -> void:
 	if f:
 		_backup = f.get_as_text()
 		f.close()
-	_setup_resume()
+	var mode := OS.get_environment("SWEEP")
+	if mode == "" or mode == "resume":
+		_setup_resume()
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	_run_resume(main)
+	match mode:
+		"replay":
+			_run_replay(main)
+		_:
+			_run_resume(main)
+
+
+## Waits until cond(game) is true or the time runs out; true if it came.
+func _until(main: Node, cond: Callable, sec: float) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < sec * 1000.0:
+		await process_frame
+		var g = main.get("game")
+		if g and is_instance_valid(g) and cond.call(g):
+			return true
+	return false
 
 
 func _finish() -> void:
@@ -97,4 +118,22 @@ func _run_resume(main: Node) -> void:
 	_check(back and game.hole_k == 0 and game.scores.all(func(x): return x == null), "restart round: back on the first tee with an empty card")
 	_check(SavedRound.load_round("play").is_empty(), "restart round throws the saved round away")
 	_check(game.stableford and game.tee_level == 1, "the restarted round keeps its scoring and tees")
+	_finish()
+
+
+func _run_replay(main: Node) -> void:
+	var ok := await _until(main, func(g): return g.state == Game.S.AIM and g.strokes >= 1 and g._replay_ready(), 300.0)
+	var game: Game = main.get("game")
+	game.hold_aim = true
+	_check(ok, "a shot played, its replay ready")
+	game._start_replay()
+	var on := await _until(main, func(g): return g.state == Game.S.REPLAY and g._rp_t > 0.2, 10.0)
+	_check(on and game.hud.replay_badge.visible, "the replay is running with its badge")
+	game._set_paused(true)
+	game._on_menu("restart_hole")
+	var back := await _until(main, func(g): return g.state == Game.S.AIM, 120.0)
+	await _wait(0.5)
+	_check(back and game.strokes == 0, "restart hole mid-replay: back on the tee")
+	_check(not game.hud.replay_badge.visible, "no REPLAY badge left up on the restarted hole")
+	_check(game.golfer.visible, "the golfer is on the tee")
 	_finish()

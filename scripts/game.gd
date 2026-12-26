@@ -386,6 +386,12 @@ func load_hole() -> void:
 	round_stats.drop_hole(hole_k)
 	hud.hide_shot_stats()
 	hud.show_scorecard(false)
+	# Round 87: a restart from the pause menu in the middle of a replay
+	# left the REPLAY badge up over the new hole (the replay's own ending,
+	# which takes it down, no longer runs once the state has moved on).
+	hud.show_replay(false)
+	_rp_t = -1.0
+	_rp_auto = false
 	hud.show_play(false)
 	hud.set_focus(Hud.Focus.INTRO, 0.0, true)
 	hud.toast_t = 0.0
