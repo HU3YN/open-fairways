@@ -813,6 +813,9 @@ func _enter_aim() -> void:
 	_set_state(S.AIM)
 	_block_input(0.2)
 	hud.set_focus(Hud.Focus.FULL)
+	# Round 86: the last swing's PERFECT / FADE tag doesn't come back with
+	# the bar for the next shot (it was read at impact).
+	hud.meter.show_result = false
 	_crowd_quiet(true)
 	vis.tracer_alpha = 0.0
 	cam.mode = CameraRig.Mode.AIM

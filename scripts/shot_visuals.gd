@@ -130,7 +130,10 @@ func _process(dt: float) -> void:
 			tp = tracer_pts.duplicate()
 			tp.append(tracer_head)
 		if tp.size() >= 2:
-			_ribbon(tracer_mesh, tp, cam, 0.0035 * zs, Color(1.0, 0.96, 0.86, 0.85 * tracer_alpha), true, false)
+			# Round 86: a broadcast tracer: warm gold along the flight,
+			# brightening to near white at the ball, a touch wider and
+			# stronger so it reads against a pale sky (same vertex count).
+			_ribbon(tracer_mesh, tp, cam, 0.0042 * zs, Color(1.0, 0.97, 0.88, 0.95 * tracer_alpha), true, false, Color(1.0, 0.72, 0.26, 0.9 * tracer_alpha))
 	arc_mesh.clear_surfaces()
 	if show_arc and arc_pts.size() >= 2:
 		_ribbon(arc_mesh, arc_pts, cam, 0.0028 * zs, Color(1, 1, 1, 0.75), false, true)
@@ -151,7 +154,9 @@ func fade_tracer(dt: float) -> void:
 
 ## Builds a camera-facing strip through the points. `width` is relative to
 ## the distance from the camera, so lines look the same thickness on screen.
-func _ribbon(m: ImmediateMesh, pts: PackedVector3Array, cam: Vector3, width: float, col: Color, taper_start: bool, dashed: bool) -> void:
+## tail_col (round 86): if set, the colour at the start of the line, blending
+## to col at its end.
+func _ribbon(m: ImmediateMesh, pts: PackedVector3Array, cam: Vector3, width: float, col: Color, taper_start: bool, dashed: bool, tail_col := Color(0, 0, 0, 0)) -> void:
 	m.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	# A zero-size triangle so the surface is never empty.
 	for k in 3:
@@ -172,6 +177,9 @@ func _ribbon(m: ImmediateMesh, pts: PackedVector3Array, cam: Vector3, width: flo
 		var sb := seg.cross(b - cam).normalized() * wb
 		var ca := col
 		var cb := col
+		if tail_col.a > 0.0:
+			ca = tail_col.lerp(col, pow(float(i) / (n - 1), 3.0))
+			cb = tail_col.lerp(col, pow(float(i + 1) / (n - 1), 3.0))
 		if taper_start:
 			ca.a *= clampf(float(i) / 8.0, 0.0, 1.0)
 			cb.a *= clampf(float(i + 1) / 8.0, 0.0, 1.0)

@@ -59,22 +59,22 @@ func setup(p_hud: Hud) -> void:
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.custom_minimum_size = Vector2(780, 0)
 	box.add_child(sub)
-	banner = hud.panel(Color(Hud.ACCENT, 0.95), 6, 16)
+	banner = hud.panel(Color(Hud.ACCENT, 0.95), Hud.RADIUS, 16)
 	var bv := VBoxContainer.new()
 	bv.add_theme_constant_override("separation", 0)
 	banner.add_child(bv)
-	bv.add_child(hud.label("THE FOUR CROWNS", hud.f_cond, 44, Color(0.08, 0.07, 0.04)))
+	bv.add_child(hud.label("THE FOUR CROWNS", hud.f_cond, 44, Hud.INK))
 	banner_sub = hud.label("", hud.f_cond_semi, 23, Color(0.12, 0.1, 0.05))
 	bv.add_child(banner_sub)
 	box.add_child(banner)
-	var tp := hud.panel(Color(0.05, 0.06, 0.065, 0.92), 8, 18, true)
+	var tp := hud.panel(Hud.PANEL_DEEP, Hud.RADIUS, 18, true)
 	box.add_child(tp)
 	table = Standings.new()
 	table.hud = hud
 	tp.add_child(table)
 	# Your round in numbers (round_stats.gd): strokes gained and the classic
 	# stats, under the standings.
-	stats_panel = hud.panel(Color(0.05, 0.06, 0.065, 0.92), 8, 16, true)
+	stats_panel = hud.panel(Hud.PANEL_DEEP, Hud.RADIUS, 16, true)
 	stats = RoundStatsView.new()
 	stats.hud = hud
 	stats_panel.add_child(stats)

@@ -199,12 +199,18 @@ func _build_ui() -> void:
 	crowns_panel.add_child(crowns_view)
 	_update_focus()
 
-	var help := hud.label("UP / DOWN  CHOOSE      LEFT / RIGHT  CHANGE      ENTER  PLAY      F11  FULLSCREEN", hud.f_cond_semi, 21, Color(1, 1, 1, 0.6))
-	help.anchor_top = 1.0
-	help.anchor_bottom = 1.0
-	help.offset_left = 110
-	help.offset_top = -70
-	ui.add_child(help)
+	# Round 86: the keys in the same slim bar as the in-game hint line.
+	var help_bar := PanelContainer.new()
+	help_bar.add_theme_stylebox_override("panel", Hud.pill_style(Color(Hud.PANEL, 0.62), Color(0, 0, 0, 0), 22.0, 5.0))
+	help_bar.anchor_top = 1.0
+	help_bar.anchor_bottom = 1.0
+	help_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	help_bar.offset_left = 96
+	help_bar.offset_bottom = -40
+	help_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(help_bar)
+	var help := hud.label("UP / DOWN  CHOOSE   ·   LEFT / RIGHT  CHANGE   ·   ENTER  PLAY   ·   F11  FULLSCREEN", hud.f_cond_semi, 20, Color(Hud.TEXT, 0.75))
+	help_bar.add_child(help)
 
 	fade = ColorRect.new()
 	fade.color = Color(0.035, 0.045, 0.05)
@@ -244,7 +250,7 @@ func _build_names(v: VBoxContainer) -> void:
 		for s in ["normal", "focus", "read_only"]:
 			var sb := StyleBoxFlat.new()
 			sb.bg_color = Color(1, 1, 1, 0.10 if s == "focus" else 0.05)
-			sb.set_corner_radius_all(5)
+			sb.set_corner_radius_all(Hud.RADIUS)
 			sb.content_margin_left = 10
 			sb.content_margin_right = 8
 			if s == "focus":
@@ -729,7 +735,7 @@ class MenuRow extends Button:
 		if focused:
 			var sb := StyleBoxFlat.new()
 			sb.bg_color = Color(1, 1, 1, 0.08)
-			sb.set_corner_radius_all(5)
+			sb.set_corner_radius_all(Hud.RADIUS)
 			draw_style_box(sb, Rect2(Vector2.ZERO, size))
 			draw_rect(Rect2(0, 0, 4, size.y), Hud.ACCENT)
 		var y := size.y * 0.5 + 9
@@ -767,7 +773,7 @@ class CrownsCard extends Control:
 			if sel:
 				var sb := StyleBoxFlat.new()
 				sb.bg_color = Color(1, 1, 1, 0.07)
-				sb.set_corner_radius_all(5)
+				sb.set_corner_radius_all(Hud.RADIUS)
 				draw_style_box(sb, Rect2(-8, y - 4, size.x + 16, 54))
 			var w := int(won[i]) if i < won.size() else 0
 			BroadcastHud.draw_crown(self, Vector2(26, y + 23), 38.0, w > 0)

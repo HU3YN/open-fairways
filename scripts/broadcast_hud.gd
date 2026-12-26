@@ -63,7 +63,7 @@ func setup(p_hud: Hud, p_event_name: String) -> void:
 	ticker.offset_top = 36
 	ticker.offset_bottom = 84
 	add_child(ticker)
-	caddy_panel = hud.panel(Hud.PANEL_SOFT, 6, 14)
+	caddy_panel = hud.panel(Hud.PANEL_SOFT, Hud.RADIUS, 14)
 	caddy_panel.anchor_top = 1.0
 	caddy_panel.anchor_bottom = 1.0
 	caddy_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -82,7 +82,7 @@ func setup(p_hud: Hud, p_event_name: String) -> void:
 	h.add_child(caddy_label)
 	caddy_panel.visible = false
 	# Round 30: the commentary caption, bottom centre above the hint line.
-	booth = hud.panel(Color(0.04, 0.05, 0.055, 0.88), 6, 12)
+	booth = hud.panel(Hud.PANEL, Hud.RADIUS, 12)
 	booth.anchor_left = 0.5
 	booth.anchor_right = 0.5
 	booth.anchor_top = 1.0
@@ -108,11 +108,11 @@ func setup(p_hud: Hud, p_event_name: String) -> void:
 
 ## Positions that depend on the HUD's own cards (their size depends on the font).
 func _process(dt: float) -> void:
-	var hole_card := hud.hole_title.get_parent().get_parent() as Control
+	var hole_card := hud.hole_card
 	if hole_card:
-		board.position.y = hole_card.position.y + hole_card.size.y + 16.0
+		board.position.y = hole_card.position.y + hole_card.size.y + Hud.GAP
 	mover.position = board.position + Vector2(0, board.size.y + 8.0)
-	var club_card := hud.club_name.get_parent().get_parent() as Control
+	var club_card := hud.club_card
 	if club_card:
 		caddy_panel.offset_bottom = -(get_viewport_rect().size.y - club_card.get_global_rect().position.y) - 12.0
 		caddy_panel.offset_top = caddy_panel.offset_bottom - caddy_panel.get_combined_minimum_size().y
@@ -221,7 +221,7 @@ func _draw_mover() -> void:
 	var w := hud.f_cond.get_string_size(mover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 64.0
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Hud.PANEL
-	sb.set_corner_radius_all(5)
+	sb.set_corner_radius_all(Hud.RADIUS)
 	mover.draw_style_box(sb, Rect2(0, 0, w, 40))
 	mover.draw_rect(Rect2(0, 0, 4, 40), col)
 	BroadcastHud.draw_arrow(mover, Vector2(24, 20), mover_up, col, 9.0)
@@ -286,13 +286,7 @@ class Board extends Control:
 		var n := show.size() + (1 if extra else 0)
 		var hgt := HEAD + n * RH + (8.0 if extra else 0.0) + 8.0
 		size = Vector2(W, hgt)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Hud.PANEL
-		sb.set_corner_radius_all(6)
-		sb.shadow_color = Color(0, 0, 0, 0.25)
-		sb.shadow_size = 10
-		draw_style_box(sb, Rect2(0, 0, W, hgt))
-		draw_rect(Rect2(0, 0, 4, hgt), Hud.ACCENT)
+		draw_style_box(Hud.card_style(Hud.PANEL, true), Rect2(0, 0, W, hgt))
 		draw_string(hud.f_cond, Vector2(18, 30), "LEADERBOARD", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Hud.TEXT)
 		draw_string(hud.f_cond_semi, Vector2(18, 30), round_label, HORIZONTAL_ALIGNMENT_RIGHT, W - 34, 18, Hud.ACCENT)
 		draw_string(hud.f_cond_semi, Vector2(18, 54), title.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, W - 150, 17, Hud.DIM)
@@ -353,20 +347,15 @@ class LowerThird extends Control:
 		var x0 := -60.0 * slide
 		var h := size.y
 		var w := size.x
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.05, 0.065, 0.07, 0.92)
-		sb.set_corner_radius_all(6)
-		sb.shadow_color = Color(0, 0, 0, 0.3)
-		sb.shadow_size = 12
-		draw_style_box(sb, Rect2(x0, 0, w, h))
+		draw_style_box(Hud.card_style(Hud.PANEL_DEEP), Rect2(x0, 0, w, h))
 		# Gold hole-number block on the left.
 		var bw := 128.0
 		var gold := StyleBoxFlat.new()
 		gold.bg_color = Hud.ACCENT
-		gold.corner_radius_top_left = 6
-		gold.corner_radius_bottom_left = 6
+		gold.corner_radius_top_left = Hud.RADIUS
+		gold.corner_radius_bottom_left = Hud.RADIUS
 		draw_style_box(gold, Rect2(x0, 0, bw, h))
-		var dark := Color(0.08, 0.07, 0.04)
+		var dark := Hud.INK
 		draw_string(hud.f_cond_semi, Vector2(x0, 30), "HOLE", HORIZONTAL_ALIGNMENT_CENTER, bw, 20, dark)
 		draw_string(hud.f_cond, Vector2(x0, 92), str(hole_no), HORIZONTAL_ALIGNMENT_CENTER, bw, 66, dark)
 		var tx := x0 + bw + 24.0
@@ -417,7 +406,7 @@ class Ticker extends Control:
 		var x0 := (size.x - w) * 0.5
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Hud.PANEL
-		sb.set_corner_radius_all(5)
+		sb.set_corner_radius_all(Hud.RADIUS)
 		draw_style_box(sb, Rect2(x0, 0, w, size.y))
 		var col := Hud.ACCENT
 		if kind.begins_with("BOGEY") or kind.begins_with("DOUBLE"):
@@ -426,9 +415,9 @@ class Ticker extends Control:
 			col = Hud.GOOD
 		var kb := StyleBoxFlat.new()
 		kb.bg_color = col
-		kb.corner_radius_top_left = 5
-		kb.corner_radius_bottom_left = 5
+		kb.corner_radius_top_left = Hud.RADIUS
+		kb.corner_radius_bottom_left = Hud.RADIUS
 		draw_style_box(kb, Rect2(x0, 0, kw, size.y))
 		var base := size.y * 0.5 + 8.0
-		draw_string(hud.f_cond, Vector2(x0, base), kind, HORIZONTAL_ALIGNMENT_CENTER, kw, 22, Color(0.08, 0.07, 0.04))
+		draw_string(hud.f_cond, Vector2(x0, base), kind, HORIZONTAL_ALIGNMENT_CENTER, kw, 22, Hud.INK)
 		draw_string(hud.f_cond_semi, Vector2(x0 + kw + 14, base), text, HORIZONTAL_ALIGNMENT_LEFT, w - kw - 20, 22, Hud.TEXT)

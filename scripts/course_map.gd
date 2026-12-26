@@ -259,8 +259,7 @@ func _draw() -> void:
 	var pw := minf(size.x - 120.0, 1600.0)
 	var ph := minf(size.y - 70.0, 1000.0)
 	var pr := Rect2((size - Vector2(pw, ph)) * 0.5, Vector2(pw, ph))
-	_box(pr, Color(0.05, 0.06, 0.065, 0.95), 10)
-	draw_rect(Rect2(pr.position, Vector2(5, pr.size.y)), Hud.ACCENT)
+	draw_style_box(Hud.card_style(Hud.PANEL_DEEP, true), pr)     # round 86: the HUD's card look
 	var x0 := pr.position.x + 40.0
 	var y := pr.position.y + 58.0
 	draw_string(hud.f_cond, Vector2(x0, y), "COURSE MAP", HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Hud.ACCENT)
@@ -309,7 +308,7 @@ func _box(r: Rect2, col: Color, rad: int, border := Color(0, 0, 0, 0), bw := 0) 
 
 func _draw_card(i: int, r: Rect2) -> void:
 	var on := i == sel
-	_box(r, CARD_SEL if on else CARD, 7, Hud.ACCENT if on else Color(1, 1, 1, 0.06), 3 if on else 1)
+	_box(r, CARD_SEL if on else CARD, Hud.RADIUS, Hud.ACCENT if on else Color(1, 1, 1, 0.06), 3 if on else 1)
 	var spec: Dictionary = specs[i]
 	var x := r.position.x + 14.0
 	var y := r.position.y + 40.0
