@@ -52,6 +52,7 @@ var settings_box: VBoxContainer          # round 51: the pause menu's Settings p
 var volume_btns := {}                    # key -> VolumeButton
 var settings_open := false
 var rumble_btn: Button
+var rides_btn: Button     # round 67
 var unplayable_btn: Button
 var prac_spot_btn: Button
 var prac_hole_btn: Button
@@ -631,6 +632,8 @@ func _build_pause() -> void:
 		set_volume_label(vb.key, Sfx.load_volume(vb.key))
 	rumble_btn = button("Rumble: on", "rumble", settings_box)     # round 38: controller rumble
 	rumble_btn.custom_minimum_size = Vector2(420, 56)
+	rides_btn = button("Cart rides: on", "rides", settings_box)     # round 67: ride the cart between shots
+	rides_btn.custom_minimum_size = Vector2(420, 56)
 	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	settings_box.add_child(hint)
@@ -655,6 +658,7 @@ func show_settings(on: bool, from_menu := false) -> void:
 		(pause_panel as ColorRect).color.a = 0.88 if on else 0.6   # the menu's rows don't show through
 		if on:
 			set_rumble_label(Game.load_rumble())
+			set_rides_label(Game.load_rides())
 	if on:
 		(volume_btns["master"] as Button).grab_focus()
 	elif not from_menu:
@@ -697,6 +701,11 @@ func set_practice(on: bool) -> void:
 	unplayable_btn.visible = not on
 	(pause_box.get_child(4) as Button).visible = not on      # Restart round
 	(pause_box.get_child(3) as Button).text = "RESTART SPOT" if on else "RESTART HOLE"
+
+
+func set_rides_label(on: bool) -> void:
+	if rides_btn:
+		rides_btn.text = "CART RIDES: ON" if on else "CART RIDES: OFF"
 
 
 func set_rumble_label(on: bool) -> void:

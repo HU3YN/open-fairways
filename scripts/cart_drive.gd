@@ -162,6 +162,14 @@ func _settle(dt: float) -> void:
 	_roll = lerpf(_roll, atan2(hr - hl, 1.0), k)
 
 
+## Jump straight to the ground under the cart (after it is moved).
+func settle_now() -> void:
+	_y = world.terrain.height(pos.x, pos.y)
+	_pitch = 0.0
+	_roll = 0.0
+	_settle(10.0)
+
+
 func xf() -> Transform3D:
 	var f := forward()
 	var b := Basis(Vector3.UP, yaw)
