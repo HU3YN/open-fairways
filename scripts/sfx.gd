@@ -1,11 +1,20 @@
 class_name Sfx
 extends Node
 ## Plays the game's sound effects and the looping background ambience.
-## All sounds are WAV files made by tools/make_sounds.py.
+## All sounds are WAV files made by tools/make_sounds.py and the other
+## tools/make_*_sounds.py generators (round 72: make_shot_sounds.py).
 
-const NAMES := ["hit_driver", "hit_iron", "hit_wedge", "hit_putt", "hit_sand", "whoosh",
-	"land_grass", "land_green", "land_sand", "tree_hit", "leaves", "splash", "cup",
-	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard", "pin"]
+## (Round 72: the old hit_* strikes and land_sand are replaced by the
+## strike_* and land_* sounds below, so they are no longer loaded.)
+const NAMES := ["whoosh",
+	"land_grass", "land_green", "tree_hit", "leaves", "splash", "cup",
+	"clap", "clap_small", "ui_move", "ui_select", "perfect", "meter_tick", "lip", "land_hard", "pin",
+	# Round 72 (tools/make_shot_sounds.py): strikes by club and contact, the
+	# turf, landings by surface, and the player's cart.
+	"strike_driver", "strike_wood", "strike_iron", "strike_wedge", "strike_putt", "strike_sand",
+	"strike_thin", "strike_heavy", "turf_fairway", "turf_rough",
+	"land_fairway", "land_rough", "land_bunker", "land_path", "tree_branch",
+	"cart_brake", "cart_seat", "cart_bump"]
 
 ## Ambient bird calls for each course kind (WAVs made by tools/make_bird_sounds.py).
 ## A name listed twice is picked twice as often, a cheap way to weight the choice.
@@ -72,6 +81,26 @@ static func apply_volumes() -> void:
 		AudioServer.set_bus_volume_db(i, linear_to_db(pow(v / 10.0, 2.0)) if v > 0 else -80.0)
 
 
+## A looping copy of a WAV. Round 72: the loop now ends at the sound's
+## last sample. It used to end at data.size() / 2, which is the sample count
+## only for plain 16-bit audio; the WAVs are imported QOA-compressed (about
+## 0.4 bytes a sample), so every loop played only its first fifth and jumped
+## back mid-sound, a click each time round (the ball roll every 0.6 s, the
+## course ambience every 5 s, the cart hum every 1.2 s). The end is one
+## sample short of the length because the player reads the sample after the
+## loop end to smooth between samples, and past the last one it reads junk
+## (checked by capturing the mix in tools/sound_test.gd). The loops are made
+## seamless by their generators, so skipping that one sample is inaudible.
+static func looped(st: AudioStream) -> AudioStreamWAV:
+	if not st is AudioStreamWAV:
+		return null
+	var s: AudioStreamWAV = (st as AudioStreamWAV).duplicate()
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_begin = 0
+	s.loop_end = maxi(roundi(s.get_length() * s.mix_rate) - 1, 1)
+	return s
+
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	apply_volumes()
@@ -90,7 +119,15 @@ func _ready() -> void:
 	_setup_roll()
 
 
+## Round 72: tools/sound_test.gd sets log_plays and reads which sounds were
+## asked for, since the tests run with no audio device to listen to.
+var log_plays := false
+var played: Array[String] = []
+
+
 func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
+	if log_plays:
+		played.append(n)
 	if muted or not streams.has(n):
 		return
 	var p := players[next_player]
@@ -109,13 +146,9 @@ var _roll_target := 0.0
 
 
 func _setup_roll() -> void:
-	var s: AudioStreamWAV = load("res://audio/roll.wav")
+	var s := looped(load("res://audio/roll.wav"))
 	if s == null:
 		return
-	s = s.duplicate()
-	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	s.loop_begin = 0
-	s.loop_end = s.data.size() / 2
 	roll = AudioStreamPlayer.new()
 	roll.stream = s
 	roll.volume_db = -80.0
@@ -157,13 +190,9 @@ func set_ambience(kind: String, quality := -1) -> void:
 	if kind == ambience_kind and ambience.playing:
 		_setup_life(kind)
 		return
-	var s: AudioStreamWAV = load("res://audio/amb_%s.wav" % kind)
+	var s := looped(load("res://audio/amb_%s.wav" % kind))
 	if s == null:
 		return
-	s = s.duplicate()
-	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	s.loop_begin = 0
-	s.loop_end = s.data.size() / 2
 	ambience.stream = s
 	ambience.play()
 	ambience_kind = kind
@@ -368,13 +397,9 @@ func set_crowd_ambience(level: float) -> void:
 		return
 	var target := CROWD_MURMUR_DB + linear_to_db(clampf(level, 0.05, 1.5))
 	if not crowd_murmur.playing:
-		var s: AudioStreamWAV = load("res://audio/crowd_murmur.wav")
+		var s := looped(load("res://audio/crowd_murmur.wav"))
 		if s == null:
 			return
-		s = s.duplicate()
-		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		s.loop_begin = 0
-		s.loop_end = s.data.size() / 2
 		crowd_murmur.stream = s
 		crowd_murmur.volume_db = -60.0
 		crowd_murmur.play(randf() * 10.0)
@@ -469,6 +494,8 @@ func set_wind_strength(s: float) -> void:
 
 ## A far-away one-shot ("strike" or "clap") at volume_db (already quiet).
 func life_event(n: String, volume_db: float) -> void:
+	if log_plays:
+		played.append("life:%s:%.2f" % [n, volume_db])
 	if muted or not life_shot_streams.has(n) or volume_db < -60.0:
 		return
 	var p := life_shot_players[next_life_shot]
@@ -510,14 +537,10 @@ func _process(dt: float) -> void:
 
 
 func _make_life_player(n: String) -> AudioStreamPlayer:
-	var s: AudioStreamWAV = load("res://audio/%s.wav" % LIFE_LAYERS[n][0])
+	var s := looped(load("res://audio/%s.wav" % LIFE_LAYERS[n][0]))
 	if s == null:
 		life_allowed.erase(n)
 		return null
-	s = s.duplicate()
-	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	s.loop_begin = 0
-	s.loop_end = s.data.size() / 2
 	var p := AudioStreamPlayer.new()
 	p.stream = s
 	p.volume_db = -60.0
@@ -553,3 +576,83 @@ func _update_gust(dt: float) -> void:
 				_gust_len = randf_range(0.8, 3.0)
 			3:
 				_gust_len = randf_range(3.0, 5.5)
+
+
+# ---------------------------------------------------------------------------
+# Round 72: the player's golf cart (Free roam and the rides between shots).
+# Three loops made by tools/make_shot_sounds.py: the electric motor's whine,
+# which rises in pitch and level with speed (silent when the cart stands, as
+# a real electric cart is), and the tyres, on grass or on the paved path,
+# crossfaded by where the cart is. Players are made the first time a cart
+# moves, and stopped whenever it is parked, so a round without the cart
+# mixes nothing extra.
+# ---------------------------------------------------------------------------
+
+const CART_LOOPS := {"motor": "cart_motor", "grass": "cart_grass", "path": "cart_path", "reverse": "cart_reverse"}
+var _cart_players := {}
+var _cart_mix := 0.0     # 0 on grass .. 1 on the path, eased
+
+
+## speed_k 0..1 of top speed, on_path: tyres on paving, effort 0..1: throttle
+## pressed (the motor works harder, a touch louder), dt: frame time,
+## backing: in reverse (the beeper sounds).
+func cart_drive(speed_k: float, on_path: bool, effort: float, dt: float, backing := false) -> void:
+	if muted:
+		speed_k = 0.0
+	if _cart_players.is_empty():
+		if speed_k < 0.02:
+			return
+		for n in CART_LOOPS:
+			var p := AudioStreamPlayer.new()
+			p.stream = looped(load("res://audio/%s.wav" % CART_LOOPS[n]))
+			p.bus = "Effects"
+			p.volume_db = -80.0
+			# Sfx itself runs while paused (menus click); the cart should not.
+			p.process_mode = Node.PROCESS_MODE_PAUSABLE
+			add_child(p)
+			_cart_players[n] = p
+	_cart_mix = move_toward(_cart_mix, 1.0 if on_path else 0.0, dt * 2.5)
+	var k := clampf(speed_k, 0.0, 1.0)
+	var e := 1.0 - exp(-dt * 8.0)
+	var want := {
+		"motor": lerpf(-38.0, -18.0, k) + 3.0 * clampf(effort, 0.0, 1.0) * (1.0 - k),
+		"grass": lerpf(-42.0, -21.0, k) + linear_to_db(maxf(1.0 - _cart_mix, 0.001)),
+		"path": lerpf(-44.0, -23.0, k) + linear_to_db(maxf(_cart_mix, 0.001)),
+		"reverse": -24.0,
+	}
+	for n in _cart_players:
+		var p: AudioStreamPlayer = _cart_players[n]
+		if n == "reverse":
+			if backing and not muted and not p.playing:
+				p.volume_db = float(want[n])
+				p.play()
+			elif not backing and p.playing:
+				p.stop()
+			continue
+		if k < 0.02:
+			p.volume_db = lerpf(p.volume_db, -60.0, e)
+			if p.playing and p.volume_db < -55.0:
+				p.stop()
+			continue
+		if not p.playing:
+			p.volume_db = -60.0
+			p.play(randf() * 2.0)
+		p.volume_db = lerpf(p.volume_db, float(want[n]), e)
+		p.pitch_scale = lerpf(0.72, 1.28, k) if n == "motor" else lerpf(0.75, 1.2, k)
+
+
+## Silences the cart at once (getting out, the next hole, a cut).
+func cart_stop() -> void:
+	for n in _cart_players:
+		var p: AudioStreamPlayer = _cart_players[n]
+		p.volume_db = -80.0
+		p.stop()
+
+
+## Which cart loops are sounding (for tools/sound_test.gd).
+func cart_playing() -> Array:
+	var out := []
+	for n in _cart_players:
+		if (_cart_players[n] as AudioStreamPlayer).playing:
+			out.append(n)
+	return out

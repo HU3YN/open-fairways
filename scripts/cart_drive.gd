@@ -124,6 +124,24 @@ func _near_path(p: Vector2, r: float) -> bool:
 	return false
 
 
+## Round 72: is p within r of any point of these lines (PackedVector2Array
+## each)? The paths are sampled every 1.5 m and paved 1.25 m either side,
+## so r about 1.4 means "on the paving". For the tyre and bounce sounds.
+static func near_lines(p: Vector2, lines: Array, r: float) -> bool:
+	var r2 := r * r
+	for line: PackedVector2Array in lines:
+		for q in line:
+			if q.distance_squared_to(p) < r2:
+				return true
+	return false
+
+
+func on_paving() -> bool:
+	var lines: Array = [path_line]
+	lines.append_array(more_paths)
+	return near_lines(pos, lines, 1.4)
+
+
 ## What would stop the cart with its middle at p facing yaw "", "tree",
 ## "water", "green", "bunker", "slope" or "edge".
 func _blocked(p: Vector2, y: float) -> String:
