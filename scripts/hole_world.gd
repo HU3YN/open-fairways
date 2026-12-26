@@ -207,6 +207,8 @@ func _water_material(ocean: bool) -> ShaderMaterial:
 		m.set_shader_parameter("foam_amount", 0.0)
 		m.set_shader_parameter("pond_rings", 1.0)
 		m.set_shader_parameter("ripple_amount", 0.55)
+		# Round 74: banks and trees reflect on ponds without the mirror.
+		m.set_shader_parameter("ssr_steps", 8 if quality < 1 else 12)
 	water_mats.append(m)
 	return m
 

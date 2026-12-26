@@ -38,6 +38,10 @@ uniform int sparkle_detail = 1;
 uniform bool use_caustics = false;
 uniform bool use_planar = false;
 uniform sampler2D planar_tex : filter_linear, repeat_disable;
+// Round 74: without the mirror (Balanced and High), a short march through
+// the depth buffer finds the banks, trees and flags above the water and
+// reflects what is already on screen. 0 = off (the sea, and Ultra).
+uniform int ssr_steps = 0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 
@@ -73,6 +77,14 @@ void vertex() {
 // Ripple-map slope (-1..1) at uv.
 vec2 slope(vec2 uv) {
 	return texture(ripple_nm, uv).rg * 2.0 - 1.0;
+}
+
+// View-space depth (positive, metres) of the opaque scene at uv.
+float scene_depth(sampler2D dt, vec2 uv, mat4 inv_proj, float clip_far) {
+	float cz = mix(clip_far, 1.0, textureLod(dt, uv, 0.0).r);
+	float vz = inv_proj[2][2] * cz + inv_proj[3][2];
+	float vw = inv_proj[2][3] * cz + inv_proj[3][3];
+	return -vz / vw;
 }
 
 float hash12(vec2 p) {
@@ -205,6 +217,72 @@ void fragment() {
 	// Fresnel: looking across the water at a low angle it turns into a
 	// mirror of the sky, looking straight down you see into it.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	// (Skipped where the reflection would be too faint to see: looking
+	// almost straight down, or on foam.)
+	if (ssr_steps > 0 && !use_planar && fres * (1.0 - foam) > 0.02) {
+		// Reflect the view ray off the (gently rippled) surface and walk it
+		// across the screen, perspective-correct, until it passes behind
+		// something drawn there. Misses keep the sky's reflection.
+		vec3 up_v = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+		vec3 n_v = normalize(up_v + (VIEW_MATRIX * vec4(s.x, 0.0, s.y, 0.0)).xyz * 0.05);
+		vec3 rv = reflect(normalize(VERTEX), n_v);
+		float len = 140.0;
+		if (rv.z > 0.0) {
+			len = min(len, (-0.2 - VERTEX.z) / rv.z);
+		}
+		vec4 c0 = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
+		vec4 c1 = PROJECTION_MATRIX * vec4(VERTEX + rv * len, 1.0);
+		float k0 = 1.0 / c0.w;
+		float k1 = 1.0 / c1.w;
+		vec2 u0 = c0.xy * k0 * 0.5 + 0.5;
+		vec2 u1 = c1.xy * k1 * 0.5 + 0.5;
+		float zk0 = -VERTEX.z * k0;
+		float zk1 = -(VERTEX.z + rv.z * len) * k1;
+		float n_steps = float(ssr_steps);
+		float f_prev = 0.0;
+		float f_hit = -1.0;
+		for (int i = 1; i <= ssr_steps; i++) {
+			float f = pow(float(i) / n_steps, 1.4);
+			vec2 uv = mix(u0, u1, f);
+			if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+				break;
+			}
+			float rz = mix(zk0, zk1, f) / mix(k0, k1, f);
+			float sz = scene_depth(depth_tex, uv, INV_PROJECTION_MATRIX, CLIP_SPACE_FAR);
+			float rz_prev = mix(zk0, zk1, f_prev) / mix(k0, k1, f_prev);
+			if (rz > sz && rz - sz < max(1.0, (rz - rz_prev) * 2.0 + sz * 0.02)) {
+				f_hit = f;
+				break;
+			}
+			f_prev = f;
+		}
+		if (f_hit > 0.0) {
+			// Three halvings home in on the edge of what was hit.
+			float a = f_prev;
+			float b = f_hit;
+			for (int j = 0; j < 3; j++) {
+				float m = (a + b) * 0.5;
+				vec2 uvm = mix(u0, u1, m);
+				float rz = mix(zk0, zk1, m) / mix(k0, k1, m);
+				if (rz > scene_depth(depth_tex, uvm, INV_PROJECTION_MATRIX, CLIP_SPACE_FAR)) {
+					b = m;
+				} else {
+					a = m;
+				}
+			}
+			vec2 huv = mix(u0, u1, b);
+			vec2 bd = min(huv, 1.0 - huv);
+			// Fade out toward the screen's edges, where the ray would soon have
+			// left what was drawn, so the reflection never ends in a hard line.
+			float conf = smoothstep(0.0, 0.15, bd.x) * smoothstep(0.0, 0.12, bd.y);
+			conf *= 1.0 - smoothstep(0.6, 1.0, b);
+			vec3 hit = textureLod(screen_tex, huv, 0.0).rgb;
+			float weight = conf * (1.0 - foam) * mix(0.05, 0.62, fres);
+			ALBEDO *= 1.0 - weight;
+			SPECULAR *= 1.0 - weight;
+			EMISSION += hit * weight;
+		}
+	}
 	if (use_planar) {
 		vec2 uv = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y);
 		vec2 border = min(uv, 1.0 - uv);
@@ -216,4 +294,7 @@ void fragment() {
 		EMISSION += texture(planar_tex, uv).rgb * weight;
 	}
 	ALPHA = clamp(mix(0.65, 1.0, deep) + foam + fres * 0.45, 0.0, 1.0);
+	// Round 74: the last few centimetres fade out, so the water meets the
+	// bank in a soft wet line instead of a hard cut.
+	ALPHA *= mix(smoothstep(0.0, 0.14, depth), 1.0, foam);
 }
