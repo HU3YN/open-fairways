@@ -246,6 +246,9 @@ func start_flight(p_ball: Vector3, dir: Vector2) -> void:
 ## beyond where the ball ends up, looking back as it comes in. Short shots and
 ## putts use only the second. Each camera stays put and turns to follow the ball.
 var _rp_cams: Array[Vector3] = []
+var _rp_drift: Array[Vector3] = []     # round 89: where each camera eases to (a jib or a truck)
+var _rp_age := 0.0                     # seconds on the current replay camera
+const RP_DRIFT_T := 5.0                # seconds the move takes
 var _rp_cam := 0
 var _rp_fov := BASE_FOV
 
@@ -273,13 +276,34 @@ func start_replay(from: Vector3, to: Vector3, end: Vector3, dir: Vector2, short:
 	var up := clampf(span * 0.025, 0.7, 5.0)
 	var b := to + de * back + r3 * side + Vector3.UP * up
 	_rp_cams.append(_clear_of_trees(to + Vector3.UP * 0.6, b, 1.2))
+	# Round 89: each camera moves a little while it is on air, the way a
+	# broadcast crew's do: the one behind the player cranes up, the one at
+	# the far end trucks slowly sideways. Only where the path is clear of
+	# trees (checked once, here); otherwise it holds still as before.
+	_rp_drift.clear()
+	for i in _rp_cams.size():
+		var c := _rp_cams[i]
+		var mv := Vector3.UP * 0.8
+		if i == _rp_cams.size() - 1:
+			var look_at := to - c
+			look_at.y = 0.0
+			var lat := Vector3(-look_at.z, 0.0, look_at.x).normalized() if look_at.length() > 0.5 else r3
+			mv = lat * clampf(span * 0.02, 0.8, 2.4) + Vector3.UP * 0.25
+			# Further out to the side it sits on, so the ball's run reads
+			# across the frame (never in toward the line of play).
+			if lat.dot(r3) < 0.0:
+				mv = Vector3(-mv.x, mv.y, -mv.z)
+		var ok := world == null or not is_instance_valid(world) or (world.tree_hit(c + mv).is_empty() and _clear_of_trees(c, c + mv, 0.5).distance_to(c + mv) < 0.05)
+		_rp_drift.append(mv if ok else Vector3.ZERO)
 	_rp_cam = 0
+	_rp_age = 0.0
 	return _rp_cams.size()
 
 
 ## Cuts to replay camera `i` (no move between them, like a TV cut).
 func replay_cut(i: int) -> void:
 	_rp_cam = clampi(i, 0, _rp_cams.size() - 1)
+	_rp_age = 0.0
 	snap()
 	_rp_fov = clampf(rad_to_deg(2.0 * atan(32.0 / maxf(global_position.distance_to(ball), 1.0))), 16.0, BASE_FOV)
 
@@ -634,7 +658,10 @@ func _update_targets(dt: float) -> void:
 				target_look = ball + Vector3.UP * 0.35
 		Mode.REPLAY:
 			if not _rp_cams.is_empty():
+				_rp_age += dt
 				target_pos = _rp_cams[_rp_cam]
+				if _rp_cam < _rp_drift.size():
+					target_pos += _rp_drift[_rp_cam] * smoothstep(0.0, RP_DRIFT_T, _rp_age)
 			target_look = ball
 			follow_speed = 7.0
 		Mode.DRIVE:

@@ -638,6 +638,11 @@ func _on_action(id: String) -> void:
 		Game.save_rides(ron)
 		hud.set_rides_label(ron)
 		sfx.play("ui_select", -4)
+	elif id == "highlights":
+		var hv := (Game.load_highlights() + 1) % Game.HIGHLIGHT_NAMES.size()
+		Game.save_highlights(hv)
+		hud.set_highlights_label(hv)
+		sfx.play("ui_select", -4)
 	elif id == "rumble":
 		var on := not Game.load_rumble()
 		Game.save_rumble(on)
