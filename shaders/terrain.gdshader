@@ -62,6 +62,13 @@ uniform bool draw_cup = true;
 // below). HoleWorld sets them per graphics level; Ultra keeps these.
 uniform vec3 fringe_dye = vec3(0.57, 0.68, 1.06);
 uniform vec3 rough_dye = vec3(0.568, 0.58, 1.17);
+// Round 76: where tee shots come down (x, z of up to two landing spots;
+// far away = none) and the radius of each zone, for the divots; and the two
+// places golfers step off the cart path (by the tee and by the green), where
+// the turf is worn.
+uniform vec4 land_c = vec4(100000.0);
+uniform vec2 land_r = vec2(40.0, 30.0);
+uniform vec4 path_ends = vec4(100000.0);
 
 varying vec3 wpos;
 varying vec3 wnorm;
@@ -69,6 +76,18 @@ varying vec3 wnorm;
 // y = chipping areas, z = middle/forward tee pads (signed distances in
 // metres, 50 = far away), w = mowing band that follows the route.
 varying vec4 feat;
+// Round 76: how far (m) the ground is drawn back from the sun in the
+// sun's shadow map. Without it the gently rolling turf shadowed itself in
+// fine contour bands ("shadow acne") that read as rings and wood grain on
+// every fairway and green in the sun.
+uniform float shadow_push = 0.3;
+
+// Three cheap pseudo-random numbers per grid cell (no texture read).
+vec3 hash32(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yxz + 33.33);
+	return fract((p3.xxy + p3.yzz) * p3.zyx);
+}
 
 // cs = (cos, sin) of the ellipse's angle.
 float ellipse_sdf(vec2 p, vec4 e, vec2 cs) {
@@ -120,6 +139,14 @@ void vertex() {
 	// The ground has no UVs, so build a tangent frame for the detail normal map.
 	TANGENT = normalize(cross(NORMAL, vec3(0.0, 0.0, 1.0)));
 	BINORMAL = normalize(cross(TANGENT, NORMAL));
+	// The sun's shadow map is drawn with an orthographic projection (the
+	// player's camera never is): push the ground away from the sun there.
+	// Straight along the view axis, so an orthographic picture is unchanged.
+	// (The ground's transform has no rotation or scale, so the view axis
+	// needs no conversion into the mesh's own space.)
+	if (PROJECTION_MATRIX[3][3] > 0.5) {
+		VERTEX -= normalize(INV_VIEW_MATRIX[2].xyz) * shadow_push;
+	}
 }
 
 // Mix with an antialiased edge: 1 inside the shape, 0 outside.
@@ -191,6 +218,12 @@ void fragment() {
 	float cd = feat.y;
 
 
+	vec3 view_dir = normalize(wpos - CAMERA_POSITION_WORLD);
+	// Round 76: 1 when the ground is seen side-on (most of the course from
+	// a standing eye), 0 straight down. Mown stripes and the gaps in long
+	// grass both show more at low angles.
+	float graze = 1.0 - abs(view_dir.y);
+
 	// Rough: patchy, two tones.
 	vec3 col = mix(rough_col, rough2_col, smoothstep(0.35, 0.75, n_big));
 	col *= 0.86 + 0.22 * n_mid + 0.08 * (n_tiny - 0.5);
@@ -204,6 +237,13 @@ void fragment() {
 	// ground reads as long grass from a distance, not a smooth carpet.
 	float tuss = texture(noise_tex, p * 0.16 + vec2(0.13, 0.41)).r;
 	col *= 0.91 + 0.16 * tuss;
+	// Round 76: long grass grows in clumps with shaded hollows between them,
+	// so it reads as a thick, uneven sward rather than a painted carpet.
+	// Built from the noise already read; it fades out before the clumps get
+	// smaller than a pixel, and shows more when seen side-on.
+	float clump = smoothstep(0.32, 0.68, n_fine * 0.55 + n_tiny * 0.45);
+	float clump_k = (1.0 - smoothstep(18.0, 80.0, dist_cam)) * mix(0.55, 1.0, graze);
+	col *= mix(1.0, 0.8 + 0.3 * clump, clump_k);
 	float rough_amt = 1.0;
 
 	// Desert waste areas.
@@ -231,10 +271,18 @@ void fragment() {
 	// The pattern (stripes, diagonal, checkerboard or chevron, per course)
 	// is baked per vertex by Terrain and follows the hole round doglegs.
 	float band = feat.w;
-	vec3 view_dir = normalize(wpos - CAMERA_POSITION_WORLD);
 	float vlook = dot(normalize(view_dir.xz + vec2(1e-4)), sdir);
-	float stripe = smoothstep(-0.15, 0.15, band) * 2.0 - 1.0;
+	// Round 76: a crisp edge between passes, as sharp as the pixels allow
+	// close up and softened only as the bands shrink on screen (where they
+	// fade, rather than shimmer).
+	float bfw = fwidth(band);
+	float stripe = smoothstep(-max(bfw * 0.75, 0.035), max(bfw * 0.75, 0.035), band) * 2.0 - 1.0;
+	stripe *= 1.0 - smoothstep(0.7, 1.8, bfw);
 	float stripe_fade = 1.0 - smoothstep(120.0, 400.0, dist_cam) * 0.5;
+	// Blades laid away from you look light, laid toward you dark: the bands
+	// swap when you turn round and fade when you look across them, and they
+	// stand out more the lower the view.
+	float lay_gain = mix(0.6, 1.15, graze * graze);
 
 	// First cut (a slightly shorter ring of rough around the fairway and
 	// around each green's collar). Same widths as the ball physics.
@@ -246,6 +294,11 @@ void fragment() {
 	fc_col *= 1.0 + 0.05 * (smoothstep(-0.3, 0.3, gring) * 2.0 - 1.0) * inside(gd - fringe_w - 1.6) * stripe_fade;
 	col = mix(col, fc_col, first_cut * 0.9);
 	art_mix(aw, 2, first_cut * 0.6);
+	// Round 76: the taller rough stands up along the outside of the first
+	// cut, a darker band of grass sides that marks the step in height.
+	float fco = min(fw - first_cut_width(p), gd - fringe_w - 1.6);
+	float rough_step = inside(fco - 0.45) * (1.0 - inside(fco));
+	col *= 1.0 - 0.11 * rough_step * (1.0 - smoothstep(50.0, 200.0, dist_cam) * 0.6);
 	// Where the longer first cut meets the fairway it stands up in a crisp,
 	// darker line.
 	float cut_edge = inside(fw - 0.4) * (1.0 - inside(fw)) * (1.0 - smoothstep(60.0, 220.0, dist_cam) * 0.6);
@@ -256,7 +309,10 @@ void fragment() {
 	vec3 fcol = fairway_col * (0.948 + 0.074 * n_mid + 0.08 * (n_fine - 0.5) + 0.06 * (n_tiny - 0.5));
 	// Mown turf is a touch less saturated than the raw paint colour.
 	fcol = mix(vec3(dot(fcol, vec3(0.3, 0.59, 0.11))), fcol, 0.93) * 0.96;
-	fcol *= 1.0 + 0.101 * stripe * (0.5 + 0.5 * vlook) * stripe_fade;
+	float flay = stripe * vlook;
+	fcol *= 1.0 + 0.105 * flay * lay_gain * stripe_fade;
+	// The light bands show the paler, silvery sides of the blades.
+	fcol = mix(fcol, vec3(dot(fcol, vec3(0.3, 0.59, 0.11))) * 1.02, max(flay, 0.0) * 0.1 * graze);
 	// Slightly darker, longer grass along the fairway edge.
 	fcol *= mix(0.9, 1.0, smoothstep(0.0, 1.6, -fw));
 	// Fairways get the same broad watering patches, more gently.
@@ -295,12 +351,19 @@ void fragment() {
 	col = mix(col, collar_col, frm);
 	art_mix(aw, 2, frm);
 	float gm = inside(gd);
-	float gband = sin(dot(p, sperp) * 3.14159 / 2.6);
-	float gstripe = smoothstep(-0.2, 0.2, gband) * 2.0 - 1.0;
+	// Round 76: greens are cut in passes about a greens mower's width
+	// (1.1 m) up and down the line of play, so each pass lies toward or away
+	// from the approach. Crisp edges, fading before they shimmer.
+	float gband = sin(dot(p, sperp) * 3.14159 / 1.1);
+	float gfw = fwidth(gband);
+	float gstripe = smoothstep(-max(gfw * 0.75, 0.03), max(gfw * 0.75, 0.03), gband) * 2.0 - 1.0;
+	gstripe *= 1.0 - smoothstep(0.6, 1.5, gfw);
 	float glook = dot(normalize(view_dir.xz + vec2(1e-4)), sperp);
+	float glay = gstripe * vlook;
 	vec3 gcol = green_col * (0.95 + 0.07 * n_mid + 0.05 * (n_fine - 0.5) + 0.04 * (n_tiny - 0.5));
 	gcol = mix(vec3(dot(gcol, vec3(0.3, 0.59, 0.11))), gcol, 0.93) * 0.95;
-	gcol *= 1.0 + 0.049 * gstripe * (0.45 + 0.55 * glook);
+	gcol *= 1.0 + 0.062 * glay * lay_gain;
+	gcol = mix(gcol, vec3(dot(gcol, vec3(0.3, 0.59, 0.11))) * 1.02, max(glay, 0.0) * 0.08 * graze);
 	// Clean-up lap: the outermost pass of the greens mower runs round the
 	// edge, so a thin ring hides the straight stripes there.
 	float cleanup = 1.0 - smoothstep(-1.3, -0.9, gd);
@@ -314,20 +377,43 @@ void fragment() {
 	// Grass lip: a shadowed ring just outside the sand.
 	float lip = (1.0 - smoothstep(0.0, 0.7, bd)) * (1.0 - bm);
 	col *= 1.0 - 0.34 * lip;
-	vec3 scol = sand_col * 0.88 * (0.9 + 0.14 * n_fine + 0.08 * (n_tiny - 0.5) + 0.08 * (n_mid - 0.5));
+	// Round 76: the turf lip itself, a thin lit edge of grass tips right
+	// where it overhangs the sand, so the edge reads crisp.
+	float lip_line = (1.0 - smoothstep(0.02, 0.1 + fwidth(bd), bd)) * (1.0 - bm);
+	col *= 1.0 + 0.2 * lip_line * (1.0 - smoothstep(25.0, 90.0, dist_cam));
+	// Round 76: a touch darker (it clipped to white in the sun) with more
+	// grain, so it reads as sand rather than snow.
+	vec3 scol = sand_col * 0.81 * (0.9 + 0.14 * n_fine + 0.08 * (n_tiny - 0.5) + 0.08 * (n_mid - 0.5));
 	// The face under the lip is in shade; the floor is bright.
 	scol *= mix(0.62, 1.0, smoothstep(0.0, 2.2, -bd));
 	// A narrow cut of exposed soil under the turf and a damp sand toe.
 	// Vary the exposed height without shifting the playable boundary.
-	float face = 1.0 - smoothstep(0.04, 0.11 + n_fine * 0.15, -bd);
+	// Round 76: narrower and in shade under the turf lip, so the edge reads
+	// as a crisp cut rather than a painted brown outline.
+	float face = 1.0 - smoothstep(0.02, 0.06 + n_fine * 0.09, -bd);
 	float toe = 1.0 - smoothstep(0.10, 0.56, -bd);
 	scol *= mix(vec3(1.0), vec3(0.89, 0.80, 0.67), toe);
-	scol *= mix(vec3(1.0), vec3(0.61, 0.49, 0.35), face);
+	scol *= mix(vec3(1.0), vec3(0.47, 0.39, 0.3), face);
 	// Curved rake passes follow the sand perimeter. Fade the teeth
 	// as their spacing shrinks to a couple of pixels.
 	float rake = bd * 23.0 + n_mid * 4.0;
 	float teeth = 1.0 - smoothstep(0.15, 0.48, fwidth(rake));
-	scol *= 1.0 + 0.055 * teeth * sin(TAU * rake) * (1.0 - face);
+	float edge_rake = 1.0 - smoothstep(0.9, 1.8, -bd);
+	scol *= 1.0 + 0.055 * teeth * sin(TAU * rake) * (1.0 - face) * edge_rake;
+	// Round 76: the floor is raked in straight strokes up and down the
+	// line of play, a rake's width (0.62 m) each, every stroke at its own
+	// slight angle and pressure. From the fairway they read as soft light
+	// and dark lanes with a small ridge where strokes meet; close up their
+	// tine furrows catch the light (through the normal, below).
+	vec2 rq = vec2(dot(p, sperp), dot(p, sdir));
+	float lane = rq.x / 0.62 + 0.3 * (n_fine - 0.5);
+	vec3 lh = hash32(vec2(floor(lane), 7.0));
+	float tine = (rq.x + rq.y * (lh.y - 0.5) * 0.12) / 0.026 + lh.z * 3.0;
+	float tine_teeth = 1.0 - smoothstep(0.15, 0.48, fwidth(tine));
+	float floor_w = (1.0 - edge_rake) * (1.0 - face);
+	float seam_b = abs(fract(lane) - 0.5);
+	float ridge = smoothstep(0.42, 0.5, seam_b) * (1.0 - smoothstep(0.2, 0.6, fwidth(lane)));
+	scol *= 1.0 + floor_w * ((lh.x - 0.5) * 0.11 + 0.06 * ridge + 0.06 * tine_teeth * sin(TAU * tine));
 	// Rake lines and footprint-like dimples.
 	scol *= 1.0 + 0.024 * sin(bd * 8.6 + n_mid * 2.0) * (1.0 - smoothstep(20.0, 70.0, dist_cam));
 	if (bm > 0.0) {
@@ -417,6 +503,64 @@ void fragment() {
 	float moisture = smoothstep(0.28, 0.68, n_big * 0.63 + n_huge * 0.37);
 	vec3 growth = mix(vec3(0.89, 0.964, 1.04), vec3(1.09, 1.027, 0.90), moisture);
 	col *= mix(vec3(1.0), OUTPUT_IS_SRGB ? growth : growth * growth, turf);
+
+	// Round 76: worn turf where golfers step off the cart path (by the tee
+	// and by the green) and walk off the front of the tee: thinner, paler
+	// grass with a few bare spots.
+	float worn = max(1.0 - length(p - path_ends.xy) / 5.5, 1.0 - length(p - path_ends.zw) / 5.5);
+	float tee_ahead = smoothstep(-1.0, 2.0, dot(p - tee_box.xy, sdir) - tee_box.w);
+	worn = max(worn, (1.0 - smoothstep(0.5, 5.0, td)) * (1.0 - tm) * tee_ahead * 0.8);
+	worn = clamp(worn, 0.0, 1.0) * (aw[1] + aw[2] + aw[3]) * (1.0 - gm);
+	if (worn > 0.0) {
+		float w2 = worn * (0.55 + 0.6 * n_fine);
+		vec3 thin = col * vec3(1.13, 1.02, 0.72);
+		col = mix(col, OUTPUT_IS_SRGB ? thin : col * vec3(1.28, 1.04, 0.52), clamp(w2, 0.0, 1.0) * 0.55);
+		float bare = smoothstep(0.62, 0.78, n_tiny * 0.6 + n_fine * 0.4 + 0.25 * w2) * w2;
+		vec3 soil = OUTPUT_IS_SRGB ? vec3(0.43, 0.35, 0.25) : vec3(0.185, 0.122, 0.062);
+		col = mix(col, soil * (0.85 + 0.3 * n_mid), clamp(bare, 0.0, 0.7));
+	}
+
+	// Round 76: divots. Where tee shots come down, on the approach (irons
+	// and wedges) and across the tee, strips of turf are taken out: some
+	// still bare soil, most filled with the green-keepers' sand and seed
+	// mix, a few old ones growing back. Cells 0.7 x 0.9 m along the hole,
+	// a few in each zone hold one; at distance they only tint the zone.
+	float land = max(1.0 - length(p - land_c.xy) / land_r.x, 1.0 - length(p - land_c.zw) / land_r.y);
+	float appr = smoothstep(6.0, 12.0, gd) * (1.0 - smoothstep(30.0, 55.0, gd));
+	float dens = (smoothstep(0.0, 0.6, land) * 0.22 + appr * 0.2) * fm * (1.0 - cm) * (1.0 - tm) + tm * 0.16;
+	float divot = 0.0;
+	float pix_m = max(length(dpx), length(dpy));
+	if (dens > 0.005 && dist_cam < 70.0) {
+		vec2 dq = vec2(dot(p, sperp) / 0.7, dot(p, sdir) / 0.9);
+		vec2 dcell = floor(dq);
+		vec3 dh = hash32(dcell + 31.0);
+		if (dh.x < dens) {
+			vec2 dd = (dq - dcell - 0.25 - 0.5 * dh.yz) * vec2(0.7, 0.9);
+			float da = (dh.y - 0.5) * 0.7;
+			dd = mat2(vec2(cos(da), sin(da)), vec2(-sin(da), cos(da))) * dd;
+			float de = length(dd / vec2(0.04 + 0.018 * dh.z, 0.09 + 0.06 * dh.y));
+			// Pixel size against the scar's size (no derivatives in here:
+			// neighbouring pixels may take the other branch).
+			float dfw = max(pix_m / (0.04 + 0.018 * dh.z), 0.001);
+			divot = 1.0 - smoothstep(1.0 - dfw, 1.0 + dfw, de + 0.12 * sin(atan(dd.y, dd.x) * 5.0 + dh.z * 20.0));
+			// Fade once a divot is down to a couple of pixels.
+			divot *= 1.0 - smoothstep(0.35, 0.9, dfw);
+			float kind = fract(dh.x * 17.3 + dh.z * 5.1);
+			vec3 dsoil = OUTPUT_IS_SRGB ? vec3(0.37, 0.28, 0.19) : vec3(0.137, 0.078, 0.036);
+			// Sand and seed: a dull, damp tan with the seed greening it.
+			vec3 dsf = mix(vec3(0.74, 0.72, 0.6), vec3(0.6, 0.68, 0.45), smoothstep(0.45, 0.7, n_tiny + 0.3 * dh.y));
+			vec3 dsand = sand_col * (OUTPUT_IS_SRGB ? dsf : dsf * dsf);
+			vec3 dgrow = col * (OUTPUT_IS_SRGB ? vec3(1.12, 1.03, 0.66) : vec3(1.25, 1.06, 0.44));
+			vec3 dc = kind < 0.3 ? dsoil * (0.85 + 0.3 * n_tiny) : (kind < 0.85 ? dsand : dgrow);
+			// A torn, darker rim of turf round the scar.
+			dc *= 1.0 - 0.25 * smoothstep(0.55, 0.95, de);
+			col = mix(col, dc, divot);
+			art_mix(aw, kind < 0.3 ? 5 : (kind < 0.85 ? 4 : 1), divot * 0.8);
+		}
+	}
+	// Further off, many small scars thin and pale the busy zones a little.
+	float far_scars = dens * smoothstep(25.0, 70.0, dist_cam) * (1.0 - tm);
+	col = mix(col, col * vec3(1.08, 1.02, 0.86), far_scars * 0.5);
 
 	// Art textures: each ground type's own grass blades, sand grains or
 	// stone, as a brightness pattern around its average colour, so the
@@ -529,8 +673,14 @@ void fragment() {
 	SPECULAR = mix(0.085, 0.12, gm);
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)
+	// Round 76: fade it by how much ground one pixel covers, not just by
+	// distance. Once its little bumps are smaller than a pixel, its blurred
+	// mip levels only lit the turf in rings round the camera (most visible
+	// on the fairways and greens seen side-on). Mown turf lets it go sooner
+	// than long grass and sand; the texture isn't read once it has gone.
+	float nm_k = 1.0 - smoothstep(mix(0.03, 0.07, max(rough_amt, bm)), mix(0.1, 0.22, max(rough_amt, bm)), pix_m);
 	vec3 nm = vec3(0.5, 0.5, 1.0);
-	if (dist_cam < 150.0) {
+	if (dist_cam < 150.0 && nm_k > 0.0) {
 		nm = textureGrad(detail_nm, p * 0.55, dpx * 0.55, dpy * 0.55).rgb;
 	}
 	if (art_r >= 0.0) {
@@ -540,6 +690,19 @@ void fragment() {
 		// the turf matte (more sheen read as a grey haze in the sun).
 		ROUGHNESS = mix(ROUGHNESS, max(art_r, ROUGHNESS - 0.04), art_k * 0.35);
 	}
+	// Round 76: the rake's tine furrows tilt the sand's surface, so the
+	// light picks them out (works out the slope from the sand distance's
+	// screen-space change; only where the furrows are bigger than a pixel).
+	float det2 = dpx.x * dpy.y - dpx.y * dpy.x;
+	float bdx = dFdx(bd);
+	float bdy = dFdy(bd);
+	if (bm > 0.0) {
+		vec2 gbd = abs(det2) > 1e-9 ? vec2(dpy.y * bdx - dpx.y * bdy, -dpy.x * bdx + dpx.x * bdy) / det2 : vec2(0.0);
+		gbd /= max(length(gbd), 1.0);
+		vec2 slope = gbd * cos(TAU * rake) * teeth * edge_rake * 0.3;
+		slope += sperp * cos(TAU * tine) * tine_teeth * floor_w * 0.3;
+		nm.xy += slope * 0.5 * bm * (1.0 - face);
+	}
 	NORMAL_MAP = nm;
-	NORMAL_MAP_DEPTH = mix(mix(0.25, 0.9, max(rough_amt, bm)), 0.7, art_k * 0.5) * (1.0 - smoothstep(40.0, 150.0, dist_cam) * (1.0 - art_k));
+	NORMAL_MAP_DEPTH = mix(mix(0.25, 0.9, max(rough_amt, bm)), 0.7, art_k * 0.5) * (1.0 - smoothstep(40.0, 150.0, dist_cam) * (1.0 - art_k)) * max(nm_k, (art_r >= 0.0 ? art_k : 0.0) * (1.0 - smoothstep(0.06, 0.25, pix_m)));
 }

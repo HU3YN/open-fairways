@@ -152,6 +152,7 @@ func _build_ground() -> void:
 	terrain_mat.set_shader_parameter("detail_nm", Textures.detail_nm)
 	_cloud_params(terrain_mat)
 	SurfaceArt.apply(terrain_mat, quality)
+	_set_landing_zones()
 	if not WorldEnv.ultra_look(quality):
 		# Round 70: without Ultra's bounce light the rough's cool, dark tint
 		# came out teal (its red was so low the filmic curve crushed it),
@@ -169,6 +170,22 @@ func _build_ground() -> void:
 	outer.material_override = terrain_mat
 	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(outer)
+
+
+## Round 76: where tee shots come down (and a par 5's lay-up), for the
+## divots the ground shader scatters there. Same spots as the divot meshes
+## in course_furniture.gd.
+func _set_landing_zones() -> void:
+	var far := Vector2(100000.0, 100000.0)
+	var a := far
+	var b := far
+	var total: float = layout.route_cum[layout.route_cum.size() - 1]
+	if layout.par >= 4:
+		a = layout.route_point(clampf(250.0, 180.0, minf(layout.length_m - 120.0, total)))
+	if layout.par == 5:
+		b = layout.route_point(clampf(layout.length_m - 100.0, 0.0, total))
+	terrain_mat.set_shader_parameter("land_c", Vector4(a.x, a.y, b.x, b.y))
+	terrain_mat.set_shader_parameter("land_r", Vector2(42.0, 32.0))
 
 
 func set_grid(on: bool, center: Vector2, radius: float = 18.0) -> void:
