@@ -30,7 +30,7 @@ var _pitch := 0.0
 var _fov0 := 52.0
 var _xf0 := Transform3D.IDENTITY
 var _layer: CanvasLayer
-var _hint: Label
+var _hint: PanelContainer
 var _drag := false
 
 
@@ -40,16 +40,35 @@ func _ready() -> void:
 	_layer.layer = 30
 	_layer.visible = false
 	add_child(_layer)
-	_hint = Label.new()
-	_hint.text = "PHOTO MODE     WASD move  ·  drag to look  ·  Q/E down and up  ·  wheel zoom  ·  Shift faster  ·  H hide this  ·  Esc back"
-	_hint.add_theme_font_size_override("font_size", 18)
-	_hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
-	_hint.add_theme_constant_override("outline_size", 4)
-	_hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_hint.position.y -= 40
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Round 86: the HUD's hint bar look (Barlow, a soft dark pill), with the
+	# mode's name in gold ahead of its keys.
+	_hint = PanelContainer.new()
+	_hint.add_theme_stylebox_override("panel", Hud.pill_style(Color(Hud.PANEL, 0.62), Color(0, 0, 0, 0), 22.0, 5.0))
+	_hint.anchor_left = 0.5
+	_hint.anchor_right = 0.5
+	_hint.anchor_top = 1.0
+	_hint.anchor_bottom = 1.0
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint.offset_bottom = -12
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 18)
+	_hint.add_child(h)
+	var t := Label.new()
+	t.text = "PHOTO MODE"
+	t.add_theme_font_override("font", load("res://fonts/BarlowCondensed-Bold.ttf"))
+	t.add_theme_font_size_override("font_size", 22)
+	t.add_theme_color_override("font_color", Hud.ACCENT)
+	t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(t)
+	var k := Label.new()
+	k.text = "WASD move  ·  drag to look  ·  Q/E down and up  ·  wheel zoom  ·  Shift faster  ·  H hide this  ·  Esc back"
+	k.add_theme_font_override("font", load("res://fonts/Barlow-Medium.ttf"))
+	k.add_theme_font_size_override("font_size", 18)
+	k.add_theme_color_override("font_color", Color(Hud.TEXT, 0.88))
+	k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(k)
 	_layer.add_child(_hint)
 
 
