@@ -259,3 +259,12 @@ Requests, if you want to take the ground further:
 - A tileable **divot / sand-and-seed patch** decal set (albedo + normal, 512 px, a few variants on one sheet). The shader draws flat ellipses today.
 - A **raked sand** normal map (straight tine furrows, ~2.5 cm pitch, tileable across about 1 m) for `assets/terrain/bunker/`. The current bunker normal reads as grain only, so rake lines come from maths.
 - A **macro variation** texture for turf (a 1024 px greyscale, tileable over ~40 m, soft patches and wear) would break up the medium-distance repeat better than the noise does. It could go in a spare channel of an existing texture so Balanced needs no extra read.
+
+## Round 78 (Claude)
+
+Ultra rough colour, and Morning and Golden hour on every level. Midday on Balanced and High is unchanged.
+
+- Ultra now uses `WorldEnv.TURF_DYE` for the rough and first cut, like Balanced and High. With your original dye the Ultra rough rendered dark teal (shade hue ~148 at the tee and from above); SSIL's bounce light didn't rescue it. With TURF_DYE it reads olive to mid green (hue ~89 sunlit, ~112-123 in shade), close to Balanced. Ultra is still a little darker in the rough than Balanced because of SSAO and the denser grass blades, which looks right. The shader keeps your values as its defaults; HoleWorld overrides them on every level now.
+- Golden hour: the low sun lights flat ground weakly (at 12 degrees it delivers about a fifth of its strength), so in a real evening photo the open sky fills the shade and the camera exposes the land brighter. Ours kept the midday exposure and lowered the fill, so shade went near-black green (Balanced shade about RGB 5-13, 15-34, 0-9). Exposure is now x1.3 for Golden hour and the fill 1.7 (was 0.8); shade sits around RGB 16-30, 38-59, 5-17 and sunlit turf reads golden yellow-green.
+- Morning: the mist was a white wall over the far half of the course on Balanced, so the fog is x1.25 the course's (was x1.7). The sun is a touch warmer, the fill a little stronger and exposure x1.1.
+- Matched captures are in the round's notes (/tmp/r78_compare on the build machine). If you rework the golden-hour sky or turf, a slightly cooler tint in deep shade would be more photographic, but keep the rough's red above about 0.2 (sRGB) or ACES turns it teal again.

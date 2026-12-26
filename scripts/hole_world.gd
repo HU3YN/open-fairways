@@ -153,12 +153,12 @@ func _build_ground() -> void:
 	_cloud_params(terrain_mat)
 	SurfaceArt.apply(terrain_mat, quality)
 	_set_landing_zones()
-	if not WorldEnv.ultra_look(quality):
-		# Round 70: without Ultra's bounce light the rough's cool, dark tint
-		# came out teal (its red was so low the filmic curve crushed it),
-		# so Balanced and High keep it lighter and only slightly cool.
-		terrain_mat.set_shader_parameter("fringe_dye", WorldEnv.TURF_DYE["fringe"])
-		terrain_mat.set_shader_parameter("rough_dye", WorldEnv.TURF_DYE["rough"])
+	# Round 70: the rough's cool, dark tint came out teal (its red was so
+	# low the filmic curve crushed it), so the rough and first cut keep a
+	# lighter, only slightly cool tint. Round 78: Ultra too; its bounce
+	# light didn't save it (the rough there read dark teal, hue ~148).
+	terrain_mat.set_shader_parameter("fringe_dye", WorldEnv.TURF_DYE["fringe"])
+	terrain_mat.set_shader_parameter("rough_dye", WorldEnv.TURF_DYE["rough"])
 
 	for mesh in terrain.build_chunks():
 		var mi := MeshInstance3D.new()

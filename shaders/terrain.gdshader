@@ -60,7 +60,7 @@ uniform bool art_lite = false;
 // Off when the 3D cup model is placed at the pin.
 uniform bool draw_cup = true;
 // Round 70: the colour shift of the first cut and the rough (see "dye"
-// below). HoleWorld sets them per graphics level; Ultra keeps these.
+// below). HoleWorld replaces these with WorldEnv.TURF_DYE on every level.
 uniform vec3 fringe_dye = vec3(0.57, 0.68, 1.06);
 uniform vec3 rough_dye = vec3(0.568, 0.58, 1.17);
 // Round 76: where tee shots come down (x, z of up to two landing spots;
