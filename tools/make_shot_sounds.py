@@ -35,7 +35,7 @@ thump from the club head, and a few decaying ringing frequencies (modes)
 from the head and shaft. Which of those dominate is what tells a driver
 from an iron from a putter. Outdoors there is also a faint slap back off
 the trees, which is what stops a dry synthetic click from sounding like
-it was made in a box. Loops are seamless: noise layers are crossfaded end
+it was made in a box (a sparse spray of faint reflections, outdoors()). Loops are seamless: noise layers are crossfaded end
 into start, and tonal layers use whole numbers of cycles over the loop.
 """
 import os
@@ -111,14 +111,23 @@ def grains(sec, count, start, spread, lo, hi, amp, decay_spread=0.3):
     return out
 
 
+_OUT_IR = None
+
+
 def outdoors(x, amt=1.0):
-    """A faint slap back off trees and banks, darker than the hit itself."""
-    out = x.copy()
-    for delay, gain, lp in ((0.071, 0.10, 3500), (0.153, 0.065, 2500), (0.262, 0.04, 1800)):
-        d = int(delay * SR)
-        if d < len(x):
-            out[d:] += lowpass(x, lp, 2)[:-d] * gain * amt
-    return out
+    """A faint, diffuse slap back off trees and banks, darker than the hit
+    itself: the hit convolved with a sparse, decaying spray of reflections
+    between 40 and 350 ms (no single echo stands out)."""
+    global _OUT_IR
+    if _OUT_IR is None:
+        r = np.random.default_rng(7272)
+        ir = np.zeros(int(0.36 * SR))
+        for _ in range(60):
+            t = r.uniform(0.04, 0.35)
+            ir[int(t * SR)] += r.uniform(-1, 1) * np.exp(-(t - 0.04) / 0.09)
+        _OUT_IR = lowpass(ir, 2600, 2) * 0.09
+    wet = signal.fftconvolve(x, _OUT_IR)[: len(x)]
+    return x + wet * amt
 
 
 def norm(x, peak):
@@ -201,7 +210,7 @@ def strike_putt():
     tick = click(s, 1500, 6500, 0.0006) * 0.55
     tock = modes(s, [940, 2330, 3710], [0.013, 0.006, 0.004], [0.5, 0.16, 0.06])
     low = modes(s, [310], [0.008], [0.22])
-    return outdoors(tick + tock + low, 0.5)
+    return outdoors(tick + tock + low, 0.35)
 
 
 def strike_sand():
@@ -280,7 +289,7 @@ def land_bunker():
     s = 0.5
     thup = lowpass(noise(s), 650, 2) * env(s, 0.002, 0.028) * 1.2 + modes(s, [112], [0.02], [0.4])
     spray = bandpass(noise(s), 1800, 8000) * env(s, 0.01, 0.09) * 0.18
-    patter = grains(s, 140, 0.02, 0.1, 2000, 9000, 0.3, 0.25)
+    patter = grains(s, 50, 0.015, 0.05, 2000, 9000, 0.2, 0.15)
     return thup + spray + patter
 
 
@@ -297,7 +306,7 @@ def tree_branch():
     s = 1.0
     crack = click(s, 1400, 6500, 0.0018) * 1.0
     wood = modes(s, [720, 1340, 2210], [0.028, 0.016, 0.009], [0.4, 0.22, 0.1], drop=0.1)
-    shake = bandpass(noise(s), 2000, 8500) * env(s, 0.015, 0.25, 0.005) * 0.4
+    shake = bandpass(noise(s), 2000, 8500) * env(s, 0.015, 0.17, 0.005) * 0.4
     shake *= 0.65 + 0.35 * np.abs(np.sin(2 * np.pi * 7.0 * t_axis(s)))
     falling = grains(s, 50, 0.25, 0.2, 2500, 8000, 0.35, 0.6)
     return outdoors(crack + wood + shake + falling, 0.6)

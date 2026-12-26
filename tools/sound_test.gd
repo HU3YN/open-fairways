@@ -238,19 +238,16 @@ func _run(main: Node) -> void:
 	# --- Far strikes arrive later -------------------------------------------
 	var life: Node = game._life
 	if life and life.has_method("_sfx_event") and not sfx.life_shot_players.is_empty():
-		for p in sfx.life_shot_players:
-			p.stop()
 		var cam_p: Vector3 = life.get("_cam_pos")
+		# Its level at 240 m, which marks it apart from the course's own strikes.
+		var mark := "life:strike:%.2f" % (-16.0 - 20.0 * log(240.0 / 25.0) / log(10.0))
+		_took(sfx)
 		life._sfx_event("strike", cam_p + Vector3(240.0, 0.0, 0.0), -16.0)
-		await _wait(0.25)
-		var early := false
-		for p in sfx.life_shot_players:
-			early = early or p.playing
-		await _wait(0.8)
-		var late := false
-		for p in sfx.life_shot_players:
-			late = late or p.playing
-		_check(not early and late, "a strike 240 m off is heard about 0.7 s after it is seen (early %s, later %s)" % [early, late])
+		await _wait(0.35)
+		var early := _took(sfx).has(mark)
+		await _wait(0.7)
+		var late := _took(sfx).has(mark)
+		_check(not early and late, "a strike 240 m off is heard about 0.7 s after it is seen (by 0.35 s: %s, by 1.05 s: %s)" % [early, late])
 	else:
 		print("SKIP no course life on this quality")
 	print("SOUND TEST DONE, fails: %d" % fails)

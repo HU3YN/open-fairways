@@ -494,6 +494,8 @@ func set_wind_strength(s: float) -> void:
 
 ## A far-away one-shot ("strike" or "clap") at volume_db (already quiet).
 func life_event(n: String, volume_db: float) -> void:
+	if log_plays:
+		played.append("life:%s:%.2f" % [n, volume_db])
 	if muted or not life_shot_streams.has(n) or volume_db < -60.0:
 		return
 	var p := life_shot_players[next_life_shot]
