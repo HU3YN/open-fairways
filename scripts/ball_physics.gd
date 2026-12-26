@@ -21,22 +21,36 @@ const DT := 1.0 / 240.0      # simulation step
 
 enum State { FLYING, ROLLING, STOPPED, HOLED, WATER, OOB }
 
+## Round 73: rolling resistance of a green at green speed 1.0, in g. A
+## stimpmeter ball (1.83 m/s) then rolls 3.05 m, 10 feet: "Greens 10".
+const GREEN_ROLL := 0.056
+## A slow ball settles into the grass: on a green it can come to rest on a
+## slope a little steeper than its rolling resistance alone would allow
+## (the threshold the greens were built around).
+const GREEN_HOLD := 0.065
+
 # How each surface treats a landing ball and a rolling one.
-# rest = bounce, fric = grab on impact, roll = rolling resistance (in g)
+# Round 73: rest = bounce compared with a green (the green's bounce falls
+# from about 0.5 for a slow drop to 0.12 for a full shot), fric = grip of
+# the grass on the ball (on landing and while it skids), crater = how far
+# a landing ball digs in compared with a green, roll = rolling resistance
+# (in g) once the ball rolls, plow = share of the forward speed that soft
+# ground takes off on landing, spin_keep = share of the spin that grips
+# (long grass and sand get between ball and ground, so no spin-back there).
 const SURF := {
-	HoleLayout.Surf.FAIRWAY: {"rest": 0.34, "fric": 0.4, "roll": 0.2},
-	HoleLayout.Surf.TEE: {"rest": 0.34, "fric": 0.4, "roll": 0.2},
-	HoleLayout.Surf.ROUGH: {"rest": 0.22, "fric": 0.62, "roll": 0.55},
-	HoleLayout.Surf.GREEN: {"rest": 0.30, "fric": 0.30, "roll": 0.065},
-	HoleLayout.Surf.FRINGE: {"rest": 0.30, "fric": 0.42, "roll": 0.16},
-	HoleLayout.Surf.SAND: {"rest": 0.05, "fric": 0.92, "roll": 1.4},
-	HoleLayout.Surf.WASTE: {"rest": 0.24, "fric": 0.6, "roll": 0.5},
-	HoleLayout.Surf.OOB: {"rest": 0.25, "fric": 0.6, "roll": 0.42},
-	HoleLayout.Surf.WATER: {"rest": 0.0, "fric": 1.0, "roll": 5.0},
+	HoleLayout.Surf.FAIRWAY: {"rest": 1.1, "fric": 0.40, "crater": 0.7, "roll": 0.2},
+	HoleLayout.Surf.TEE: {"rest": 1.1, "fric": 0.40, "crater": 0.7, "roll": 0.2},
+	HoleLayout.Surf.ROUGH: {"rest": 0.75, "fric": 0.60, "crater": 1.1, "roll": 0.55, "plow": 0.2, "spin_keep": 0.25},
+	HoleLayout.Surf.GREEN: {"rest": 1.0, "fric": 0.43, "crater": 0.85, "roll": GREEN_ROLL, "hold": GREEN_HOLD},
+	HoleLayout.Surf.FRINGE: {"rest": 1.05, "fric": 0.45, "crater": 0.9, "roll": 0.16},
+	HoleLayout.Surf.SAND: {"rest": 0.15, "fric": 0.9, "crater": 2.0, "roll": 1.4, "plow": 0.75, "spin_keep": 0.1},
+	HoleLayout.Surf.WASTE: {"rest": 0.9, "fric": 0.6, "crater": 0.7, "roll": 0.5, "spin_keep": 0.6},
+	HoleLayout.Surf.OOB: {"rest": 0.8, "fric": 0.6, "crater": 0.8, "roll": 0.42, "spin_keep": 0.5},
+	HoleLayout.Surf.WATER: {"rest": 0.0, "fric": 1.0, "crater": 0.0, "roll": 5.0},
 	# Intermediate cut between fairway and rough: a little grabby.
-	HoleLayout.Surf.FIRST_CUT: {"rest": 0.28, "fric": 0.52, "roll": 0.34},
+	HoleLayout.Surf.FIRST_CUT: {"rest": 1.0, "fric": 0.50, "crater": 0.8, "roll": 0.34, "spin_keep": 0.7},
 	# Chipping areas are mown like a fairway and run a touch faster.
-	HoleLayout.Surf.COLLECTION: {"rest": 0.33, "fric": 0.38, "roll": 0.17},
+	HoleLayout.Surf.COLLECTION: {"rest": 1.2, "fric": 0.40, "crater": 0.6, "roll": 0.17},
 }
 
 ## Round 19: course conditions, set per course before play (see
@@ -80,6 +94,16 @@ var _surf_cache_pos := Vector2(1e9, 1e9)
 const POLE_R := 0.008
 const POLE_REST := 0.25
 var pin_hit := false              # this shot hit the flagstick
+var _skid := false                # round 73: rolling with spin that doesn't match the roll
+var _from_air := false            # round 73: this roll started from a shot in the air (not a putt)
+## Round 73: how fast the grass takes spin off a skidding ball (1/s), and
+## the extra drag (in g per m/s) on a ball running faster than RUN_FROM m/s
+## after a landing.
+const SKID_SPIN_FADE := 2.5
+const RUN_DRAG := 0.045
+const RUN_FROM := 3.5
+## Round 73: share of the spin lost on landing per unit of crater tilt (sine).
+const CRATER_SPIN_LOSS := 0.9
 
 
 func _init(p_world: HoleWorld) -> void:
@@ -104,6 +128,7 @@ func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backsp
 	_cup_touch = false
 	_lip_pending = {}
 	pin_hit = false
+	_skid = false
 	var a := deg_to_rad(launch_deg)
 	var d3 := Vector3(dir.x, 0.0, dir.y)
 	vel = d3 * cos(a) * speed + Vector3.UP * sin(a) * speed
@@ -125,11 +150,14 @@ func launch(from: Vector3, dir: Vector2, speed: float, launch_deg: float, backsp
 	last_safe = from
 	last_dry = from
 	events.clear()
+	_from_air = launch_deg >= 1.0
 	if launch_deg < 1.0:
 		# Putts start on the ground.
 		state = State.ROLLING
 		landed = true
 		carry_point = from
+		# Round 73: a putt comes off the face rolling (no skid).
+		spin = Vector3.UP.cross(vel) / RADIUS
 
 
 ## Advance the ball by `dt` seconds (in small steps).
@@ -157,8 +185,14 @@ func _fly(h: float) -> void:
 	if v > 0.5:
 		var w := spin.length()
 		var s := RADIUS * w / v
-		var cd := 0.25 + 0.14 * s
-		var cl := minf(0.3, 1.45 * s + 0.035) if w > 1.0 else 0.0
+		# Round 73: drag and lift fitted to published tour launch-monitor
+		# averages (carry, peak height and landing angle, driver to
+		# pitching wedge). Drag grows with spin, and rises once the ball
+		# slows below about 30 m/s (the dimples stop keeping the air
+		# attached), which steepens the fall; lift grows with the spin
+		# ratio and levels off.
+		var cd := 0.23 + 0.132 * s + minf(0.88 * maxf(29.8 - v, 0.0) / 29.8, 0.28)
+		var cl := minf(0.271, 0.557 * pow(s, 0.513)) if w > 1.0 else 0.0
 		acc -= AIR_K * cd * v * rel
 		if w > 1.0:
 			var lift_dir := spin.cross(rel).normalized()
@@ -254,26 +288,54 @@ func _land() -> void:
 			events.append({"type": "bounce", "pos": pos, "surface": s, "speed": -vn})
 			events.append({"type": "stop", "pos": pos, "surface": s})
 			return
-	var vt := vel - n * vn
-	# Backspin bites on landing: the spin pulls against the direction of
-	# travel. Steep, spinning wedge shots stop quickly or even spin back.
-	var spin_at_contact := spin.cross(-n * RADIUS)
-	var slip := vt + spin_at_contact
-	var grab: float = p["fric"]
-	var steep := clampf(-vn / maxf(vel.length(), 0.1), 0.0, 1.0)
-	var bite := grab * (0.35 + 0.65 * steep)
-	vt -= slip * bite * 0.95
-	vt *= 1.0 - 0.3 * steep * grab
-	spin *= (1.0 - bite * 0.75)
-	var bounce_n := -vn * float(p["rest"]) * (1.0 - 0.25 * steep)
+	# Round 73: the landing, after the turf-impact model in A. R. Penner's
+	# "The run of a golf ball" (2002). A ball landing on grass digs a small
+	# crater, so it meets a surface tilted back toward it, steeper the faster
+	# and steeper it comes in. That turns more of its forward speed into the
+	# impact, which is why a steep iron or wedge checks on a green while a
+	# shallow driver skips on. The bounce (restitution) falls with impact
+	# speed, and friction acts like a rubber ball on grass: it can at most
+	# bring the contact point to a stop (the ball then rolls), and backspin
+	# pulls against the travel. Leftover spin keeps working on the ground
+	# (see _roll), where a wedge can check up or spin back.
+	var v_in := vel.length()
+	var steep := clampf(-vn / maxf(v_in, 0.1), 0.0, 1.0)
+	var vt0 := vel - n * vn
+	var n2 := n
+	if vt0.length() > 0.05:
+		var crater := deg_to_rad(15.4) * (v_in / 18.6) * (rad_to_deg(asin(steep)) / 44.4) * float(p["crater"])
+		crater = minf(crater, deg_to_rad(28.0))
+		n2 = (n * cos(crater) - vt0.normalized() * sin(crater)).normalized()
+		# The deeper it digs in, the more of its spin the turf soaks up
+		# (otherwise a very high-spin wedge zips back many yards).
+		spin *= 1.0 - CRATER_SPIN_LOSS * sin(crater)
+	spin *= float(p.get("spin_keep", 1.0))
+	var vn2 := vel.dot(n2)
+	if vn2 >= 0.0:
+		n2 = n
+		vn2 = vn
+	var e := (0.510 - 0.0375 * v_in + 0.000903 * v_in * v_in if v_in <= 20.0 else 0.12) * float(p["rest"])
+	var vt := vel - n2 * vn2
+	var slip := vt + spin.cross(-n2 * RADIUS)
+	var sl := slip.length()
+	if sl > 0.0001:
+		var sdir := slip / sl
+		var dv := minf(float(p["fric"]) * (1.0 + e) * -vn2, sl * (2.0 / 7.0))
+		vt -= sdir * dv
+		spin += n2.cross(sdir) * (2.5 * dv / RADIUS)
+	# Loose sand (and long grass, a little) ploughs the ball to a halt
+	# rather than letting it roll out of its crater.
+	vt *= 1.0 - float(p.get("plow", 0.0))
+	vel = vt - n2 * vn2 * e
 	events.append({"type": "bounce", "pos": pos, "surface": s, "speed": -vn})
-	if bounce_n < 0.9:
-		# Too slow to bounce again: start rolling.
-		vel = vt
+	var up := vel.dot(n)
+	if up < 0.9:
+		# Too slow to bounce again: start rolling (skidding first if the
+		# spin doesn't match the roll yet).
+		vel -= n * up
 		state = State.ROLLING
 		time_in_state = 0.0
 	else:
-		vel = vt + n * bounce_n
 		pos += n * 0.002
 
 
@@ -308,16 +370,39 @@ func _roll(h: float) -> void:
 	# settling rolls; a ball still running hard from a pitch slows as it
 	# always did (otherwise a well-struck wedge onto a fast green could run
 	# 30 m off the back).
-	if s == HoleLayout.Surf.GREEN and p.has("hold"):
+	# Round 73: only for a ball coming in from the air. A putt rolls at the
+	# green's own speed all the way, as the stroke strength assumes
+	# (ShotMaker.params); before, long putts on fast greens came up short.
+	if s == HoleLayout.Surf.GREEN and p.has("hold") and _from_air:
 		mu = lerpf(mu, float(p["hold"]), smoothstep(1.2, 3.0, speed))
-	if speed > 0.001:
-		acc -= v / speed * mu * G * n.y
-	# Any leftover spin fades fast on the ground.
-	spin *= exp(-h * 6.0)
-	v += acc * h
 	var mu_hold: float = p.get("hold", mu)
-	if speed > 0.001 and v.dot(vel) < 0.0 and g_t.length() * (5.0 / 7.0) < mu_hold * G:
-		v = Vector3.ZERO
+	# Round 73: a ball whose spin doesn't match its roll skids, and the
+	# grass's grip works on both: backspin from a wedge pulls it up (or
+	# back), and a ball with no spin is spun up into a roll. Once the spin
+	# matches the roll it just rolls.
+	var slip := v + spin.cross(-n * RADIUS)
+	slip -= n * slip.dot(n)
+	var sl := slip.length()
+	if sl > 0.05:
+		var sdir := slip / sl
+		var dv := minf(float(p["fric"]) * G * n.y * h, sl * (2.0 / 7.0))
+		v += acc * h - sdir * dv
+		spin += n.cross(sdir) * (2.5 * dv / RADIUS)
+		# The grass also soaks up spin while the ball skids through it.
+		spin *= exp(-h * SKID_SPIN_FADE)
+		_skid = true
+	else:
+		if speed > 0.001:
+			# A ball still running hot from a landing hops and skips over
+			# the grass rather than rolling cleanly, which slows it more
+			# than the smooth roll of a putt.
+			var mu_run := mu + RUN_DRAG * maxf(speed - RUN_FROM, 0.0) if _from_air else mu
+			acc -= v / speed * mu_run * G * n.y
+		v += acc * h
+		if speed > 0.001 and v.dot(vel) < 0.0 and g_t.length() * (5.0 / 7.0) < mu_hold * G:
+			v = Vector3.ZERO
+		spin = n.cross(v) / RADIUS
+		_skid = false
 	vel = v
 	pos += vel * h
 	var gnew := ground(pos)
@@ -332,7 +417,7 @@ func _roll(h: float) -> void:
 	if state != State.ROLLING:
 		return
 	var slope_pull := g_t.length() * (5.0 / 7.0)
-	if vel.length() < 0.035 and slope_pull < mu_hold * G * 1.05:
+	if vel.length() < 0.035 and not _skid and slope_pull < mu_hold * G * 1.05:
 		vel = Vector3.ZERO
 		state = State.STOPPED
 		events.append({"type": "stop", "pos": pos, "surface": s})
@@ -354,7 +439,8 @@ func _surf(s: int) -> Dictionary:
 		q["roll"] = float(p["roll"]) / firmness
 		q["hold"] = float(p["roll"])
 		q["fric"] = float(p["fric"]) / sqrt(firmness)
-		q["rest"] = minf(float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.5), 0.5)
+		q["rest"] = float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.5)
+		q["crater"] = float(p["crater"]) / firmness
 		return q
 	if s == HoleLayout.Surf.GREEN:
 		var g := p.duplicate()
@@ -362,8 +448,9 @@ func _surf(s: int) -> Dictionary:
 		# A faster green rolls further, but where a ball could come to
 		# rest before it still can: without this, on the steepest parts
 		# of a fast green a slowing ball never settled and ran off.
-		g["hold"] = float(p["roll"])
-		g["rest"] = minf(float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.3), 0.45)
+		g["hold"] = float(p.get("hold", p["roll"]))
+		g["rest"] = float(p["rest"]) * (1.0 + (firmness - 1.0) * 0.3)
+		g["crater"] = float(p["crater"]) / (1.0 + (firmness - 1.0) * 0.5)
 		return g
 	return p
 

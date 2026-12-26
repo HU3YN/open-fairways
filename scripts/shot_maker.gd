@@ -5,7 +5,7 @@ extends RefCounted
 ## Used by the game and by the automatic test player.
 
 const YD := 1.0936   # yards per metre
-const PUTT_DECEL := 0.065 * 9.81  # how fast a putt slows on a flat green
+const PUTT_DECEL := BallPhysics.GREEN_ROLL * 9.81  # how fast a putt slows on a flat green
 
 
 ## Numbers for one shot.
@@ -27,7 +27,7 @@ enum ShotType { NORMAL, PUNCH, FLOP }
 const SHOT_TYPE_NAMES := ["", "PUNCH", "FLOP"]
 ## Carry compared with a normal shot (for the club panel; the flight itself
 ## comes from the physics). Measured with tools/shot_type_probe.gd.
-const SHOT_TYPE_CARRY := [1.0, 0.86, 0.74]
+const SHOT_TYPE_CARRY := [1.0, 0.95, 0.66]
 
 
 static func shot_type_ok(st: int, club_i: int) -> bool:
