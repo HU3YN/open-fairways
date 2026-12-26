@@ -780,6 +780,9 @@ func _process(dt: float) -> void:
 			if autoplay and waiting_next_round and state_t > 2.0:
 				_on_menu("next_round")
 	_update_people_still()
+	# Round 79: the golfer's eyes follow his ball while it is in the air or rolling.
+	if state == S.FLIGHT and (golfer.phase == Golfer.Phase.FINISH or golfer.phase == Golfer.Phase.FOLLOW):
+		golfer.watch(ball.pos)
 	if champ and state != S.ROUND_DONE:
 		# The crowd and the caddy watch the ball in flight, the golfer otherwise.
 		var focus := ball.pos if state == S.FLIGHT else golfer.global_position
@@ -1218,6 +1221,10 @@ func _on_impact() -> void:
 	_rec_fly = PackedByteArray([1])
 	_rec_t = 0.0
 	_play_hit_sound()
+	# Round 79: the golfer feels the strike: holds a pure one, lets go of a mishit.
+	var zone: float = Hud.SwingMeter.ZONE * SWING_ZONE[swing_level]
+	var acc_a := absf(accuracy)
+	golfer.set_strike(1.0 - smoothstep(0.3 * zone, zone, acc_a) - smoothstep(1.2 * zone, 3.0 * zone, acc_a))
 	if club != Clubs.PUTTER:
 		cam.impact_kick(locked_power * (1.0 if _in_zone() else 0.6))
 	if _in_zone() and club != Clubs.PUTTER:
@@ -1523,6 +1530,14 @@ func _on_ball_stopped() -> void:
 					if champ:
 						_say(booth.line("record_drive", {"ft": dy}))
 	_update_score_label()
+	# Round 79: in the water or out of bounds, the golfer's head drops; a
+	# putt that just slid by, his head tips back.
+	if (pending_result == "water" or pending_result == "oob") and golfer.phase == Golfer.Phase.FINISH:
+		golfer.react("bad")
+	elif pending_result == "stopped" and club == Clubs.PUTTER and golfer.phase == Golfer.Phase.FINISH:
+		var dpin := _dist_to_pin()
+		if min_pin_d < 0.11 or (dpin < 0.45 and shot_dist0 > 2.0):
+			golfer.react("near_miss")
 	if champ:
 		_react(_shot_reaction())
 		_say(_booth_line())

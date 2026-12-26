@@ -28,6 +28,10 @@
 //    held item is its own mesh drawn with item_mode = 1: it is skinned to
 //    the right forearm, so it follows the arm exactly. Drinkers take a sip
 //    now and then. Marshals lift their signs with sign_up.
+//  * Round 79: no two people move in time. Each has their own tempo for the
+//    idle sway, glances and weight shifts, their own reaction time (most
+//    react at once, a few are late), clap speed and how hard they clap,
+//    and some follow the ball a beat behind the rest.
 //  * Round 8: shuffling. With shuffle > 0 about half the people take a small
 //    step to a new spot every 9 to 18 seconds, so the crowd is never frozen.
 shader_type spatial;
@@ -35,6 +39,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform float now = 0.0;               // seconds, set by the script every frame
 uniform vec3 focus = vec3(0.0, 0.0, 100.0);
+uniform vec3 focus_lag = vec3(0.0, 0.0, 100.0);   // round 79: focus eased more slowly (some people are slow to pick the ball up)
 uniform float focus_on = 1.0;          // 0 = everyone looks straight ahead
 uniform float body_drop = 0.0;         // seated people sit this much lower (m)
 uniform float body_turn_max = 0.9;     // how far the whole body may turn (rad)
@@ -168,8 +173,11 @@ void vertex() {
 
 	// ---- reaction for this person -------------------------------------------
 	float dist_r = length(origin.xz - react_origin.xz);
-	float tr = now - react_time - dist_r / react_speed - hash1(seed * 3.1) * 0.45;
-	float dur = react_dur * (0.8 + 0.4 * hash1(seed * 5.7));
+	// Round 79: reaction time skewed: most people within a quarter second,
+	// a few nearly a second late (they were looking elsewhere).
+	float rt = hash1(seed * 3.1);
+	float tr = now - react_time - dist_r / react_speed - (0.08 + 0.85 * rt * rt * rt);
+	float dur = react_dur * (0.7 + 0.6 * hash1(seed * 5.7));
 	float renv = smoothstep(0.0, 0.3, tr) * (1.0 - smoothstep(dur - 0.9, dur, tr));
 	renv *= 1.0 - smoothstep(react_radius * 0.75, react_radius, dist_r);
 	float pick = hash1(seed * 7.77);
@@ -179,6 +187,9 @@ void vertex() {
 	float w_face = step(react_mix.x + react_mix.y + react_mix.z, pick) * step(pick, react_mix.x + react_mix.y + react_mix.z + react_mix.w);
 	w_cheer *= renv; w_clap *= renv; w_groan *= renv; w_face *= renv;
 	float tt = now + seed * 17.0;
+	// Round 79: each person's own tempo for the idle motions.
+	float tempo = 0.72 + 0.56 * hash1(seed * 3.7);
+	float ti = tt * tempo;
 
 	// ---- idle pose (each person has a habit) and walking ----------------------
 	float habit = hash1(seed * 11.3);
@@ -186,15 +197,16 @@ void vertex() {
 	if (habit < 0.18) idle = P_CLASP;
 	else if (habit < 0.30) idle = P_FOLD;
 	else if (habit < 0.38) idle = P_HIPS;
-	idle.x += 2.5 * sin(tt * 0.7);   // a little sway
+	idle.x += 2.5 * sin(ti * 0.7);   // a little sway
 	idle = mix(idle, P_REST, walk);
 	float phase = now * 6.0 + seed * 40.0;   // ~0.95 steps per second per leg
 	float swing = sin(phase) * walk;
 
 	// Clap: forearms open and close a few times a second.
 	vec4 clap = P_CLAP;
-	float clap_rate = 4.2 + hash1(seed * 2.3) * 1.6;
-	clap.w += -11.0 * (0.5 + 0.5 * sin(tt * clap_rate * 6.2832)) * react_energy;
+	float clap_rate = 3.3 + hash1(seed * 2.3) * 1.9;
+	float clap_hard = 0.7 + 0.5 * hash1(seed * 4.9);
+	clap.w += -11.0 * (0.5 + 0.5 * sin(tt * clap_rate * 6.2832)) * react_energy * clap_hard;
 	vec4 cheer = P_CHEER;
 	cheer.y += 9.0 * sin(tt * 4.5);
 	cheer.z += 12.0 * (0.5 + 0.5 * sin(tt * 4.5));
@@ -212,7 +224,7 @@ void vertex() {
 		// Drinks and hot dogs: held in front, a sip or a bite every so often,
 		// lifted a little when the crowd cheers. Folded arms become a loose rest.
 		float sip_period = 11.0 + 10.0 * hash1(seed * 6.6);
-		float ts = mod(now + seed * 29.0, sip_period);
+		float ts = mod(now + seed * 29.0, sip_period);   // (sip_period is already per person)
 		float sip = smoothstep(0.0, 0.7, ts) * (1.0 - smoothstep(2.0, 2.8, ts)) * (1.0 - walk) * move_k;
 		vec4 hp = mix(P_HOLD, P_SIP, sip);
 		hp.x += 2.0 * sin(tt * 0.6) + 22.0 * w_cheer + 6.0 * swing;
@@ -260,7 +272,8 @@ void vertex() {
 
 	// Looking: the body turns part of the way, the head the rest.
 	vec3 fwd = normalize(vec3(MODEL_MATRIX[2].x, 0.0, MODEL_MATRIX[2].z));
-	vec3 to_f = focus - origin;
+	// Round 79: some heads pick up the ball later than others.
+	vec3 to_f = mix(focus, focus_lag, hash1(seed * 2.9)) - origin;
 	float fd = length(to_f.xz);
 	float ang = 0.0;
 	float pitch = 0.0;
@@ -272,20 +285,20 @@ void vertex() {
 		ang *= focus_on;
 		pitch *= focus_on;
 	}
-	ang += 0.18 * sin(tt * 0.23) * (1.0 - walk) * (0.25 + 0.75 * move_k);   // glancing around (less while the player hits)
+	ang += 0.18 * sin(ti * 0.23) * (1.0 - walk) * (0.25 + 0.75 * move_k);   // glancing around (less while the player hits)
 	if (marshal) { ang = 0.0; pitch = 0.0; }        // marshals face the crowd, still
 	float body_yaw = clamp(ang * 0.65, -body_turn_max, body_turn_max) * (1.0 - walk);
 	float head_yaw = clamp(ang - body_yaw, -1.1, 1.1) * (1.0 - walk * 0.7);
 	if (part == 1) {
 		vec3 nk = vec3(0.0, NECK_Y, 0.0) + drop;
 		// Groaning heads tip back, cheering heads lift.
-		float nod = pitch * 0.8 + 0.25 * w_groan + 0.15 * w_cheer + 0.06 * sin(tt * 0.9);
+		float nod = pitch * 0.8 + 0.25 * w_groan + 0.15 * w_cheer + 0.06 * sin(ti * 0.9);
 		mat3 rh = rot_y(head_yaw) * rot_x(-nod);
 		v = nk + rh * (v - nk);
 		n = rh * n;
 	}
 	// Whole body: turn, weight shift, little bounce when cheering or walking.
-	mat3 rb = rot_y(body_yaw) * rot_z(0.018 * sin(tt * 0.45) * (1.0 - walk) * (marshal ? 0.0 : 1.0));
+	mat3 rb = rot_y(body_yaw) * rot_z(0.018 * sin(ti * 0.45) * (1.0 - walk) * (marshal ? 0.0 : 1.0));
 	v = rb * v;
 	n = rb * n;
 	v.y += (0.05 * abs(sin(tt * 4.5)) * w_cheer + 0.025 * abs(sin(phase)) * walk) * react_energy;

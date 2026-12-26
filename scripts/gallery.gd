@@ -123,6 +123,7 @@ var _now := 0.0
 var _focus := Vector3.ZERO
 var _focus_target := Vector3.ZERO
 var _focus_init := false
+var _focus_lag := Vector3.ZERO   # round 79: eased more slowly, for slow heads
 var _last_ball := Vector3.ZERO
 
 ## Rope lines: each is {"p": PackedVector2Array, "n": PackedVector2Array
@@ -190,7 +191,9 @@ func setup(p_world: HoleWorld, p_quality: int, p_sfx: Sfx, p_density: float) -> 
 	var tee3 := _ground3(layout.tee_pos)
 	_focus = tee3
 	_focus_target = tee3
+	_focus_lag = tee3
 	_set_all("focus", _focus)
+	_set_all("focus_lag", _focus_lag)
 	if sfx:
 		sfx.set_crowd_ambience(density)
 		sfx.set_meta("crowd_owner", get_instance_id())
@@ -313,6 +316,7 @@ func set_focus(p: Vector3) -> void:
 	_focus_target = p
 	if not _focus_init:
 		_focus = p
+		_focus_lag = p
 		_focus_init = true
 
 
@@ -368,8 +372,10 @@ func _process(dt: float) -> void:
 		return
 	_now += dt
 	_focus = _focus.lerp(_focus_target, 1.0 - exp(-dt * 5.0))
+	_focus_lag = _focus_lag.lerp(_focus_target, 1.0 - exp(-dt * 1.7))
 	_set_all("now", _now)
 	_set_all("focus", _focus)
+	_set_all("focus_lag", _focus_lag)
 	_move_k = move_toward(_move_k, 0.0 if _still else 1.0, dt * 3.0)
 	_shuffle_now += dt * _move_k
 	_set_all("shuffle_now", _shuffle_now)
@@ -1686,7 +1692,9 @@ func _update_passer(f: Dictionary, dt: float) -> void:
 		xf = Transform3D(Basis(Vector3.UP, f["yaw"]).scaled(Vector3.ONE * float(f["scale"])), _ground3(p) + Vector3(0, -0.015, 0))
 	mm.set_instance_transform(f["index"], xf)
 	var c: Color = f["custom"]
-	c.a = _move_k
+	# Round 79: the shader's full stride carries a person 1.45 m/s (times
+	# their size); slower walkers take shorter steps so their feet don't slide.
+	c.a = _move_k * clampf(float(f["speed"]) / (1.45 * float(f["scale"])), 0.5, 1.0)
 	mm.set_instance_custom_data(f["index"], c)
 	if f.has("item_mm"):
 		(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], xf)

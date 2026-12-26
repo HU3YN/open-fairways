@@ -111,6 +111,7 @@ var _wrist_r_target := Vector3.ZERO
 # more than a real wrist can. These hold last frame's forearm directions.
 var _fore_l := Vector3.DOWN
 var _fore_r := Vector3.DOWN
+var _hd_axis_l := Vector3.ZERO   # round 79: the lead hand's last turn axis (see _hand_dir)
 var HAND_BLEND := 0.5
 const HAND_MAX_DEG := 42.0
 var HAND_TWIST_L := -0.35
@@ -155,6 +156,7 @@ var _idle_event := ""    # "", "waggle" or "glance"
 var _idle_event_t := 0.0 # seconds since the current event began
 var _idle_next := 0.8    # idle_t at which the next event starts
 var _idle_last := "glance"
+var _idle_count := 0     # round 79: events since address; the gaps grow as he settles
 var _glance := 0.0       # 0..1 head turn toward the target line
 var _look_s := Vector3(0, -0.6, 1).normalized()  # smoothed head look (round 13)
 var _look_dt := 0.0      # frame time for the head smoothing; 0 snaps it
@@ -167,6 +169,19 @@ var _fin_alpha := 0.0
 var _fin_beta := 0.0
 const FINISH_HOLD := 1.5   # seconds the finish is held before relaxing
 const RELAX_TIME := 1.4    # seconds to blend into the relaxed pose
+const SETTLE_TIME := 1.6   # round 79: then the weight settles and the heel comes down
+
+# Round 79: after the strike. A pure strike is held in the finish a moment
+# longer (golfers pose a good one); a mishit is let go of early and the
+# head drops with a small shake. The game reports the strike (set_strike)
+# and, during the flight, where the ball is (watch) so the eyes follow it.
+var _strike := 0.0           # -1 (mishit) .. 0 (ordinary) .. 1 (pure)
+var _hold_s := FINISH_HOLD   # this shot's finish hold
+var _relax_s := RELAX_TIME
+var _watch := Vector3.INF    # the ball, in world space, while it flies
+var _react := ""             # "", "bad" or "near_miss"
+var _react_t := 0.0
+var _react_at := 0.0         # _react_t at which the reaction starts
 
 
 func _ready() -> void:
@@ -433,10 +448,18 @@ func address() -> void:
 	t = 0.0
 	impact_sent = false
 	visible = true
-	# Start the idle calm; the first waggle comes a moment later.
+	# Start the idle calm. Round 79: the first thing he does once set is
+	# look down the line at the target, then the waggles follow.
 	idle_w = 0.0
 	_idle_event = ""
-	_idle_next = idle_t + _idle_rng.randf_range(0.7, 1.3)
+	_idle_next = idle_t + _idle_rng.randf_range(0.6, 1.1)
+	_idle_last = "waggle"
+	_idle_count = 0
+	_strike = 0.0
+	_hold_s = FINISH_HOLD
+	_relax_s = RELAX_TIME
+	_watch = Vector3.INF
+	_react = ""
 	_glance = 0.0
 	_wag_a = 0.0
 	_wag_b = 0.0
@@ -471,6 +494,38 @@ func begin_downswing(finish_size: float) -> void:
 	down_from_alpha = alpha
 	down_from_beta = beta
 	follow_target = finish_size
+
+
+## Round 79: how cleanly the ball was struck, -1 (well off the sweet spot)
+## to 1 (pure). Call it at impact. A pure strike holds the finish longer;
+## a poor one lets go of it early and the head drops.
+func set_strike(q: float) -> void:
+	_strike = 0.0 if is_putter else clampf(q, -1.0, 1.0)
+	_hold_s = FINISH_HOLD + (0.9 * _strike if _strike > 0.0 else 0.95 * _strike)
+	_relax_s = RELAX_TIME * (1.0 + 0.2 * minf(_strike, 0.0))
+	_react = "bad" if _strike < -0.5 else ""
+	_react_t = 0.0
+	# It starts as he lets go of the finish (after the follow-through).
+	_react_at = 0.6 + _hold_s
+
+
+## Round 79: the ball in flight (world space). Once his head comes up after
+## impact his eyes follow it instead of a fixed point down the line.
+func watch(p: Vector3) -> void:
+	_watch = p
+
+
+## Round 79: a reaction once the result is known while he still holds his
+## finish: "near_miss" (a putt that just missed) tips the head back.
+func react(kind: String) -> void:
+	if phase != Phase.FINISH:
+		return
+	if kind == "near_miss" or kind == "bad":
+		if kind == _react and _react_t < _react_at + 4.0:
+			return   # already reacting
+		_react = kind
+		_react_t = 0.0
+		_react_at = 0.15
 
 
 func top_alpha() -> float:
@@ -543,6 +598,8 @@ func _process(dt: float) -> void:
 
 func _tick(dt: float) -> void:
 	idle_t += dt
+	if _react != "":
+		_react_t += dt
 	# Fade the idle in slowly at address and out fast once the swing starts.
 	if phase == Phase.ADDRESS:
 		idle_w = move_toward(idle_w, 1.0, dt * 1.5)
@@ -623,7 +680,15 @@ func _follow_beta() -> float:
 func _relax_k() -> float:
 	if phase != Phase.FINISH:
 		return 0.0
-	return smoothstep(0.0, 1.0, (t - FINISH_HOLD) / RELAX_TIME)
+	return smoothstep(0.0, 1.0, (t - _hold_s) / _relax_s)
+
+
+## Round 79: 0..1, how far he has settled after relaxing (heel down, weight
+## back between the feet, hips and chest unwound a little more).
+func _settle_k() -> float:
+	if phase != Phase.FINISH or is_putter:
+		return 0.0
+	return smoothstep(0.0, 1.0, (t - _hold_s - _relax_s * 0.7) / SETTLE_TIME)
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +734,11 @@ func _update_idle(dt: float) -> void:
 	if s >= length:
 		_idle_last = _idle_event
 		_idle_event = ""
-		_idle_next = idle_t + _idle_rng.randf_range(1.2, 2.8)
+		# Round 79: a look and a couple of waggles come quickly; after that
+		# he is mostly still over the ball while the player takes their time.
+		_idle_count += 1
+		var gap := 1.0 + 0.45 * float(maxi(_idle_count - 2, 0))
+		_idle_next = idle_t + _idle_rng.randf_range(1.2, 2.8) * minf(gap, 2.6)
 
 
 # ---------------------------------------------------------------------------
@@ -834,6 +903,18 @@ func _update_body() -> void:
 			b_hip = lerpf(b_hip, b_hip * 0.92, r)
 			b_shift = lerpf(b_shift, b_shift * 0.85, r)
 			b_heel = lerpf(b_heel, b_heel * 0.85, r)
+			# Round 79: then he settles instead of standing frozen: the hips
+			# and chest unwind a little more, the weight eases back between
+			# the feet and the trail heel comes down onto the ground.
+			var st := _settle_k()
+			if st > 0.0:
+				b_chest = lerpf(b_chest, b_chest * 0.8, st)
+				b_hip = lerpf(b_hip, b_hip * 0.78, st)
+				b_shift = lerpf(b_shift, b_shift * 0.6, st)
+				b_heel = lerpf(b_heel, b_heel * 0.42, st)
+				# Weight drifts slowly between the feet.
+				b_shift += st * (0.006 * sin(idle_t * 0.5) + 0.003 * sin(idle_t * 1.21 + 0.7))
+				b_chest += st * 0.025 * sin(idle_t * 0.37 + 1.1)
 	# Breathing: a slow rise and fall of the chest at address and while
 	# holding the finish.
 	var breath_w := idle_w
@@ -1004,7 +1085,7 @@ func _apply_pose() -> void:
 
 	# The body, made to keep the hands within reach (not needed once he is
 	# relaxing after the finish, where the hands move to the body instead).
-	_reach_target = _hands - _hand_dir(_fore_l, _cdir) * 0.07
+	_reach_target = _hands - _hand_dir(_fore_l, _cdir, true) * 0.07
 	# It only matters near the ball: in the middle of the swing nobody can
 	# see a centimetre, so the fix fades out as the arms swing up.
 	_reach_fix_w = (1.0 - _relax_k()) * (1.0 - smoothstep(0.2, 0.7, absf(alpha)))
@@ -1024,12 +1105,19 @@ func _apply_pose() -> void:
 		var belt := _pelvis_pos + Vector3(0, 0.08, 0)
 		var relax_hands := belt + fwd * 0.34 - side * 0.04
 		var relax_club := (fwd * 0.42 + Vector3.DOWN * 0.86 - side * 0.28).normalized()
+		# Round 79: settling, the arms hang looser: the hands drop closer in
+		# front of the hips and the club head comes down near the grass
+		# (it used to stay held out at arm's length).
+		var st := _settle_k()
+		if st > 0.0:
+			relax_hands = relax_hands.lerp(belt + fwd * 0.2 - side * 0.03 + Vector3(0, -0.11, 0), st)
+			relax_club = relax_club.slerp((fwd * 0.3 + Vector3.DOWN * 0.92 - side * 0.22).normalized(), st).normalized()
 		_hands = _hands.lerp(relax_hands, r) + (fwd * 0.14 + side * 0.08) * sin(PI * r)   # round 26: round the lead shoulder, outside the body
 		_cdir = _cdir.slerp(relax_club, r).normalized()
 	elif r > 0.0:
 		_hands = _hands.lerp(pivot + arm_reach * (ball_local - pivot).normalized(), r * 0.5)
 		_cdir = _cdir.slerp((ball_local - pivot).normalized(), r * 0.5)
-	_wrist_l_target = _hands - _hand_dir(_fore_l, _cdir) * 0.07
+	_wrist_l_target = _hands - _hand_dir(_fore_l, _cdir, true) * 0.07
 
 	# Feet: planted, toes turned out a little. The trail heel comes up after
 	# impact and the foot rolls onto its toes; the ankle swings up and toward
@@ -1059,8 +1147,32 @@ func _apply_pose() -> void:
 	var flight := Vector3(0.95, 0.12, 0.3).normalized()
 	if is_putter:
 		flight = glance_dir.normalized()
+	# Round 79: follow the real ball while it flies or rolls.
+	if _watch != Vector3.INF and is_inside_tree():
+		var hp := head_guess.lerp(Vector3(0.1, 1.6, 0.02), smoothstep(0.35, 1.0, b_stand))
+		var wv := to_local(_watch) - hp
+		if wv.length() > 0.4:
+			flight = wv.normalized()
 	var want := to_ball.slerp(glance_dir.normalized(), _glance)
 	want = want.lerp(flight, b_look_target).normalized()
+	# Round 79: reactions. A mishit: as he lets go of the finish the head
+	# drops to the grass in front of him with a slow shake. A putt that
+	# just missed: the head tips back for a moment.
+	if _react != "" and phase == Phase.FINISH:
+		var fwd2 := Basis(Vector3.UP, b_chest) * Vector3(0, 0, 1)
+		if _react == "bad":
+			var u := _react_t - _react_at
+			var e := smoothstep(0.0, 0.5, u) * (1.0 - smoothstep(3.2, 4.2, u))
+			var down := (fwd2 * 0.55 + Vector3(0.15, -1.0, 0.0)).normalized()
+			want = want.slerp(down, e * 0.85).normalized()
+			var us := u - 0.45
+			var shake := 0.3 * sin(TAU * 1.3 * us) * smoothstep(0.0, 0.25, us) * (1.0 - smoothstep(1.1, 1.7, us))
+			want = (Basis(Vector3.UP, shake) * want).normalized()
+		elif _react == "near_miss":
+			var u2 := _react_t - _react_at
+			var e2 := smoothstep(0.0, 0.35, u2) * (1.0 - smoothstep(1.5, 2.3, u2))
+			var up := (fwd2 * 0.55 + Vector3(0.0, 0.85, 0.0)).normalized()
+			want = want.slerp(up, e2 * 0.7).normalized()
 	if wk:
 		want = want.slerp(_wk_look, _wk_w).normalized()
 	# Round 13: a real neck only turns so far from the chest. Keep the chin
@@ -1086,7 +1198,7 @@ func _apply_pose() -> void:
 	_look = _look_s
 	# Round 24: keep the hands clear of the head and cap after impact.
 	_clear_hand_path()
-	_wrist_l_target = _hands - _hand_dir(_fore_lead(), _cdir) * 0.07
+	_wrist_l_target = _hands - _hand_dir(_fore_lead(), _cdir, true) * 0.07
 	# Round 26: in the held finish and the relax (slow moves) the lead hand
 	# eases to its target, so the near-straight lead arm can't make it shake.
 	if _clearance_active() and phase == Phase.FINISH and _pose_dt > 0.0:
@@ -1302,7 +1414,7 @@ func _clear_hand_path() -> void:
 	var want := Vector3.ZERO
 	if _clearance_active():
 		_update_head_spheres()
-		var hd := _hand_dir(_fore_lead(), _cdir)
+		var hd := _hand_dir(_fore_lead(), _cdir, true)
 		var a: Vector3 = _head_axis[0]
 		var ab: Vector3 = (_head_axis[1] as Vector3) - a
 		var l2 := maxf(ab.length_squared(), 1e-6)
@@ -1478,7 +1590,7 @@ func _solve() -> void:
 					debug_reach = carried.origin.distance_to(_wrist_l_target) - (len_upper_arm + len_forearm)
 					lead_elbow = _ik(carried.origin, _wrist_l_target, len_upper_arm, len_forearm,
 						Vector3.DOWN * 0.6 + _r_chest * Vector3(0.5, 0.0, -0.4))
-					lead_elbow = _clear_elbow("L", carried.origin, lead_elbow, _wrist_l_target, _hand_dir(_fore_l, _cdir))
+					lead_elbow = _clear_elbow("L", carried.origin, lead_elbow, _wrist_l_target, _hand_dir(_fore_l, _cdir, true))
 					out = _aim(carried, lead_elbow)
 				"upperarm02.L":
 					out = _aim(carried, lead_elbow)
@@ -1486,7 +1598,10 @@ func _solve() -> void:
 					out = _aim(carried, _wrist_l_target)
 				"wrist.L":
 					_fore_l = G[p].basis.y.normalized()
-					var hd_l := _hand_dir(_fore_l, _cdir)
+					var hd_l := _hand_dir(_fore_l, _cdir, true)
+					var ax_l := _fore_l.cross(hd_l)
+					if ax_l.length() > 1e-5:
+						_hd_axis_l = ax_l.normalized()
 					if ww > 0.0:
 						hd_l = hd_l.slerp(_fore_l, ww).normalized()
 					out = _aim_dir(carried, hd_l, lerpf(HAND_TWIST_L, WK_TWIST_L, ww))
@@ -1553,7 +1668,15 @@ func _solve() -> void:
 
 ## Where a hand points: turned from its forearm toward the shaft by about
 ## half the angle between them, and never more than HAND_MAX_DEG.
-func _hand_dir(fore: Vector3, club: Vector3) -> Vector3:
+##
+## Round 79: `lead` marks the lead hand. In the held finish and the relax the
+## shaft can pass almost straight back along the lead forearm, where the axis
+## between them swings right round in a frame or two and the hand flipped
+## over (a 115 degree twist of the glove in four frames). There the hand
+## keeps turning about the axis it used last frame and only changes over to
+## the new side as the angle opens up again. Swings before the finish are
+## untouched.
+func _hand_dir(fore: Vector3, club: Vector3, lead := false) -> Vector3:
 	var f := fore.normalized()
 	var c := club.normalized()
 	var ang := f.angle_to(c)
@@ -1561,9 +1684,16 @@ func _hand_dir(fore: Vector3, club: Vector3) -> Vector3:
 		return c
 	var turn := minf(ang * HAND_BLEND, deg_to_rad(HAND_MAX_DEG))
 	var axis := f.cross(c)
-	if axis.length() < 1e-6:
-		return f
-	return (Basis(axis.normalized(), turn) * f).normalized()
+	var out := f
+	if axis.length() >= 1e-6:
+		out = (Basis(axis.normalized(), turn) * f).normalized()
+	if lead and phase == Phase.FINISH and _hd_axis_l != Vector3.ZERO:
+		var keep := smoothstep(deg_to_rad(60.0), deg_to_rad(160.0), ang)
+		var prev := _hd_axis_l - f * _hd_axis_l.dot(f)
+		if keep > 0.0 and prev.length() > 1e-3:
+			var held := (Basis(prev.normalized(), turn) * f).normalized()
+			out = out.slerp(held, keep).normalized()
+	return out
 
 
 ## Trail heel lift, eased so the foot peels off the ground smoothly.
