@@ -28,6 +28,25 @@ var _look_vel := Vector3.ZERO
 const BASE_FOV := 52.0
 var _kick := 0.0        # a small widening of the view at impact, eased back
 
+# Round 77: the lens. Like a TV broadcast, the aim view of a long shot is
+# wide; for an approach or a putt the camera stands further back with a
+# longer lens, so the golfer is framed the same but the green and flag
+# behind are drawn bigger and closer (the compressed look of TV golf). In
+# the flight the camera zooms in as the ball gets away from it and eases
+# back out as the chase catches up. The lens always eases, never jumps.
+const FOV_APPROACH := 43.0   # 90 m or closer to the pin
+const FOV_PUTT := 38.0
+const LENS_NEAR := 90.0      # metres from the pin
+const LENS_FAR := 175.0      # this far or more: the wide lens
+const FOV_FLIGHT_MIN := 34.0
+var pin2 := Vector2.INF       # the hole's pin (set by the game)
+var solid := Callable()       # (p, carts) -> true inside the clubhouse or (carts) a parked cart (Free roam)
+var _lens := BASE_FOV         # the lens now (before the impact punch)
+var _lens_vel := 0.0
+var _lens_target := BASE_FOV
+var _g_lens := BASE_FOV       # the lens where the glide started
+var _step_h := 0.0            # this frame's time step (large for a snap: no limit)
+
 
 ## A short, gentle punch of the view at impact (0..1).
 func impact_kick(strength: float) -> void:
@@ -84,6 +103,12 @@ func snap() -> void:
 	look = target_look
 	_pos_vel = Vector3.ZERO
 	_look_vel = Vector3.ZERO
+	_step_h = 10.0
+	_keep_out()
+	_lens = _lens_target
+	_lens_vel = 0.0
+	if not frozen:
+		fov = _lens
 	_look()
 
 
@@ -113,6 +138,7 @@ func glide_to_aim() -> float:
 	_glide_t = 0.0
 	_g_pos = global_position
 	_g_look = look
+	_g_lens = _lens
 	_g_off = Vector3.ZERO
 	_pos_vel = Vector3.ZERO
 	_look_vel = Vector3.ZERO
@@ -122,12 +148,7 @@ func glide_to_aim() -> float:
 ## Round 71: about how long glide_to_aim() would take from here to the aim
 ## view of a ball at p_ball (for planning the golfer's walk up to it).
 func glide_estimate(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> float:
-	var d3 := Vector3(p_dir.x, 0.0, p_dir.y)
-	var r3 := Vector3(-d3.z, 0.0, d3.x)
-	var tp := p_ball - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95
-	if p_putting:
-		tp = p_ball - d3 * 3.4 + r3 * 0.55 + Vector3.UP * 1.45
-	tp = _clear_of_trees(p_ball + Vector3.UP * 1.2, tp, 1.6)
+	var tp: Vector3 = _aim_spot(p_ball, p_dir, p_putting)[0]
 	var a := Vector2(global_position.x - p_ball.x, global_position.z - p_ball.z)
 	var b := Vector2(tp.x - p_ball.x, tp.z - p_ball.z)
 	var turn := 0.0
@@ -148,6 +169,40 @@ func glide_progress() -> float:
 func _glide_step(h: float) -> void:
 	_glide_t += h
 	var u := clampf(_glide_t / _glide_len, 0.0, 1.0)
+	var gp := _glide_path(_glide_t)
+	global_position = gp[0]
+	var e: float = gp[1]
+	var dy: float = gp[2]
+	# Round 15: the view turns in one steady sweep, in the same direction
+	# as the camera swings, and tilts once from where it was looking to
+	# down the line. (It used to dip to the ball and lift again: a nod
+	# that read as the camera shaking.)
+	var la := _g_look - _g_pos
+	var lb := target_look - target_pos
+	var lya := atan2(la.x, la.z)
+	var lyb := atan2(lb.x, lb.z)
+	var dly := wrapf(lyb - lya, -PI, PI)
+	if absf(dly) > PI * 0.5 and signf(dly) != signf(dy) and absf(dy) > 0.2:
+		dly -= signf(dly) * TAU
+	var lpa := atan2(la.y, Vector2(la.x, la.z).length())
+	var lpb := atan2(lb.y, Vector2(lb.x, lb.z).length())
+	var lyaw := lya + dly * e
+	var lpitch := lerpf(lpa, lpb, e)
+	var ldist := lerpf(la.length(), lb.length(), e)
+	look = global_position + Vector3(sin(lyaw) * cos(lpitch), sin(lpitch), cos(lyaw) * cos(lpitch)) * ldist
+	_lens = lerpf(_g_lens, _lens_target, e)
+	_lens_vel = 0.0
+	if u >= 1.0:
+		# (Here the path is exactly at target_pos and target_look.) The
+		# spring takes over from the same spot, so any pull clear of a
+		# tree that is still easing out carries on smoothly.
+		_glide_t = -1.0
+
+
+## Round 77: where the glide puts the camera at time t (before any pull
+## clear of a tree): [position, eased progress, turn].
+func _glide_path(t: float) -> Array:
+	var u := clampf(t / _glide_len, 0.0, 1.0)
 	var e := u * u * u * (u * (u * 6.0 - 15.0) + 10.0)   # smootherstep
 	var a := _g_pos - ball
 	var b := target_pos - ball
@@ -169,29 +224,7 @@ func _glide_step(h: float) -> void:
 	var arc := sin(PI * e)
 	var r := lerpf(ra, rb, e) + arc * 1.5 * absf(dy) / PI
 	var y := lerpf(a.y, b.y, e) + arc * (0.6 + 2.6 * absf(dy) / PI)
-	global_position = ball + Vector3(sin(yaw) * r, y, cos(yaw) * r)
-	# Round 15: the view turns in one steady sweep, in the same direction
-	# as the camera swings, and tilts once from where it was looking to
-	# down the line. (It used to dip to the ball and lift again: a nod
-	# that read as the camera shaking.)
-	var la := _g_look - _g_pos
-	var lb := target_look - target_pos
-	var lya := atan2(la.x, la.z)
-	var lyb := atan2(lb.x, lb.z)
-	var dly := wrapf(lyb - lya, -PI, PI)
-	if absf(dly) > PI * 0.5 and signf(dly) != signf(dy) and absf(dy) > 0.2:
-		dly -= signf(dly) * TAU
-	var lpa := atan2(la.y, Vector2(la.x, la.z).length())
-	var lpb := atan2(lb.y, Vector2(lb.x, lb.z).length())
-	var lyaw := lya + dly * e
-	var lpitch := lerpf(lpa, lpb, e)
-	var ldist := lerpf(la.length(), lb.length(), e)
-	look = global_position + Vector3(sin(lyaw) * cos(lpitch), sin(lpitch), cos(lyaw) * cos(lpitch)) * ldist
-	if u >= 1.0:
-		# (Here the path is exactly at target_pos and target_look.) The
-		# spring takes over from the same spot, so any pull clear of a
-		# tree that is still easing out carries on smoothly.
-		_glide_t = -1.0
+	return [ball + Vector3(sin(yaw) * r, y, cos(yaw) * r), e, dy]
 
 
 func set_aim(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> void:
@@ -290,6 +323,7 @@ func _process(dt: float) -> void:
 			target_look.y = maxf(target_look.y, water_y - 0.2)
 	# A long frame (a hitch) shouldn't throw the camera: cap the step.
 	var h := minf(dt, 0.05)
+	_step_h = h
 	if _glide_t >= 0.0 and mode != Mode.AIM:
 		_glide_t = -1.0
 	var gliding_now := _glide_t >= 0.0
@@ -317,6 +351,15 @@ func _process(dt: float) -> void:
 		# Round 16: take the pull up faster than it is let go, so the ease
 		# can't trail the camera into the leaves; letting go stays gentle.
 		var rate := 20.0 if want.length() > _g_off.length() else 9.0
+		# Round 77: look a third of a second along the path too, and start
+		# easing in early for a tree that is about to cross the view, so the
+		# pull no longer has to jump a metre or two in a frame or two.
+		if _glide_t >= 0.0:
+			var ahead: Vector3 = _glide_path(_glide_t + 0.33)[0]
+			var pre := _clear_of_trees(_anchor, ahead, 1.6) - ahead
+			if pre.length() > want.length() + 0.05:
+				want = pre
+				rate = 9.0
 		_g_off = _g_off.lerp(want, 1.0 - exp(-h * rate))
 		global_position += _g_off
 		# Still in the leaves (a long frame): stop at the near side.
@@ -324,27 +367,47 @@ func _process(dt: float) -> void:
 			var cp := _clear_of_trees(_anchor, global_position, 1.6)
 			_g_off += cp - global_position
 			global_position = cp
-		_keep_above_ground()
+		# Round 77: the last word on where the camera may be (it used to
+		# lift the camera off the ground here after the pull clear of the
+		# tree, which could lift it straight into a low crown). Whatever it
+		# moves is kept in the eased pull, so it lets go smoothly too.
+		_g_off += _keep_out()
 	elif (mode == Mode.AIM or mode == Mode.FLIGHT or mode == Mode.ORBIT or mode == Mode.DRIVE) and _anchor != Vector3.INF:
 		# Round 34: the slow circle at the end of a hole or round too: the
 		# spring could carry it into a crown between two cleared targets.
 		var cp := _clear_of_trees(_anchor, global_position, 3.0 if mode == Mode.ORBIT else 1.6)
+		if cp != global_position and mode != Mode.ORBIT and not world.tree_hit(cp).is_empty():
+			# Round 77: the nearest it may come is still in the leaves (the
+			# ball right by a crown): step out of them from there, the same
+			# way every frame, so this and the last check below don't take
+			# turns pulling the camera about.
+			cp = world.tree_push_out(cp, 0.3, 0.6 if mode == Mode.AIM else 1.2)
 		if cp != global_position and mode == Mode.ORBIT:
 			global_position = global_position.lerp(cp, 1.0 - exp(-h * 12.0))
 		elif cp != global_position:
 			global_position = cp
 			_pos_vel *= 0.5
+		_keep_out()
+	else:
+		_keep_out()
 	# Round 26: in a replay the fixed camera zooms in as the ball goes
 	# away from it, the way a broadcast camera does, so the ball never
 	# shrinks to a dot; it eases back out as the ball comes closer.
-	var base := BASE_FOV
 	if mode == Mode.REPLAY:
 		var d := global_position.distance_to(ball)
 		var want := clampf(rad_to_deg(2.0 * atan(32.0 / maxf(d, 1.0))), 16.0, BASE_FOV)
 		_rp_fov = lerpf(_rp_fov, want, 1.0 - exp(-h * 2.5))
-		base = _rp_fov
+		_lens = _rp_fov
+		_lens_vel = 0.0
 	else:
 		_rp_fov = BASE_FOV
+		if not gliding_now:
+			# Round 77: the lens eases on the same kind of spring as the
+			# camera (a little slower), so a change of lens is a smooth zoom.
+			var lr := _damp1(_lens, _lens_target, _lens_vel, 1.0 / (follow_speed * 0.8), h)
+			_lens = lr.x
+			_lens_vel = lr.y
+	var base := _lens
 	if _kick > 0.0005:
 		_kick *= exp(-h * 5.0)
 		fov = base + 2.2 * _kick
@@ -352,6 +415,52 @@ func _process(dt: float) -> void:
 		_kick = 0.0
 		fov = base
 	_look()
+
+
+## The same spring for one number. Returns (new value, new velocity).
+static func _damp1(cur: float, target: float, vel: float, t: float, dt: float) -> Vector2:
+	t = maxf(t, 0.0001)
+	var omega := 2.0 / t
+	var x := omega * dt
+	var e := 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+	var change := cur - target
+	var tmp := (vel + omega * change) * dt
+	return Vector2(target + (change + tmp) * e, (vel - omega * tmp) * e)
+
+
+## Round 77: the last word on where the camera may be: above the ground,
+## out of any trunk or crown (the shortest way out, or over the top), and in
+## Free roam out of the clubhouse and other carts. Returns how far it moved.
+func _keep_out() -> Vector3:
+	var p0 := global_position
+	_keep_above_ground()
+	if world != null and is_instance_valid(world):
+		var min_h := 0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.2
+		if mode == Mode.LIE:
+			min_h = 0.12
+		var p := world.tree_push_out(global_position, 0.3, min_h)
+		if p != global_position:
+			# Out at a brisk but bounded speed: a small step out of the edge
+			# of the leaves is made at once, a deep one over a few frames
+			# rather than as a jump.
+			var step := p - global_position
+			var most := maxf(_step_h * 9.0, 0.12)
+			if step.length() > most:
+				step = step.normalized() * most
+			global_position += step
+			_keep_above_ground()
+	if mode == Mode.DRIVE and solid.is_valid() and solid.call(global_position):
+		var a := _anchor if _anchor != Vector3.INF else cart_xf.origin + Vector3.UP * 1.4
+		var p := global_position
+		for k in range(1, 11):
+			var q := p.lerp(a, k / 10.0)
+			if not solid.call(q):
+				var step := q - p
+				var most := maxf(_step_h * 9.0, 0.12)
+				global_position = p + (step.normalized() * most if step.length() > most else step)
+				break
+		_keep_above_ground()
+	return global_position - p0
 
 
 ## Critically damped spring toward `target` (the usual smooth-damp form).
@@ -385,26 +494,93 @@ func _keep_above_ground() -> void:
 		_pos_vel.y = maxf(_pos_vel.y, 0.0)
 
 
+## Round 77: the lens for the aim view of a ball at p_ball.
+func _aim_lens(p_ball: Vector3, p_putting: bool) -> float:
+	if p_putting:
+		return FOV_PUTT
+	if pin2 == Vector2.INF:
+		return BASE_FOV
+	var d := Vector2(p_ball.x - pin2.x, p_ball.z - pin2.y).length()
+	return lerpf(FOV_APPROACH, BASE_FOV, smoothstep(LENS_NEAR, LENS_FAR, d))
+
+
+## The aim view of a ball at p_ball aimed along p_dir: [camera spot, look
+## point, lens]. Behind the ball and a little to the right, so the golfer
+## (who stands on the left of the line) doesn't block the view. A longer
+## lens stands further back along the line through the ball, so the
+## golfer is framed just the same.
+func _aim_spot(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> Array:
+	var d3 := Vector3(p_dir.x, 0.0, p_dir.y)
+	var r3 := Vector3(-d3.z, 0.0, d3.x)
+	var pos := p_ball - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95
+	var lk := p_ball + d3 * 30.0 + Vector3.UP * 2.5
+	var focus := p_ball + Vector3.UP * 0.4
+	if p_putting:
+		pos = p_ball - d3 * 3.4 + r3 * 0.55 + Vector3.UP * 1.45
+		lk = p_ball + d3 * 5.0
+		focus = p_ball + Vector3.UP * 0.15
+	var lens := _aim_lens(p_ball, p_putting)
+	var t0 := tan(deg_to_rad(BASE_FOV * 0.5))
+	var k := t0 / tan(deg_to_rad(lens * 0.5))
+	var want := focus + (pos - focus) * k
+	lk += want - pos
+	if k > 1.001:
+		# A longer lens also spreads everything out from the middle of the
+		# picture, so turn the view a touch toward the ball: it then sits
+		# where it did on the wide lens (as does the golfer beside it).
+		var lv := lk - want
+		var to_f := (focus - want).normalized()
+		var th := to_f.angle_to(lv.normalized())
+		if th > 0.001:
+			var th2 := atan(tan(th) / k)
+			lk = want + to_f.slerp(lv.normalized(), th2 / th) * lv.length()
+	# Round 12: with the ball beside a tree the spot behind the golfer
+	# could be inside its leaves or trunk, so the view was a wall of
+	# foliage. Come in along the line until it's clear.
+	var anchor := p_ball + Vector3.UP * 1.2
+	var cp := _clear_of_trees(anchor, want, 1.6)
+	if world != null and is_instance_valid(world) and not world.tree_hit(cp).is_empty():
+		# Round 77: a crown right behind the ball (closer than the nearest
+		# the camera may come): swing round the ball to the open side,
+		# away from the golfer first, or failing that rise over it.
+		var off := want - anchor
+		var found := false
+		for a in [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0]:
+			var o2 := off.rotated(Vector3.UP, a)
+			var q := _clear_of_trees(anchor, anchor + o2, 1.6)
+			if world.tree_hit(q).is_empty() and q.distance_to(anchor) > 2.4:
+				# Still look down the line, a little more at the ball the
+				# further round it had to go, so the ball stays in the frame.
+				lk = lk.lerp(p_ball + d3 * 6.0, clampf((absf(a) - 0.5) / 1.5, 0.0, 0.8))
+				cp = q
+				found = true
+				break
+		if not found:
+			for up in [1.5, 3.0, 4.5]:
+				var q := _clear_of_trees(anchor, want + Vector3.UP * up, 1.6)
+				if world.tree_hit(q).is_empty():
+					cp = q
+					break
+	if cp.distance_squared_to(want) > 0.0001:
+		# Brought in closer by a tree: open the lens to match, so the
+		# golfer doesn't fill the screen (never wider than the base lens).
+		var kk := cp.distance_to(focus) / maxf(want.distance_to(focus), 0.01) * k
+		lens = clampf(rad_to_deg(2.0 * atan(t0 / maxf(kk, 0.01))), lens, BASE_FOV)
+	return [cp, lk, lens]
+
+
 func _update_targets(dt: float) -> void:
 	var d3 := Vector3(aim_dir.x, 0.0, aim_dir.y)
 	_anchor = Vector3.INF
+	_lens_target = BASE_FOV
 	match mode:
 		Mode.AIM:
 			follow_speed = 5.0
-			# Behind the ball and a little to the right, so the golfer
-			# (who stands on the left of the line) doesn't block the view.
-			var r3 := Vector3(-d3.z, 0.0, d3.x)
-			if putting:
-				target_pos = ball - d3 * 3.4 + r3 * 0.55 + Vector3.UP * 1.45
-				target_look = ball + d3 * 5.0
-			else:
-				target_pos = ball - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95
-				target_look = ball + d3 * 30.0 + Vector3.UP * 2.5
-			# Round 12: with the ball beside a tree the spot behind the
-			# golfer could be inside its leaves or trunk, so the view was
-			# a wall of foliage. Come in along the line until it's clear.
+			var spot := _aim_spot(ball, aim_dir, putting)
+			target_pos = spot[0]
+			target_look = spot[1]
+			_lens_target = spot[2]
 			_anchor = ball + Vector3.UP * 1.2
-			target_pos = _clear_of_trees(_anchor, target_pos, 1.6)
 		Mode.LANDING:
 			follow_speed = 3.0
 			target_pos = landing - d3 * 22.0 + Vector3.UP * 14.0
@@ -431,6 +607,14 @@ func _update_targets(dt: float) -> void:
 			target_look = ball + chase_dir * (2.0 if putting else 6.0)
 			_anchor = ball + Vector3.UP * 0.5
 			target_pos = _clear_of_trees(_anchor, target_pos, 2.0)
+			if putting:
+				# Round 77: a putt keeps the long lens while it rolls.
+				_lens_target = FOV_PUTT
+			else:
+				# Round 77: zoom in as the ball gets away from the camera,
+				# the way a broadcast camera holds a drive in the frame.
+				var dz := global_position.distance_to(ball)
+				_lens_target = clampf(rad_to_deg(2.0 * atan(13.0 / maxf(dz, 1.0))), FOV_FLIGHT_MIN, BASE_FOV)
 			# Start close behind the golfer, then let the camera catch up.
 			# Round 11: it used to lurch off, ease for a few frames, then
 			# speed up again; now it holds a beat on the strike and eases
@@ -466,6 +650,21 @@ func _update_targets(dt: float) -> void:
 			target_look = o + _drive_dir * 7.0 + Vector3.UP * 0.9
 			_anchor = o + Vector3.UP * 1.4
 			target_pos = _clear_of_trees(_anchor, target_pos, 1.8)
+			# Round 77: nor behind the clubhouse wall.
+			if solid.is_valid():
+				var seg := target_pos - _anchor
+				var steps := int(ceil(seg.length() / 0.5))
+				for i in range(1, steps + 1):
+					if solid.call(_anchor + seg * (float(i) / steps), false):
+						# Up against a wall: stop short of it, but no nearer
+						# than over the back of the cart; still in, crane up.
+						var u := maxf(float(i - 1) / steps - 0.05, 2.6 / maxf(seg.length(), 0.01))
+						target_pos = _anchor + seg * minf(u, 1.0)
+						for k in 8:
+							if not solid.call(target_pos, false):
+								break
+							target_pos.y += 1.0
+						break
 			follow_speed = 5.0
 		Mode.FLYOVER:
 			fly_t += dt

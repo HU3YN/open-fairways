@@ -421,6 +421,10 @@ func load_hole() -> void:
 	world.add_child(life)
 	life.setup(world, quality, sfx)
 	_life = life
+	# Round 77: the camera's lens depends on the distance to the pin, and in
+	# Free roam the cart camera stays out of the clubhouse and parked carts.
+	cam.pin2 = layout.pin
+	cam.solid = life.cam_blocked
 	_crowd_prepped = false
 	strokes = 0
 	var t := layout.tee_pos
