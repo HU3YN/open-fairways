@@ -215,6 +215,9 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 		if f.get("passer", false):
 			continue
 		by_line[f["line"]].append(f)
+	# Round 69: spots already given to the other line's followers (the two
+	# lines run close together behind the tee).
+	var claimed := {}
 	for li in 2:
 		var group: Array = by_line[li]
 		if group.is_empty():
@@ -234,7 +237,7 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 			if u < 2.0 or u > umax - 2.0:
 				continue
 			var p := _line_pos(li, u, d)
-			if p.distance_to(b2) < 5.0 or p.distance_to(g2) < 5.0 or not _spot_ok(p, 0.6) or _crowded(_stand_taken, p, 0.58):
+			if p.distance_to(b2) < 5.0 or p.distance_to(g2) < 5.0 or not _spot_ok(p, 0.6) or _crowded(_stand_taken, p, 0.58) or _crowded(claimed, p, 0.6):
 				continue
 			var close := false
 			for s in slots:
@@ -243,16 +246,26 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 					break
 			if not close:
 				slots.append([u, d])
+				var cell := Vector2i(floori(p.x), floori(p.y))
+				if not claimed.has(cell):
+					claimed[cell] = []
+				claimed[cell].append(p)
 		slots.sort_custom(func(a, b): return a[0] < b[0])
 		group.sort_custom(func(a, b): return a["u"] < b["u"])
 		for i in group.size():
 			var f: Dictionary = group[i]
 			if i >= slots.size():
 				f["target"] = f["u"]
+				# Round 69: no spot left for this one; if someone else was
+				# just sent to where it stands, it moves off somewhere free.
+				if _crowded(claimed, _line_pos(li, f["u"], f["d"]), 0.6):
+					_wander(f)
 				continue
 			var ut: float = slots[i][0]
 			f["target"] = ut
-			f["d"] = slots[i][1]
+			# Round 69: step across to the new distance from the rope while
+			# walking (setting it outright made them jump sideways).
+			f["d_to"] = slots[i][1]
 			# Far away: arrive walking from a little way back along the rope
 			# (the jump happens while the camera is following the ball).
 			# Round 13: pick a starting point the camera can't see, so
@@ -266,8 +279,9 @@ func on_new_shot(ball_pos: Vector3, golfer_pos: Vector3, pin_pos: Vector3) -> vo
 						start = uk
 						break
 				f["u"] = start
+				f["d"] = f["d_to"]
 			f["speed"] = rng.randf_range(1.35, 1.75)
-			f["walking"] = absf(ut - f["u"]) > 0.3
+			f["walking"] = absf(ut - f["u"]) > 0.3 or absf(float(f["d_to"]) - float(f["d"])) > 0.05
 			f["face_to"] = golfer_pos
 			_update_follower(f, 0.0)
 
@@ -667,6 +681,21 @@ func _near_trunk(p: Vector2, r: float) -> bool:
 				if Vector2(tt.x, tt.y).distance_to(p) < tt.z + r:
 					return true
 	return false
+
+
+## p moved out to at least clear from the edge of any trunk it is inside.
+func _round_trunks(p: Vector2, clear: float) -> Vector2:
+	var kx := floori(p.x / 4.0)
+	var kz := floori(p.y / 4.0)
+	for i in range(kx - 1, kx + 2):
+		for j in range(kz - 1, kz + 2):
+			for t in _trunk_cells.get(Vector2i(i, j), []):
+				var tt: Vector3 = t
+				var off := p - Vector2(tt.x, tt.y)
+				var need := tt.z + clear
+				if off.length() < need:
+					p = Vector2(tt.x, tt.y) + (off.normalized() if off.length() > 0.001 else Vector2.RIGHT) * need
+	return p
 
 
 func _blocked(p: Vector2, margin: float) -> bool:
@@ -1248,8 +1277,14 @@ func _build_followers(count: int) -> void:
 		# Round 12: don't start two followers on the same spot by the tee.
 		for _try in 12:
 			var clash := false
+			var here := _line_pos(li, u, d)
 			for o in _followers:
 				if o["line"] == li and absf(float(o["u"]) - u) < 0.7 and absf(float(o["d"]) - d) < 0.55:
+					clash = true
+					break
+				# Round 69: behind the tee the two rope lines run close
+				# together, so check the other line's followers too.
+				if _line_pos(o["line"], o["u"], o["d"]).distance_to(here) < 0.6:
 					clash = true
 					break
 			if not clash:
@@ -1309,17 +1344,20 @@ func _update_follower(f: Dictionary, dt: float) -> void:
 		var du: float = f["target"] - f["u"]
 		var stepu := minf(absf(du), float(f["speed"]) * dt * _move_k)
 		f["u"] = float(f["u"]) + signf(du) * stepu
+		var d_to: float = f.get("d_to", f["d"])
+		f["d"] = move_toward(float(f["d"]), d_to, float(f["speed"]) * 0.6 * dt * _move_k)
 		var dir := _line_dir(li, f["u"]) * signf(du)
 		if dir.length() > 0.1:
 			f["yaw"] = lerp_angle(float(f["yaw"]), atan2(dir.x, dir.y), 1.0 - exp(-dt * 8.0))
 		f["blend"] = minf(float(f["blend"]) + dt * 3.0, _move_k)
-		if absf(du) < 0.05:
+		if absf(du) < 0.05 and absf(float(f["d"]) - d_to) < 0.02:
 			f["walking"] = false
 	else:
 		f["blend"] = maxf(float(f["blend"]) - dt * 2.5, 0.0)
 		var want := _yaw_to(f, f["face_to"])
 		f["yaw"] = lerp_angle(float(f["yaw"]), want, 1.0 - exp(-dt * 3.0)) if dt > 0.0 else want
-	var p := _line_pos(li, f["u"], f["d"])
+	# Spots are checked for trunks, the way between them isn't: step round.
+	var p := _round_trunks(_line_pos(li, f["u"], f["d"]), 0.4)
 	var xf := Transform3D(Basis(Vector3.UP, f["yaw"]).scaled(Vector3.ONE * float(f["scale"])), _ground3(p) + Vector3(0, -0.015, 0))
 	mm.set_instance_transform(f["index"], xf)
 	var c: Color = f["custom"]
@@ -1451,11 +1489,27 @@ func _wander(f: Dictionary) -> void:
 		var p := _line_pos(li, u, d)
 		if p.distance_to(b2) < 6.0 or p.distance_to(g2) < 6.0 or not _spot_ok(p, 0.6):
 			continue
+		# Round 69: not onto someone already standing (or headed) there.
+		if _crowded(_stand_taken, p, 0.58) or _follower_near(p, f, 0.6):
+			continue
 		f["target"] = u
-		f["d"] = d
+		f["d_to"] = d
 		f["speed"] = rng.randf_range(1.2, 1.5) if far else rng.randf_range(0.7, 1.0)
 		f["walking"] = true
 		return
+
+
+## Is another follower standing at p, or on the way to a spot near p?
+func _follower_near(p: Vector2, me: Dictionary, r: float) -> bool:
+	for o in _followers:
+		if is_same(o, me) or o.get("passer", false):
+			continue
+		var li: int = o["line"]
+		if _line_pos(li, o["target"], o.get("d_to", o["d"])).distance_to(p) < r:
+			return true
+		if not o["walking"] and _line_pos(li, o["u"], o["d"]).distance_to(p) < r:
+			return true
+	return false
 
 
 ## The way behind the crowd that people take between holes: for every 3 m
@@ -1575,6 +1629,9 @@ func _update_passer(f: Dictionary, dt: float) -> void:
 	if d >= 0.0:
 		var dir := _line_dir(li, uc) * signf(du)
 		var p := _line_pos(li, uc, d + float(f["lat"])) + dir * (u - uc) * signf(du)
+		# Round 69: the back path is checked every 3 m only, so a trunk
+		# between two checks stood in the way; step round it.
+		p = _round_trunks(p, 0.5)
 		if dir.length() > 0.1 and dt > 0.0:
 			f["yaw"] = lerp_angle(float(f["yaw"]), atan2(dir.x, dir.y), 1.0 - exp(-dt * 6.0))
 		elif dir.length() > 0.1:
