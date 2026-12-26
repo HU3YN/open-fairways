@@ -149,8 +149,8 @@ func _blocked(p: Vector2, y: float) -> String:
 	var r := Vector2(f.y, -f.x)
 	for c in [f * HALF_L + r * HALF_W, f * HALF_L - r * HALF_W, -f * HALF_L + r * HALF_W, -f * HALF_L - r * HALF_W, f * HALF_L]:
 		var q: Vector2 = p + c
-		if not world.terrain.in_grid(q.x, q.y):
-			return "edge"
+		if not world.terrain.in_grid(q.x, q.y) and not _near_path(q, 2.2):
+			return "edge"     # beyond the hole's detailed ground only on a paved way (the clubhouse cart way)
 		var h := world.terrain.height(q.x, q.y)
 		var s := layout.surface_at(q, h)
 		if s == HoleLayout.Surf.WATER and not _near_path(q, 1.7):

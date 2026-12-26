@@ -25,7 +25,7 @@ func _run() -> void:
 	var ways := 0
 	var past := 0
 	var holes := 0
-	for c in 4:
+	for c in ([int(OS.get_environment("PT_C"))] if OS.has_environment("PT_C") else [0, 1, 2, 3]):
 		for h in 18:
 			var lay := HoleLayout.new(c, h)
 			var world := HoleWorld.create(lay, q)
@@ -55,7 +55,7 @@ func _run() -> void:
 					ways += 1
 					print("CLUB WAY c%d h%d %d m" % [c, h + 1, int(f.stats.get("club_way_m", 0))])
 				else:
-					print("CLUB WAY c%d h%d none (the ground in between wasn't clear)" % [c, h + 1])
+					print("CLUB WAY c%d h%d none (%s)" % [c, h + 1, str(f.stats.get("club_way_why", "?"))])
 			world.free()
 	print("PATHS holes %d, carry on past the green %d, clubhouse cart ways %d" % [holes, past, ways])
 	_check(ways >= 4, "at least half of the eight clubhouses have a cart way (%d)" % ways)

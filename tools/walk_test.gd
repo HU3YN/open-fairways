@@ -53,7 +53,9 @@ func _run(main: Node, rides_was: bool) -> void:
 	var late := 0
 	var min_caddie := 1e9
 	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 600000 and game.hole_k < 1:
+	# Play on until there have been at least three walks (a hole can need
+	# just one when the ball goes on the green in two), up to three holes.
+	while Time.get_ticks_msec() - t0 < 900000 and (game.hole_k < 1 or (walks < 3 and game.hole_k < 3)):
 		await process_frame
 		var w := g.walking()
 		if w and not was_walking:

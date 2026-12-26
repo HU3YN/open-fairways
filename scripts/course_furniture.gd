@@ -2036,6 +2036,7 @@ func _build_club_lot() -> void:
 			best = i
 	var c := path_line[best]
 	if b.distance_to(c) > 260.0:
+		stats["club_way_why"] = "far %d m" % roundi(b.distance_to(c))
 		return
 	var way := PackedVector2Array([a, b, b.lerp(c, 0.5), c])
 	for it in 3:
@@ -2050,11 +2051,10 @@ func _build_club_lot() -> void:
 			if dd < need and dd > 0.01:
 				p = tp + (p - tp) / dd * need
 		way[i] = p
-		if not terrain.in_grid(p.x, p.y):
-			return
 		var h := terrain.height(p.x, p.y)
 		var sf := layout.surface_at(p, h)
 		if sf in [HoleLayout.Surf.FAIRWAY, HoleLayout.Surf.GREEN, HoleLayout.Surf.SAND, HoleLayout.Surf.WATER, HoleLayout.Surf.TEE] or terrain.normal(p.x, p.y).y < 0.85:
+			stats["club_way_why"] = "%s ny %.2f at %d/%d" % [HoleLayout.SURF_NAMES[sf], terrain.normal(p.x, p.y).y, i, way.size()]
 			return
 	var wm := MeshInstance3D.new()
 	wm.name = "CartWay"
