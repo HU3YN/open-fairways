@@ -263,7 +263,10 @@ func _ready() -> void:
 		(hud.pause_box.get_child(4) as Button).visible = true
 		(hud.pause_box.get_child(4) as Button).text = "RESTART CHALLENGE"
 	# (Round 81: not in Free roam, which is for one player with nothing scored.)
-	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice and not roam:
+	# (Round 87: nor in a resumed round, which was saved by one player: the
+	# players row on the free play page set to 2 to 4 since then made it a
+	# party round, which wiped the saved scores and stopped saving.)
+	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice and not roam and resume_state.is_empty():
 		party_size = load_players() + 1
 	if match_level >= 0 or party_size > 1:
 		save_progress = false
@@ -279,6 +282,14 @@ func _ready() -> void:
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	tee_level = 0 if autoplay or champ != null else load_tee_level()
 	stableford = not autoplay and champ == null and match_level < 0 and not practice and not roam and party_size <= 1 and load_scoring() == 1
+	# Round 87: a resumed round keeps the tees, wind and scoring it was
+	# started with, whatever the free play page says now (a Stableford round
+	# carried on as stroke play could set a course best with its picked-up
+	# holes; one begun from the forward tees could finish from the back).
+	if champ == null and resume_state.has("tees"):
+		tee_level = clampi(int(resume_state["tees"]), 0, TEE_LEVELS.size() - 1)
+		wind_level = clampi(int(resume_state.get("wind", 1)), 0, WIND_LEVELS.size() - 1)
+		stableford = int(resume_state.get("scoring", 0)) == 1 and party_size <= 1
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -356,6 +367,9 @@ func _save_resume(next_k: int) -> void:
 		d["course"] = course_i
 		d["mode"] = _mode
 		d["light"] = light
+		d["tees"] = tee_level         # round 87: kept for the resumed round
+		d["wind"] = wind_level
+		d["scoring"] = 1 if stableford else 0
 	SavedRound.save(d)
 
 
@@ -372,6 +386,12 @@ func load_hole() -> void:
 	round_stats.drop_hole(hole_k)
 	hud.hide_shot_stats()
 	hud.show_scorecard(false)
+	# Round 87: a restart from the pause menu in the middle of a replay
+	# left the REPLAY badge up over the new hole (the replay's own ending,
+	# which takes it down, no longer runs once the state has moved on).
+	hud.show_replay(false)
+	_rp_t = -1.0
+	_rp_auto = false
 	hud.show_play(false)
 	hud.set_focus(Hud.Focus.INTRO, 0.0, true)
 	hud.toast_t = 0.0
@@ -3370,6 +3390,11 @@ func _on_menu(id: String) -> void:
 			if champ:
 				champ.reset()
 				_update_board()
+			# Round 87: starting over replaces the saved round, as a new round
+			# from the menu does (quitting before the first hole was done
+			# offered to resume the round you had just thrown away).
+			if save_progress:
+				SavedRound.clear("champ" if champ else "play")
 			start_round()
 		"next_round":
 			if champ and waiting_next_round:

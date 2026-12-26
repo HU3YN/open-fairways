@@ -8,6 +8,7 @@ extends RefCounted
 ## Saved after every finished hole (and between championship rounds):
 ##   kind        "play" (free play) or "champ"
 ##   course, mode, light          free play: what the menu chose
+##   tees, wind, scoring          free play (round 87): kept so the resumed round plays the same
 ##   event, length, level, champ  championship: the event and the whole field
 ##   holes, hole_k, scores        the round, and the next hole to play
 ##   stats_shots, stats_holes     the round's shot stats so far
@@ -85,6 +86,13 @@ static func summary(d: Dictionary) -> String:
 			played += 1
 			to_par += int(scores[i]) - int(c["holes"][int(holes[i])]["p"])
 	if d["kind"] == "play":
+		# Round 87: a Stableford round says so, with its points.
+		if int(d.get("scoring", 0)) == 1:
+			var pts := 0
+			for i in holes.size():
+				if scores[i] != null:
+					pts += Game.points_for(int(scores[i]), int(c["holes"][int(holes[i])]["p"]))
+			return "%s  ·  %s  ·  thru %d  ·  Stableford %d point%s" % [c["name"], StartMenu.MODES[int(d["mode"])], played, pts, "" if pts == 1 else "s"]
 		return "%s  ·  %s  ·  thru %d  ·  %s" % [c["name"], StartMenu.MODES[int(d["mode"])], played, Hud.to_par_text(to_par)]
 	var ch: Dictionary = d["champ"]
 	var rd := int(ch.get("round_no", 1))
