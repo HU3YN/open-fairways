@@ -114,17 +114,20 @@ void vertex() {
 	v_shade = COLOR.r;
 
 	float tt = now + seed * 17.0;
+	// Round 79: each person keeps their own tempo, so a group never sways,
+	// glances or claps in time.
+	float ti = tt * (0.72 + 0.56 * hash1(seed * 3.7));
 	float habit = hash1(seed * 11.3);
 	vec4 idle = P_REST;
 	if (habit < 0.2) idle = P_CLASP;
 	else if (habit < 0.3) idle = P_HIPS;
-	idle.x += 2.5 * sin(tt * 0.7);
+	idle.x += 2.5 * sin(ti * 0.7);
 	idle = mix(idle, P_REST, walk);
 	float phase = now * 6.0 + seed * 40.0;
 	float swing = sin(phase) * walk;
 
 	vec4 clap = P_CLAP;
-	clap.w += -11.0 * (0.5 + 0.5 * sin(tt * 4.6 * 6.2832));
+	clap.w += -11.0 * (0.5 + 0.5 * sin(tt * (3.4 + 1.6 * hash1(seed * 2.3)) * 6.2832));
 	float cw = smoothstep(0.0, 0.25, clap_k);
 
 	float sw_weight = 0.0;
@@ -179,7 +182,7 @@ void vertex() {
 	}
 
 	// Glancing around (not while swinging).
-	float ang = (0.35 * sin(tt * 0.23) + 0.2 * sin(tt * 0.071)) * (1.0 - walk) * (1.0 - sw_weight);
+	float ang = (0.35 * sin(ti * 0.23) + 0.2 * sin(ti * 0.071)) * (1.0 - walk) * (1.0 - sw_weight);
 	float body_yaw = clamp(ang * 0.5, -0.5, 0.5);
 	float head_yaw = ang - body_yaw;
 	if (swing_u >= 0.0) {
@@ -189,7 +192,7 @@ void vertex() {
 	}
 	if (part == 1) {
 		vec3 nk = vec3(0.0, NECK_Y, 0.0) + drop;
-		float nod = 0.06 * sin(tt * 0.9) + 0.35 * sw_weight * (1.0 - smoothstep(0.66, 0.8, swing_u));
+		float nod = 0.06 * sin(ti * 0.9) + 0.35 * sw_weight * (1.0 - smoothstep(0.66, 0.8, swing_u));
 		mat3 rh = rot_y(head_yaw) * rot_x(-nod);
 		v = nk + rh * (v - nk);
 		n = rh * n;

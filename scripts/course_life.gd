@@ -2286,7 +2286,8 @@ func _update_walk_group(g: Group) -> void:
 				m.face = g.green - m.p
 			if g.t <= 0.0:
 				for m: Person in g.members:
-					m.clap_t = 0.0
+					# Round 79: not all at once: each joins in a moment apart.
+					m.clap_t = -rng.randf_range(0.0, 0.6)
 				if not g.members.is_empty():
 					var m0: Person = g.members[0]
 					_sfx_event("clap", Vector3(m0.p.x, _gy(m0.p.x, m0.p.y), m0.p.y), -18.0)
@@ -2412,9 +2413,11 @@ func _update_people(dt: float) -> void:
 					pr.swing_t = -1.0
 				else:
 					state = 2.0 + u
-			elif pr.clap_t >= 0.0:
+			elif pr.clap_t > -0.9:
 				pr.clap_t += dt
-				state = 4.0 + clampf(1.0 - pr.clap_t / 3.0, 0.0, 1.0)
+				# Round 79: the hands come up over a quarter second instead of
+				# jumping into the clap.
+				state = 4.0 + clampf(minf(pr.clap_t, 1.0 - pr.clap_t / 3.0), 0.0, 1.0)
 				if pr.clap_t > 3.2:
 					pr.clap_t = -1.0
 					state = 0.0
@@ -2425,7 +2428,9 @@ func _update_people(dt: float) -> void:
 				pr.p += step / dist * mv
 				var want := atan2(step.x, step.y)
 				pr.yaw = lerp_angle(pr.yaw, want, clampf(dt * 6.0, 0.0, 1.0))
-				state = (1.0 if dist > 0.3 else dist / 0.3) * _move_k
+				# Round 79: stride to suit the speed (the shader's full stride
+				# covers 1.45 m/s at size 1), so the feet don't slide.
+				state = (1.0 if dist > 0.3 else dist / 0.3) * _move_k * clampf(pr.speed / (1.45 * pr.size), 0.5, 1.0)
 			else:
 				var want2 := atan2(pr.face.x, pr.face.y)
 				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * 3.0, 0.0, 1.0))
