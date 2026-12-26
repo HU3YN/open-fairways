@@ -2282,6 +2282,8 @@ func _start_replay() -> void:
 	_rp_chase = cam.chase_dir
 	_rp_shot_start = cam.shot_start
 	sfx.set_roll(0.0)
+	hud.clear_toast()       # round 89: no result line left over the replay
+	hud.hide_shot_stats()
 	hud.dip_to(1.0, 0.18)
 	await get_tree().create_timer(0.2).timeout
 	if state != S.REPLAY:

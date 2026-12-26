@@ -22,7 +22,7 @@ var a := 0.0                # card alpha
 var _origin := Vector3.ZERO
 var _air := 0.0
 var _apex_m := 0.0
-var _last := ""
+var _last := -1
 var _sb: StyleBoxFlat
 var _kb: StyleBoxFlat
 const W := 520.0
@@ -54,7 +54,7 @@ func begin(p_tag: String, speed: float, origin: Vector3) -> void:
 	hold_t = -1.0
 	a = 0.0
 	modulate.a = 0.0
-	_last = ""
+	_last = -1
 	visible = false
 
 
@@ -117,14 +117,11 @@ func _process(dt: float) -> void:
 			visible = false
 
 
-func _text() -> String:
-	return "%s|%d|%d|%d|%d|%s|%s" % [tag, speed_mph, height_ft, apex_ft, carry_yds, past_apex, landed]
-
-
 func _redraw_if_changed() -> void:
-	var t := _text()
-	if t != _last:
-		_last = t
+	# One number for everything shown (no string built each frame).
+	var k := ((((height_ft if not (past_apex or landed) else apex_ft) * 4096 + carry_yds) * 2 + int(past_apex)) * 2 + int(landed)) * 512 + speed_mph
+	if k != _last:
+		_last = k
 		queue_redraw()
 
 

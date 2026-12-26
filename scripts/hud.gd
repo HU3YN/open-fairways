@@ -1116,6 +1116,11 @@ func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
 	_toast_anim()
 
 
+## Round 89: the toast fades out now (a replay is starting over it).
+func clear_toast() -> void:
+	toast_t = minf(toast_t, TOAST_OUT)
+
+
 func hint(text: String) -> void:
 	var k := text.find(HINT_SEP)
 	if k < 0:

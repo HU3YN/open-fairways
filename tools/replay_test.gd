@@ -122,11 +122,17 @@ func _run(main: Node) -> void:
 	game._set_state(Game.S.RESULT)
 	game.result_wait = 30.0
 	game._hl_pending = "4 FT FROM 153 YDS"
+	game.hud.toast("Fairway", "Carry 250  ·  Total 277 yds", Hud.TEXT, 6.0)
 	var started := await _wait_state(game, Game.S.REPLAY, 3.0)
 	_check(started, "the highlight starts once the ball has settled")
 	await _wait(1.2)
 	_check(game.hud.replay_badge.visible and game.hud.replay_caption.visible and game.hud.replay_caption.text == "4 FT FROM 153 YDS", "REPLAY tab and caption up")
 	_check(not game.golfer.visible, "the golfer at the ball is hidden during it")
+	var drifts: Array = []
+	for v in game.cam._rp_drift:
+		drifts.append("%.1f" % (v as Vector3).length())
+	_check(game.cam._rp_drift.size() == game.cam._rp_cams.size(), "each replay camera has its slow move (%s m)" % ", ".join(drifts))
+	_check(game.hud.toast_t <= 0.0, "the result line faded before the replay (%.1f s left)" % game.hud.toast_t)
 	await _wait(0.6)
 	_check(ft.visible and ft.shown and ft.tag == "TEE SHOT", "the trace card runs again in the replay")
 	game._press_us = Time.get_ticks_usec()
