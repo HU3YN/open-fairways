@@ -42,6 +42,7 @@ uniform vec2 grid_center;
 uniform float grid_radius = 18.0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
+#include "res://shaders/ground_ao.gdshaderinc"
 
 // Art ground textures (SurfaceArt): fine detail laid over the course
 // colours. Layers: 0 green, 1 fairway, 2 fringe, 3 rough, 4 bunker,
@@ -497,6 +498,9 @@ void fragment() {
 		col = mix(col, vec3(0.02), 1.0 - smoothstep(0.044, 0.047, cd));
 	}
 	col *= cloud_light(wpos);
+	// Round 75: soft contact shade around trunks, props, people and carts
+	// where there is no SSAO (see ground_ao.gdshaderinc).
+	col *= ground_ao(p, dist_cam);
 
 	// Putting read overlay.
 	vec3 emission = vec3(0.0);

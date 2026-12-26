@@ -1140,6 +1140,7 @@ uniform sampler2D art_normal : hint_normal, filter_linear_mipmap_anisotropic, re
 uniform sampler2D art_rough : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float art_repeat = 1.2;   // metres per tile
 varying vec3 wpos;
+#include "res://shaders/ground_ao.gdshaderinc"
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -1175,6 +1176,8 @@ void fragment() {
 	float tyre = smoothstep(0.08, 0.0, abs(abs(x - 0.5) - 0.24));
 	c *= 1.0 - 0.07 * tyre * tyre_amt;
 	c *= mix(0.82, 1.0, smoothstep(0.0, 0.06, x) * smoothstep(1.0, 0.94, x));
+	// Round 75: parked carts and props shade the paving too.
+	c *= ground_ao(wpos.xz, length(wpos - CAMERA_POSITION_WORLD));
 	ALBEDO = c;
 	ROUGHNESS = rough;
 }

@@ -446,6 +446,7 @@ func load_hole() -> void:
 	hud.dip.modulate.a = 0.0
 	hud.dip.visible = false
 	await _warm_up()
+	_bake_ground_ao()
 	hud.hide_loading()
 	hud.show_play(true)
 	if roam:
@@ -455,6 +456,28 @@ func load_hole() -> void:
 			_spawn_cart()
 			_park_cart_by_ball()
 		_start_flyover()
+
+
+## Round 75: soft contact shade where people, carts, props and trunks meet
+## the ground, on the settings without SSAO (see ground_ao.gd). Built after
+## the warm-up, when the furniture (which waits a frame) is in place.
+var ground_ao: GroundAO = null
+
+
+func _bake_ground_ao() -> void:
+	if world == null:
+		return
+	ground_ao = GroundAO.new()
+	ground_ao.name = "GroundAO"
+	ground_ao.process_mode = Node.PROCESS_MODE_ALWAYS
+	world.add_child(ground_ao)
+	ground_ao.bake(self, world, _life, gallery, not (env and env.env and env.env.ssao_enabled))
+
+
+## Repaints the standing gallery's shade after it hides people round the golfer.
+func _ground_ao_crowd() -> void:
+	if ground_ao and is_instance_valid(ground_ao):
+		ground_ao.refresh_crowd()
 
 
 ## Round 11: the laptop renderer (OpenGL) prepares each shader the first time
@@ -3365,6 +3388,7 @@ func _crowd_prep() -> void:
 	var pin3 := _v3(layout.pin)
 	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
 		gallery.call("on_new_shot", ball_pos, spot, pin3)
+		_ground_ao_crowd()
 	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
 		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
 	club = keep_club
@@ -3390,6 +3414,7 @@ func _crowd_new_shot() -> void:
 	var spot := golfer.walk_target.origin if golfer.walking() else golfer.global_position
 	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
 		gallery.call("on_new_shot", ball_pos, spot, pin3)
+		_ground_ao_crowd()
 	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
 		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
 

@@ -13,12 +13,14 @@ uniform float fade_end = 85.0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/wind_gust.gdshaderinc"
+#include "res://shaders/ground_ao.gdshaderinc"
 
 varying vec3 gwpos;
 varying float gust;
 varying float tuft;
 varying float blade_seed;
 varying float plume;
+varying float gao;
 uniform float accent_near = 12.0;
 
 void vertex() {
@@ -30,6 +32,8 @@ void vertex() {
 	float h = UV.y;
 	float d = length(wp - CAMERA_POSITION_WORLD);
 	float keep = 1.0 - smoothstep(fade_start, fade_end, d);
+	// Round 75: blades share the ground's contact shade (read once per vertex).
+	gao = ground_ao_vertex(wp.xz, d);
 	// HoleWorld._grass_clump emits nine unindexed corners per stalk,
 	// with a constant width UV. Spread the lower two triangles into a
 	// small fan up close. The four-segment fescue has upward normals.
@@ -125,6 +129,7 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	c *= 1.0 - 0.16 * abs(2.0 * UV.x - 1.0);
 	c *= cloud_light(gwpos);
+	c *= gao;
 	ALBEDO = c * vec3(0.79, 0.78, 0.94);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.11;
