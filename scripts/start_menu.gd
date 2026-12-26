@@ -383,7 +383,7 @@ func _refresh() -> void:
 			y18 += int(hh["y"])
 		course_info.text = "PAR %d  ·  %s YARDS  ·  18 HOLES" % [p18, _thousands(y18)]
 		detail.visible = true
-		detail.text = "Drive the course in a golf cart. Pull up at the tee to play the hole, drive to your ball between shots, and move on to the next hole whenever you like. Nothing is scored for your records."
+		detail.text = "Drive the course in a golf cart. Pull up at the tee to play the hole, drive to your ball between shots (hold G and the cart drives itself there), and move on whenever you like: M opens the course map to pick any hole, B sounds the horn. Nothing is scored for your records."
 		records_label.visible = false
 		for r in rows:
 			r.queue_redraw()
