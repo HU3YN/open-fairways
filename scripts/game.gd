@@ -260,7 +260,8 @@ func _ready() -> void:
 		(hud.pause_box.get_child(3) as Button).visible = false
 		(hud.pause_box.get_child(4) as Button).visible = true
 		(hud.pause_box.get_child(4) as Button).text = "RESTART CHALLENGE"
-	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice:
+	# (Round 81: not in Free roam, which is for one player with nothing scored.)
+	if party_size <= 1 and not autoplay and champ == null and match_level < 0 and not practice and not roam:
 		party_size = load_players() + 1
 	if match_level >= 0 or party_size > 1:
 		save_progress = false
@@ -275,7 +276,7 @@ func _ready() -> void:
 	hud.set_rides_label(load_rides())
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	tee_level = 0 if autoplay or champ != null else load_tee_level()
-	stableford = not autoplay and champ == null and match_level < 0 and not practice and party_size <= 1 and load_scoring() == 1
+	stableford = not autoplay and champ == null and match_level < 0 and not practice and not roam and party_size <= 1 and load_scoring() == 1
 	hud.meter.zone_scale = SWING_ZONE[swing_level]
 	start_round()
 
@@ -391,6 +392,13 @@ func load_hole() -> void:
 	await get_tree().process_frame
 	_free_crowd()
 	_clear_podium()
+	# Round 81: a cart from the last load (a restart mid-ride, or rides
+	# switched off since) goes with its world: no leftover cart, ride or
+	# motor sound on the new load. Rides and Free roam spawn a fresh one.
+	_riding = false
+	cart = null
+	cart_v = null
+	sfx.cart_stop()
 	if world:
 		world.queue_free()
 		world = null
@@ -2300,6 +2308,10 @@ func _end_replay() -> void:
 		hud.set_focus(Hud.Focus.FULL, 0.0, true)
 		if champ or caddie_tips:
 			_caddy_later()
+		# Round 81: a replay watched while the rival was about to give the
+		# putt no longer loses it.
+		if match_level >= 0 and not match_over and not _conceding and lie == HoleLayout.Surf.GREEN and _dist_to_pin() <= CONCEDE_M:
+			_concede_later()
 	_block_input(0.3)
 	hud.dip_to(0.0, 0.35)
 
@@ -2334,6 +2346,8 @@ func _take_mulligan() -> void:
 	round_stats._cur = {}
 	ball_pos = m["pos"]
 	ball.plugged = bool(m["plugged"])
+	if rides and cart != null and not roam:
+		_park_cart_by_ball()     # round 81: the cart had driven on to the ball taken back
 	_new_shot()
 	lie = m["lie"]
 	lie_mod = m["lie_mod"]
@@ -2615,7 +2629,9 @@ func _concede_wait() -> void:
 	var k := hole_k
 	var s := strokes
 	await get_tree().create_timer(0.7).timeout
-	if state != S.AIM or hole_k != k or strokes != s or paused:
+	while paused:     # round 81: pausing just then no longer loses the putt
+		await get_tree().process_frame
+	if state != S.AIM or hole_k != k or strokes != s:
 		return
 	hud.toast("%s gives you the putt" % rival_name.split(" ")[0], "%d ft  ·  that's good" % maxi(1, roundi(_dist_to_pin() * 3.281)), Hud.TEXT, 2.0)
 	_block_input(1.3)
@@ -3229,6 +3245,11 @@ func _on_menu(id: String) -> void:
 			_set_paused(false)
 			if champ and recorded_k == hole_k:
 				hud.toast("Hole finished", "The field has played it too. Carry on to the next hole.", Hud.DIM, 2.6)
+				return
+			# Round 81: in match play a hole once decided stays decided
+			# (playing it again counted it twice in the match).
+			if match_level >= 0 and hole_k < rival_scores.size() and rival_scores[hole_k] != null:
+				hud.toast("Hole finished", "%s has played it too. Carry on to the next hole." % rival_name.split(" ")[0], Hud.DIM, 2.6)
 				return
 			scores[hole_k] = null
 			load_hole()
