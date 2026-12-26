@@ -78,6 +78,7 @@ var ankle_h := 0.095
 var finger_curl := {}               # bone index -> curl angle (rad)
 var _ball_off_r := Vector3.ZERO     # trail ankle -> ball of the foot, in the rest pose
 var _toe_r := {}                    # trail foot toe bones (first joint of each toe)
+var _toe_l := {}                    # lead foot toe bones (round 71: kept flat while walking)
 
 # Club.
 var club_root: Node3D
@@ -194,6 +195,8 @@ func _ready() -> void:
 	for f in range(1, 6):
 		if bi.has("toe%d-1.R" % f):
 			_toe_r[bi["toe%d-1.R" % f]] = true
+		if bi.has("toe%d-1.L" % f):
+			_toe_l[bi["toe%d-1.L" % f]] = true
 	# Fingers wrap around the grip; thumbs bend less.
 	for side in ["L", "R"]:
 		for f in range(1, 6):
@@ -548,7 +551,12 @@ func _tick(dt: float) -> void:
 	_update_idle(dt)
 	_look_dt = dt
 	_pose_dt = dt
+	if phase == Phase.WALK:
+		_walk_step(dt)
 	match phase:
+		Phase.WALK:
+			alpha = 0.0
+			beta = 0.0
 		Phase.ADDRESS:
 			# Only the waggle moves the club at address.
 			alpha = _wag_a * idle_w
@@ -775,7 +783,7 @@ func _update_body() -> void:
 	b_hold = 1.0
 	b_look_target = 0.0
 	match phase:
-		Phase.ADDRESS:
+		Phase.ADDRESS, Phase.WALK:
 			_address_body()
 		Phase.BACKSWING:
 			_address_body()
@@ -1001,6 +1009,9 @@ func _apply_pose() -> void:
 	# see a centimetre, so the fix fades out as the arms swing up.
 	_reach_fix_w = (1.0 - _relax_k()) * (1.0 - smoothstep(0.2, 0.7, absf(alpha)))
 	_posture()
+	var wk := _walk_on()
+	if wk:
+		_walk_trunk()
 
 	# Relax after the finish: the hands come down in front of the belt and
 	# the club hangs down toward the ground, held loosely. The hands travel
@@ -1031,6 +1042,8 @@ func _apply_pose() -> void:
 	var ankle0 := Vector3(-stance, ankle_h, -0.02)
 	var ball_pt := ankle0 + Basis(Vector3.UP, _trail_yaw(0.0)) * _ball_off_r
 	_foot_r = ball_pt - _trail_foot_basis() * _ball_off_r
+	if wk:
+		_walk_feet_local()
 
 	# Where the eyes look: at the ball until after impact, then down the
 	# target line. At address, a glance turns the head to look along the
@@ -1048,6 +1061,8 @@ func _apply_pose() -> void:
 		flight = glance_dir.normalized()
 	var want := to_ball.slerp(glance_dir.normalized(), _glance)
 	want = want.lerp(flight, b_look_target).normalized()
+	if wk:
+		want = want.slerp(_wk_look, _wk_w).normalized()
 	# Round 13: a real neck only turns so far from the chest. Keep the chin
 	# up (the eyes do the rest) and never let the head whip round.
 	# Work in the chest's frame: the chin tucks at most HEAD_MAX below the
@@ -1079,6 +1094,8 @@ func _apply_pose() -> void:
 		_wrist_l_target = _wl_s
 	else:
 		_wl_s = _wrist_l_target
+	if wk:
+		_wrist_l_target = _wrist_l_target.lerp(_wk_wl, _wk_w)
 
 	_solve()
 	_pose_dt = 0.0
@@ -1425,6 +1442,8 @@ func _solve() -> void:
 	var trail_elbow := Vector3.ZERO
 	var knee_l := Vector3.ZERO
 	var knee_r := Vector3.ZERO
+	var wk := _walk_on()
+	var ww := _wk_w if wk else 0.0
 	for i in n:
 		var p := parent_of[i]
 		var carried: Transform3D = rest_local[i] if p < 0 else G[p] * rest_local[i]
@@ -1438,6 +1457,10 @@ func _solve() -> void:
 			out = Transform3D(Basis(q) * rest_global[i].basis, carried.origin)
 		elif finger_curl.has(i):
 			out = G[p] * Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), finger_curl[i]), rest_local[i].origin)
+		elif wk and (_toe_r.has(i) or _toe_l.has(i)):
+			# Round 71: walking, both feet roll over flat toes.
+			var fy: float = _wk_fyaw[1 if _toe_r.has(i) else 0]
+			out = Transform3D(Basis(Vector3.UP, fy) * rest_global[i].basis, carried.origin)
 		elif _toe_r.has(i):
 			# The toes stay flat on the ground while the heel is up, so the
 			# shoe bends at the ball of the foot.
@@ -1464,12 +1487,16 @@ func _solve() -> void:
 				"wrist.L":
 					_fore_l = G[p].basis.y.normalized()
 					var hd_l := _hand_dir(_fore_l, _cdir)
-					out = _aim_dir(carried, hd_l, HAND_TWIST_L)
+					if ww > 0.0:
+						hd_l = hd_l.slerp(_fore_l, ww).normalized()
+					out = _aim_dir(carried, hd_l, lerpf(HAND_TWIST_L, WK_TWIST_L, ww))
 					# The club hangs from where the lead hand really is (if the
 					# arm could not quite reach, the club follows the hand).
 					grip_point = out.origin + hd_l * 0.07
 					club_dir = _cdir
 					_wrist_r_target = grip_point + _cdir * 0.055 - _hand_dir(_fore_r, _cdir) * 0.07
+					if ww > 0.0:
+						_wrist_r_target = _wrist_r_target.lerp(_wk_wr, ww)
 				"upperarm01.R":
 					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm,
 						Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35))
@@ -1481,10 +1508,18 @@ func _solve() -> void:
 					out = _aim(carried, _wrist_r_target)
 				"wrist.R":
 					_fore_r = G[p].basis.y.normalized()
-					out = _aim_dir(carried, _hand_dir(_fore_r, _cdir), HAND_TWIST_R)
+					if ww > 0.0:
+						# Round 71: walking, this hand carries the club.
+						var cd := _cdir.slerp(_wk_cdir, ww).normalized()
+						var hd_r := _hand_dir(_fore_r, cd)
+						out = _aim_dir(carried, hd_r, lerpf(HAND_TWIST_R, WK_TWIST_R, ww))
+						grip_point = grip_point.lerp(out.origin + hd_r * 0.075 + cd * 0.02, ww)
+						club_dir = cd
+					else:
+						out = _aim_dir(carried, _hand_dir(_fore_r, _cdir), HAND_TWIST_R)
 				"upperleg01.L":
 					# The lead knee kicks in toward the ball in the backswing.
-					knee_l = _ik(carried.origin, _foot_l, len_thigh, len_shin, Vector3(0.25 - 0.75 * b_knee_in, 0.0, 1.0))
+					knee_l = _ik(carried.origin, _foot_l, len_thigh, len_shin, Vector3(0.25 - 0.75 * b_knee_in, 0.0, 1.0).lerp(Vector3(0.06, 0.0, 1.0), ww))
 					out = _aim(carried, knee_l)
 				"upperleg02.L":
 					out = _aim(carried, knee_l)
@@ -1492,18 +1527,24 @@ func _solve() -> void:
 					out = _aim(carried, _foot_l)
 				"upperleg01.R":
 					# In the finish the trail knee points at the lead knee.
-					knee_r = _ik(carried.origin, _foot_r, len_thigh, len_shin, Vector3(-0.25 + _heel_k() * 0.9, 0.0, 1.0))
+					knee_r = _ik(carried.origin, _foot_r, len_thigh, len_shin, Vector3(-0.25 + _heel_k() * 0.9, 0.0, 1.0).lerp(Vector3(-0.06, 0.0, 1.0), ww))
 					out = _aim(carried, knee_r)
 				"upperleg02.R":
 					out = _aim(carried, knee_r)
 				"lowerleg01.R", "lowerleg02.R":
 					out = _aim(carried, _foot_r)
 				"foot.L":
-					out = Transform3D(Basis(Vector3.UP, 0.32) * rest_global[i].basis, carried.origin)
+					if wk:
+						out = Transform3D(_wk_foot_basis(0) * rest_global[i].basis, carried.origin)
+					else:
+						out = Transform3D(Basis(Vector3.UP, 0.32) * rest_global[i].basis, carried.origin)
 				"foot.R":
 					# Heel up, toe down: the foot rolls forward onto the ball of the
 					# foot and the toe turns to point toward the target.
-					out = Transform3D(_trail_foot_basis() * rest_global[i].basis, carried.origin)
+					if wk:
+						out = Transform3D(_wk_foot_basis(1) * rest_global[i].basis, carried.origin)
+					else:
+						out = Transform3D(_trail_foot_basis() * rest_global[i].basis, carried.origin)
 		G[i] = out
 		var local := out if p < 0 else G[p].affine_inverse() * out
 		sk.set_bone_pose_position(i, local.origin)
@@ -1617,3 +1658,327 @@ func _basis_along(v: Vector3, length: float) -> Basis:
 ## Where the club head is in world space (used for the swoosh trail).
 func club_head_global() -> Vector3:
 	return club_head.global_position
+
+
+# ---------------------------------------------------------------------------
+# Round 71: walking up to the ball. Between shots the golfer walks the last
+# few metres to his ball (from the cart, or from behind along the line he
+# came), then turns and settles into the same address stance as before.
+# The feet are planted on the ground in world space and step from one plant
+# to the next, so nothing slides; the gait is driven by distance walked, so
+# a quicker or slower walk only changes the cadence. The stance numbers are
+# blended in during the last 0.7 s and end exactly at address().
+# ---------------------------------------------------------------------------
+
+const WK_SPEED := 1.3        # m/s
+const WK_STRIDE := 0.6       # metres per step
+const WK_STANCE := 0.6       # part of each foot's cycle spent on the ground
+const WK_SETTLE := 0.7       # seconds to turn and settle into the stance
+const WK_EASE := 0.6         # slows down over the last this many metres
+const WK_TWIST_L := 0.0
+const WK_TWIST_R := 0.9
+const WK_LIFT := 0.055       # how high a swinging foot is lifted
+
+var walk_ball := Vector3.INF          # the ball he is walking to
+var walk_target := Transform3D()      # the address stance he ends in
+var walked := 0.0                     # metres walked in the current or last walk (tests)
+var _wk_start := Vector2.ZERO
+var _wk_dir := Vector2(0, 1)
+var _wk_len := 0.0
+var _wk_s := 0.0
+var _wk_scale := 1.0
+var _wk_settle := -1.0                # seconds into the settle, -1 while walking
+var _wk_w := 0.0                      # 1 = walking pose, 0 = stance
+var _wk_amp := 1.0                    # gait swing of hips, chest and arms
+var _wk_ps := 0.0                     # steps taken (heel strikes at whole numbers)
+var _wk_height: Callable
+var _wk_from := Transform3D()
+var _wk_fpos := [Vector3.ZERO, Vector3.ZERO]   # ankles, world
+var _wk_fyw := [0.0, 0.0]                      # feet yaw, world
+var _wk_fpitch := [0.0, 0.0]                   # + heel up, - toe up
+var _wk_fyaw := [0.0, 0.0]                     # feet yaw in the golfer's frame
+var _wk_s0 := []                               # feet when the settle began
+var _wk_fl := Vector3.ZERO
+var _wk_fr := Vector3.ZERO
+var _wk_look := Vector3(0, -0.3, 1)
+var _wk_wl := Vector3.ZERO
+var _wk_wr := Vector3.ZERO
+var _wk_cdir := Vector3.DOWN
+
+
+func walking() -> bool:
+	return phase == Phase.WALK
+
+
+func _walk_on() -> bool:
+	return phase == Phase.WALK and not _calibrating
+
+
+## Seconds a walk of `dist` metres plus the settle takes at the usual pace.
+static func walk_secs(dist: float) -> float:
+	return _wk_walk_time(dist) + WK_SETTLE
+
+
+## The longest walk that fits in `sec` seconds (0 if none does).
+static func walk_dist_for(sec: float) -> float:
+	var t := sec - WK_SETTLE - _wk_walk_time(WK_EASE)
+	if t < 0.0:
+		return 0.0
+	return WK_EASE + t * WK_SPEED
+
+
+static func _wk_walk_time(rem: float) -> float:
+	var v := WK_SPEED
+	if rem <= 0.0:
+		return 0.0
+	var ease := WK_EASE / (0.55 * v)
+	if rem >= WK_EASE:
+		return (rem - WK_EASE) / v + ease * log(1.0 / 0.45)
+	return ease * log((0.45 + 0.55 * rem / WK_EASE) / 0.45)
+
+
+## Starts a walk from `start` (world; its height is ignored) to the address
+## stance `stance`. `height` gives the ground height for (x, z).
+func walk_to(stance: Transform3D, start: Vector3, ball: Vector3, height: Callable) -> void:
+	walk_target = stance
+	walk_ball = ball
+	_wk_height = height
+	_wk_start = Vector2(start.x, start.z)
+	var st2 := Vector2(stance.origin.x, stance.origin.z)
+	_wk_dir = (st2 - _wk_start).normalized()
+	_wk_len = maxf(0.0, (st2 - _wk_start).length() - 0.3)
+	_wk_s = 0.0
+	_wk_scale = 1.0
+	_wk_settle = -1.0
+	_wk_w = 1.0
+	_wk_amp = 1.0
+	walked = 0.0
+	address()
+	phase = Phase.WALK
+	visible = true
+	_walk_place()
+	fade_in(0.4, 0.0)
+	_apply_pose()
+
+
+## The stance moved a little (the aim turned or the club changed) while he
+## walks: end there instead.
+func walk_retarget(stance: Transform3D) -> void:
+	walk_target = stance
+	if _wk_settle < 0.0:
+		var st2 := Vector2(stance.origin.x, stance.origin.z)
+		_wk_len = maxf(_wk_s, (st2 - _wk_start).dot(_wk_dir) - 0.3)
+
+
+## Jumps to the end: standing at address in the stance.
+func finish_walk() -> void:
+	if phase != Phase.WALK:
+		return
+	address()
+	_wk_w = 0.0
+	_wk_settle = -1.0
+	global_transform = walk_target
+	_fade_rate = 0.0
+	set_fade(1.0)
+	_apply_pose()
+
+
+## Makes the rest of the walk take about `sec` seconds (within a brisk or a
+## slow walk), so he is in his stance as the camera arrives.
+func walk_deadline(sec: float) -> void:
+	if phase != Phase.WALK:
+		return
+	_wk_scale = clampf(_wk_left_nominal() / maxf(sec, 0.05), 0.75, 1.6)
+
+
+func walk_time_left() -> float:
+	if phase != Phase.WALK:
+		return 0.0
+	return _wk_left_nominal() / _wk_scale
+
+
+func _wk_left_nominal() -> float:
+	if _wk_settle < 0.0:
+		return _wk_walk_time(_wk_len - _wk_s) + WK_SETTLE
+	return maxf(WK_SETTLE - _wk_settle, 0.0)
+
+
+func _wk_h(q: Vector2) -> float:
+	if _wk_height.is_valid():
+		return float(_wk_height.call(q.x, q.y))
+	return walk_target.origin.y
+
+
+func _wk_side(j: int) -> float:
+	return 1.0 if j == 0 else -1.0
+
+
+## Where a planted foot's ankle is for a pitch about the heel (pitch < 0)
+## or the ball of the foot (pitch > 0). `plant` is the ground under the
+## ankle with the foot flat.
+func _wk_ankle(plant: Vector3, yaw: float, pitch: float, j: int) -> Vector3:
+	var flat := plant + Vector3.UP * ankle_h
+	if absf(pitch) < 1e-5:
+		return flat
+	var off := Vector3(0.0, -ankle_h, -0.07)
+	if pitch > 0.0:
+		off = Vector3(_ball_off_r.x * -_wk_side(j), -ankle_h, _ball_off_r.z)
+	var yb := Basis(Vector3.UP, yaw)
+	return flat + yb * off - yb * Basis(Vector3(1, 0, 0), pitch) * off
+
+
+## Plant k of foot j: the ground point at the middle of its time on the ground.
+func _wk_plant(k: int, j: int) -> Vector3:
+	var o := 0.0 if j == 0 else 0.5
+	var sk := (k + WK_STANCE * 0.5 - o) * 2.0 * WK_STRIDE
+	var left := Vector2(_wk_dir.y, -_wk_dir.x)
+	var q := _wk_start + _wk_dir * sk + left * _wk_side(j) * 0.095
+	return Vector3(q.x, _wk_h(q), q.y)
+
+
+func _wk_heading() -> float:
+	return atan2(_wk_dir.x, _wk_dir.y)
+
+
+func _walk_place() -> void:
+	var q := _wk_start + _wk_dir * _wk_s
+	var p := Vector3(q.x, _wk_h(q), q.y)
+	global_transform = Transform3D(Basis(Vector3.UP, _wk_heading()), p)
+	_wk_ps = _wk_s / WK_STRIDE
+	_walk_feet_gait()
+
+
+## Both feet from the distance walked: each is planted, then swings to its
+## next plant one stride further on.
+func _walk_feet_gait() -> void:
+	var yaw := _wk_heading()
+	for j in 2:
+		var o := 0.0 if j == 0 else 0.5
+		var c := _wk_s / (2.0 * WK_STRIDE) + o
+		var k := floori(c)
+		var f := c - k
+		var fy := yaw + _wk_side(j) * 0.1
+		_wk_fyw[j] = fy
+		if f < WK_STANCE:
+			var pitch := -0.22 * (1.0 - smoothstep(0.0, 0.08, f)) + 0.5 * smoothstep(WK_STANCE - 0.2, WK_STANCE, f)
+			_wk_fpitch[j] = pitch
+			_wk_fpos[j] = _wk_ankle(_wk_plant(k, j), fy, pitch, j)
+		else:
+			var u := (f - WK_STANCE) / (1.0 - WK_STANCE)
+			var a0 := _wk_ankle(_wk_plant(k, j), fy, 0.5, j)
+			var a1 := _wk_ankle(_wk_plant(k + 1, j), fy, -0.22, j)
+			_wk_fpos[j] = a0.lerp(a1, smoothstep(0.0, 1.0, u)) + Vector3.UP * WK_LIFT * sin(PI * u)
+			_wk_fpitch[j] = 0.5 * (1.0 - smoothstep(0.0, 0.45, u)) - 0.22 * smoothstep(0.55, 1.0, u)
+
+
+## Where each foot ends in the stance (world ankle and yaw).
+func _wk_stance_feet() -> Array:
+	var st := 0.17 if is_putter else 0.23
+	var ty := atan2(walk_target.basis.z.x, walk_target.basis.z.z)
+	return [[walk_target * Vector3(st, ankle_h, -0.02), ty + 0.32],
+		[walk_target * Vector3(-st, ankle_h, -0.02), ty + _trail_yaw(0.0)]]
+
+
+func _walk_step(dt: float) -> void:
+	if _wk_settle < 0.0:
+		var left := _wk_len - _wk_s
+		var v := WK_SPEED * _wk_scale * lerpf(0.45, 1.0, clampf(left / WK_EASE, 0.0, 1.0))
+		_wk_s = minf(_wk_s + v * dt, _wk_len)
+		walked = _wk_s
+		_walk_place()
+		_wk_w = 1.0
+		_wk_amp = 1.0
+		if _wk_s >= _wk_len - 1e-5:
+			_wk_settle = 0.0
+			_wk_from = global_transform
+			_wk_s0 = [[_wk_fpos[0], _wk_fyw[0], _wk_fpitch[0]], [_wk_fpos[1], _wk_fyw[1], _wk_fpitch[1]]]
+		return
+	_wk_settle += dt * _wk_scale
+	var u := clampf(_wk_settle / WK_SETTLE, 0.0, 1.0)
+	if u >= 1.0:
+		finish_walk()
+		return
+	var ty := atan2(walk_target.basis.z.x, walk_target.basis.z.z)
+	var fy := atan2(_wk_from.basis.z.x, _wk_from.basis.z.z)
+	var p := _wk_from.origin.lerp(walk_target.origin, smoothstep(0.0, 1.0, u))
+	global_transform = Transform3D(Basis(Vector3.UP, lerp_angle(fy, ty, smoothstep(0.05, 0.85, u))), p)
+	_wk_w = 1.0 - smoothstep(0.15, 1.0, u)
+	_wk_amp = 1.0 - smoothstep(0.0, 0.5, u)
+	# Step into the stance: the foot further from its spot goes first.
+	var tgt := _wk_stance_feet()
+	var d0: float = (_wk_s0[0][0] as Vector3).distance_to(tgt[0][0])
+	var d1: float = (_wk_s0[1][0] as Vector3).distance_to(tgt[1][0])
+	var first := 0 if d0 >= d1 else 1
+	for j in 2:
+		var win := Vector2(0.0, 0.55) if j == first else Vector2(0.35, 0.92)
+		var e := smoothstep(win.x, win.y, u)
+		var a: Vector3 = _wk_s0[j][0]
+		var b: Vector3 = tgt[j][0]
+		var lift := clampf(a.distance_to(b) * 0.35, 0.0, WK_LIFT)
+		_wk_fpos[j] = a.lerp(b, e) + Vector3.UP * lift * sin(PI * e)
+		_wk_fyw[j] = lerp_angle(float(_wk_s0[j][1]), float(tgt[j][1]), e)
+		_wk_fpitch[j] = lerpf(float(_wk_s0[j][2]), 0.0, smoothstep(0.0, 0.6, e))
+
+
+func _wk_foot_basis(j: int) -> Basis:
+	return Basis(Vector3.UP, _wk_fyaw[j]) * Basis(Vector3(1, 0, 0), _wk_fpitch[j])
+
+
+## The walking trunk, arms, club and eyes in the golfer's frame, then the
+## stance numbers blended toward them by _wk_w.
+func _walk_trunk() -> void:
+	var xf := global_transform if is_inside_tree() else transform
+	var inv := xf.affine_inverse()
+	var gy := atan2(xf.basis.z.x, xf.basis.z.z)
+	_wk_fl = inv * (_wk_fpos[0] as Vector3)
+	_wk_fr = inv * (_wk_fpos[1] as Vector3)
+	_wk_fyaw[0] = wrapf(float(_wk_fyw[0]) - gy, -PI, PI)
+	_wk_fyaw[1] = wrapf(float(_wk_fyw[1]) - gy, -PI, PI)
+	var x_hat := Vector3(1, 0, 0)
+	var lf := cos(PI * _wk_ps) * _wk_amp           # +1 lead foot ahead, -1 trail foot ahead
+	var pel := Basis(x_hat, 0.06) * Basis(Vector3.UP, -0.07 * lf)
+	var ch := Basis(x_hat, 0.085) * Basis(Vector3.UP, 0.06 * lf)
+	var ppos := rest_global[0].origin + Vector3(0.014 * sin(PI * _wk_ps) * _wk_amp, -0.04 - 0.014 * cos(TAU * _wk_ps) * _wk_amp, 0.0)
+	# Keep both feet in reach (a slope, a long step): drop the hips if not.
+	var drop := 0.0
+	var root0 := rest_global[0].origin
+	var reach := len_thigh + len_shin - 0.008
+	for hf in [[_rest_pos("upperleg01.L"), _wk_fl], [_rest_pos("upperleg01.R"), _wk_fr]]:
+		var hip: Vector3 = ppos + pel * ((hf[0] as Vector3) - root0)
+		var dv: Vector3 = hip - (hf[1] as Vector3)
+		var horiz := Vector2(dv.x, dv.z).length()
+		if horiz < reach:
+			var need := dv.y - sqrt(reach * reach - horiz * horiz)
+			drop = maxf(drop, need)
+	ppos.y -= drop
+	# Shoulders for the walking trunk.
+	var keep := [_r_pelvis, _r_chest, _pelvis_pos]
+	_r_pelvis = pel
+	_r_chest = ch
+	_pelvis_pos = ppos
+	var sh_l := _trunk_point(bi["upperarm01.L"])
+	var sh_r := _trunk_point(bi["upperarm01.R"])
+	var w := _wk_w
+	_r_pelvis = Basis((keep[0] as Basis).get_rotation_quaternion().slerp(pel.get_rotation_quaternion(), w))
+	_r_chest = Basis((keep[1] as Basis).get_rotation_quaternion().slerp(ch.get_rotation_quaternion(), w))
+	_pelvis_pos = (keep[2] as Vector3).lerp(ppos, w)
+	# Arms swing opposite to the legs; the trail hand carries the club, so
+	# it swings less.
+	var arm := (len_upper_arm + len_forearm) * 0.93
+	var tl := -0.3 * lf
+	var tr := 0.16 * lf
+	_wk_wl = sh_l + Vector3(0.11, -cos(tl), sin(tl)).normalized() * arm
+	_wk_wr = sh_r + Vector3(-0.09, -cos(tr), sin(tr) + 0.12).normalized() * arm
+	# The club points ahead and down, its head kept well off the ground.
+	var hand_y := _wk_wr.y - 0.08
+	var cphi := clampf((hand_y - 0.34) / club_len, 0.15, 0.95)
+	_wk_cdir = Vector3(-0.12, -cphi, sqrt(maxf(1.0 - cphi * cphi, 0.0))).normalized()
+	# Eyes on the ball (or ahead, until it is in front).
+	var bl := inv * walk_ball if walk_ball != Vector3.INF else Vector3(0, 0, 6)
+	var head := Vector3(0.0, 1.62, 0.06)
+	_wk_look = (bl - head).normalized()
+
+
+func _walk_feet_local() -> void:
+	_foot_l = _wk_fl
+	_foot_r = _wk_fr

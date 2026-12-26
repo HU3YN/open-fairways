@@ -628,7 +628,20 @@ var _stance_wet := false
 
 func _place_golfer() -> void:
 	golfer.set_club(club)
+	var xf := _stance_xf()
+	# Round 71: walking up to this ball: end in the new stance instead.
+	if golfer.walking():
+		if golfer.walk_ball.distance_to(ball_pos) < 0.05:
+			golfer.walk_retarget(xf)
+			return
+		golfer.finish_walk()
 	golfer.address()
+	golfer.global_transform = xf
+	golfer.visible = true
+
+
+## The address stance for the ball, aim and club (sets _stance_wet).
+func _stance_xf() -> Transform3D:
 	var target3 := Vector3(aim_dir.x, 0, aim_dir.y)
 	var r := HoleLayout.right_of(aim_dir)
 	var facing := Vector3(r.x, 0, r.y)
@@ -644,8 +657,7 @@ func _place_golfer() -> void:
 	p.y = lerpf(p.y, ball_pos.y - BallPhysics.RADIUS, 0.5)
 	if _stance_wet:
 		p.y = clampf(p.y, wl - STANCE_WET_DEPTH, wl - 0.03)   # in the water, never on top of it
-	golfer.global_transform = Transform3D(Basis(target3, Vector3.UP, facing), p)
-	golfer.visible = true
+	return Transform3D(Basis(target3, Vector3.UP, facing), p)
 
 
 func _update_club_hud() -> void:
@@ -875,8 +887,11 @@ func _aim_update(dt: float) -> void:
 	if preview_dirty and preview_t <= 0.0:
 		_update_preview()
 	if not help_open and not scorecard_open and _take_press() >= 0:
-		_start_backswing()
-	if autoplay and not hold_aim and not _conceding and not cam.gliding() and state_t > (2.0 if human_pace else 0.6):
+		if golfer.walking():
+			golfer.finish_walk()   # round 71: never swing before he is in his stance
+		else:
+			_start_backswing()
+	if autoplay and not hold_aim and not _conceding and not cam.gliding() and not golfer.walking() and state_t > (2.0 if human_pace else 0.6):
 		_auto_shot()
 
 
@@ -1405,6 +1420,7 @@ func _on_paving(p: Vector3) -> bool:
 
 
 func _on_ball_stopped() -> void:
+	_walked_to = Vector3.INF
 	_track_shot()
 	if not _rec.is_empty():
 		_rec["holed"] = ball.state == BallPhysics.State.HOLED
@@ -1507,6 +1523,7 @@ func _on_ball_stopped() -> void:
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
 	if autoplay and not human_pace:
 		result_wait = 0.4
+	_walk_early()
 
 
 ## Round 32: the swing setting (start menu, saved). Easy widens the sweet
@@ -2117,6 +2134,7 @@ func _replay_ready() -> bool:
 
 
 func _start_replay() -> void:
+	golfer.finish_walk()
 	_rp_back = state
 	_rp_t = -1.0
 	_set_state(S.REPLAY)
@@ -2528,14 +2546,26 @@ func _after_result() -> void:
 	if _dipping:
 		# A drop or re-tee far away: the screen is dark, so cut and fade in.
 		_dipping = false
+		golfer.finish_walk()
 		cam.snap()
 		hud.dip_to(0.0, DIP_IN)
 	else:
 		# Round 13: ease round to the spot behind the golfer on one steady
 		# side, while he fades in at the ball, instead of a dip and a cut.
 		var dur := cam.glide_to_aim()
-		golfer.fade_in(dur * 0.45, dur * 0.1)
-		_block_input(maxf(0.2, dur - 0.25))
+		var blk := maxf(0.2, dur - 0.25)
+		# Round 71: he walks up to the ball and settles in as the camera
+		# arrives (the walk may have begun as the ball stopped).
+		if golfer.walking():
+			golfer.walk_deadline(dur - 0.3)
+			blk = maxf(blk, golfer.walk_time_left() + 0.05)
+		elif _walked_to.distance_to(ball_pos) < 0.05:
+			pass   # he already walked up (and Space skipped the rest)
+		elif _start_walk(dur - 0.3):
+			blk = maxf(blk, golfer.walk_time_left() + 0.05)
+		else:
+			golfer.fade_in(dur * 0.45, dur * 0.1)
+		_block_input(blk)
 	if match_level >= 0 and not match_over and lie == HoleLayout.Surf.GREEN and _dist_to_pin() <= CONCEDE_M:
 		_concede_later()
 
@@ -3017,7 +3047,13 @@ func _input(event: InputEvent) -> void:
 	if not event.is_action_pressed("swing"):
 		return
 	var now := Time.get_ticks_usec()
-	if paused or help_open or scorecard_open or now < _input_block_us:
+	if paused or help_open or scorecard_open:
+		return
+	# Round 71: Space while he walks up skips to his stance.
+	if golfer and golfer.walking() and (state == S.RESULT or state == S.AIM):
+		golfer.finish_walk()
+		return
+	if now < _input_block_us:
 		return
 	if event is InputEventMouseButton:
 		# Clicks on a button (menus, results) are not swings.
@@ -3351,10 +3387,11 @@ func _update_people_still() -> void:
 
 func _crowd_new_shot() -> void:
 	var pin3 := _v3(layout.pin)
+	var spot := golfer.walk_target.origin if golfer.walking() else golfer.global_position
 	if gallery and is_instance_valid(gallery) and gallery.has_method("on_new_shot"):
-		gallery.call("on_new_shot", ball_pos, golfer.global_position, pin3)
+		gallery.call("on_new_shot", ball_pos, spot, pin3)
 	if caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("stand_by"):
-		caddy3d.call("stand_by", golfer.global_position, Vector3(aim_dir.x, 0.0, aim_dir.y))
+		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
 
 
 func _react(kind: String) -> void:
@@ -4303,6 +4340,7 @@ func _spawn_cart() -> void:
 
 
 func _enter_drive() -> void:
+	golfer.finish_walk()
 	_set_state(S.DRIVE)
 	_crowd_quiet(false)
 	if golfer.visible:
@@ -4694,3 +4732,172 @@ func _ride_check(press: bool) -> void:
 		hud.dip.visible = true
 		hud.dip.modulate.a = 1.0
 	_after_result()
+
+
+# ---------------------------------------------------------------------------
+# Round 71: the golfer walks up to his ball. Between shots he walks the last
+# few metres (from the cart if there is one nearby, otherwise from behind
+# along the line he came) and settles into his stance as the camera glides
+# in behind him, instead of fading in at the ball. The walk starts as the
+# ball stops, so it fits the time the result and the glide already take:
+# nothing waits longer than before. No walk on the green, for a move of a
+# few metres, a far drop (the dip and cut), or when the way is blocked by a
+# tree, water, a bunker face, the cart, the caddie or anyone else.
+# ---------------------------------------------------------------------------
+
+const WALK_MIN := 1.2      # a shorter walk than this just fades in, as before
+const WALK_MAX := 7.5
+const WALK_TREE_GAP := 0.55  # metres kept from a trunk
+var _walked_to := Vector3.INF  # the ball the last walk went to
+
+
+func _walk_wanted(from_cart: bool) -> bool:
+	if autoplay and not human_pace:
+		return false
+	if practice or golfer == null:
+		return false
+	if ball.surface_at(ball_pos) == HoleLayout.Surf.GREEN:
+		return false
+	var moved := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z).length()
+	return moved >= 3.0 or (from_cart and strokes == 0)
+
+
+## The cart's door (beside the driver's seat), if the cart is near the stance.
+func _walk_door(st2: Vector2) -> Vector2:
+	if cart == null:
+		return Vector2.INF
+	var door := cart.xf() * Vector3(1.1, 0.0, -0.12)
+	var d2 := Vector2(door.x, door.z)
+	return d2 if d2.distance_to(st2) < 30.0 else Vector2.INF
+
+
+## As the ball stops: start walking to where the next shot will be played.
+func _walk_early() -> void:
+	if pending_result != "stopped" and pending_result != "water":
+		return
+	if roam or _dipping or state != S.RESULT:
+		return
+	if rides and cart != null and _ride_wanted():
+		return
+	if _next_shot_needs_cut():
+		return
+	var keep := [club, lie, aim_dir, lie_mod]
+	lie = ball.surface_at(ball_pos)
+	if lie == HoleLayout.Surf.OOB or lie == HoleLayout.Surf.WATER:
+		lie = HoleLayout.Surf.ROUGH
+	lie_mod = ShotMaker.lie_mod_at(lie, ball_pos, ball != null and ball.plugged and ball.pos.distance_to(ball_pos) < 0.05)
+	var near_green := layout.green_sdf(Vector2(ball_pos.x, ball_pos.z)) < 6.0
+	club = ShotMaker.auto_club(_dist_to_pin(), lie, near_green, lie_mod)
+	_default_aim()
+	var ok := _walk_wanted(false)
+	if ok:
+		golfer.set_club(club)
+		var xf := _stance_xf()
+		var est := cam.glide_estimate(ball_pos, aim_dir, club == Clubs.PUTTER)
+		_start_walk_xf(xf, result_wait + est - 0.3)
+	club = keep[0]
+	lie = keep[1]
+	aim_dir = keep[2]
+	lie_mod = keep[3]
+
+
+## In _after_result: walk up now if there is time in the camera glide.
+func _start_walk(budget: float) -> bool:
+	var xf := _stance_xf()
+	var from_cart := _walk_door(Vector2(xf.origin.x, xf.origin.z)) != Vector2.INF
+	if not _walk_wanted(from_cart):
+		return false
+	return _start_walk_xf(xf, budget)
+
+
+## Picks a clear straight approach to the stance xf that can be walked in
+## `budget` seconds, and starts it. False if there is none.
+func _start_walk_xf(xf: Transform3D, budget: float) -> bool:
+	var lw := minf(Golfer.walk_dist_for(budget), WALK_MAX)
+	if lw < WALK_MIN:
+		return false
+	var st2 := Vector2(xf.origin.x, xf.origin.z)
+	var facing := Vector2(xf.basis.z.x, xf.basis.z.z).normalized()
+	var src := _walk_door(st2)
+	var from_cart := src != Vector2.INF
+	if not from_cart:
+		src = Vector2(shot_from.x, shot_from.z)
+	var base := src - st2
+	if base.length() < 0.5:
+		return false
+	base = base.normalized()
+	var src_len := st2.distance_to(src) - 0.3
+	var trunks := []
+	for t in world.trunks:
+		if Vector2(t.x, t.z).distance_to(st2) < lw + t.w + 2.0:
+			trunks.append(Vector3(t.x, t.z, t.w))
+	for len_k in [1.0, 0.7, 0.5]:
+		var want: float = lw * len_k
+		if want < WALK_MIN:
+			break
+		for deg in [0.0, 20.0, -20.0, 40.0, -40.0, 65.0, -65.0, 90.0, -90.0]:
+			var dir := base.rotated(deg_to_rad(deg))
+			if dir.dot(facing) > 0.35:
+				continue   # from the ball's side: he'd walk over it
+			var l := want
+			if from_cart and deg == 0.0:
+				l = minf(want, src_len)
+			if l < WALK_MIN:
+				continue
+			var start := st2 + dir * (l + 0.3)
+			if _walk_clear(start, st2, trunks):
+				golfer.walk_to(xf, Vector3(start.x, xf.origin.y, start.y), ball_pos, world.terrain.height)
+				_walked_to = ball_pos
+				return true
+	return false
+
+
+## Is the straight walk from start to the stance st2 clear?
+func _walk_clear(start: Vector2, st2: Vector2, trunks: Array) -> bool:
+	var total := start.distance_to(st2)
+	var h := (st2 - start) / maxf(total, 0.001)
+	var ball2 := Vector2(ball_pos.x, ball_pos.z)
+	var in_sand := ball.surface_at(ball_pos) == HoleLayout.Surf.SAND
+	var cad_a := Vector2.INF
+	var cad_b := Vector2.INF
+	if caddy3d and is_instance_valid(caddy3d) and caddy3d.visible:
+		cad_a = Vector2(caddy3d.global_position.x, caddy3d.global_position.z)
+		var tg = caddy3d.get("_target")
+		cad_b = Vector2(tg.x, tg.z) if tg is Vector3 else cad_a
+	var n := int(ceil((total + 0.15) / 0.2))
+	for i in n + 1:
+		var q := start + h * minf(i * 0.2, total + 0.15)
+		if not world.terrain.in_grid(q.x, q.y):
+			return false
+		var near := q.distance_to(st2) < 1.2
+		for t in trunks:
+			if Vector2(t.x, t.y).distance_to(q) < t.z + WALK_TREE_GAP:
+				return false
+		var gy := world.terrain.height(q.x, q.y)
+		var sf := layout.surface_at(q, gy)
+		if not near and (sf == HoleLayout.Surf.WATER or layout.water_level_at(q, gy) > -1e9):
+			return false
+		var steep := world.terrain.normal(q.x, q.y).y
+		if sf == HoleLayout.Surf.SAND and not (in_sand and steep >= 0.86):
+			return false
+		if not near and steep < 0.8:
+			return false
+		if q.distance_to(ball2) < 0.45:
+			return false
+		if not near:
+			var hit := world.tree_hit(Vector3(q.x, gy + 1.0, q.y))
+			if not hit.is_empty():
+				return false
+		if cart != null:
+			var f := cart.forward()
+			var r := Vector2(f.y, -f.x)
+			var dq := q - cart.pos
+			if absf(dq.dot(f)) < CartDrive.HALF_L + 0.35 and absf(dq.dot(r)) < CartDrive.HALF_W + 0.35:
+				return false
+		if _life and is_instance_valid(_life) and _life.cart_blocked(q, cart_v) != "":
+			return false
+		if cad_a != Vector2.INF:
+			var cp := Geometry2D.get_closest_point_to_segment(q, cad_a, cad_b)
+			if cp.distance_to(q) < 0.75:
+				return false
+	return true
