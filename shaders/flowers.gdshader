@@ -8,6 +8,8 @@ uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind_strength = 0.4;
 uniform float fade_start = 70.0;
 uniform float fade_end = 110.0;
+// Round 80: direction toward the sun (world), set by Atmosphere.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/wind_gust.gdshaderinc"
@@ -114,7 +116,9 @@ void fragment() {
 	ROUGHNESS = mix(0.91, 0.81, petal);
 	SPECULAR = 0.11;
 	// Petals are thin and glow when backlit.
-	BACKLIGHT = c * mix(0.27, 0.37, petal);
+	vec3 sun_v = mat3(VIEW_MATRIX) * sun_dir;
+	float toward = max(dot(-VIEW, sun_v), 0.0);
+	BACKLIGHT = c * (mix(0.27, 0.37, petal) + toward * toward * toward * mix(0.5, 0.8, petal));
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}
