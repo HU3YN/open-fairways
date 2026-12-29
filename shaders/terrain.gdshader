@@ -174,6 +174,8 @@ void art_mix(inout float w[7], int layer, float amt) {
 }
 
 uniform float reflection_level = -10000.0;
+// Round 91: morning dew on the turf (High and Ultra only; 0 elsewhere).
+uniform float dew = 0.0;
 void fragment() {
 	// Only the mirror camera excludes layer 20. Hide the submerged
 	// ground that would otherwise block its view of the far shore.
@@ -691,6 +693,16 @@ void fragment() {
 	// stay matte.
 	ROUGHNESS = mix(mix(0.86, 0.97, rough_amt), 0.88, gm);
 	SPECULAR = mix(0.085, 0.12, gm);
+	if (dew > 0.0) {
+		// Round 91: in the morning the mown turf is wet with dew, so it
+		// shines toward the low sun (a broad silvery sheen on the greens,
+		// tees and fairways, patchy where the dew has burned off); the
+		// long rough and sand barely.
+		float mown = max(max(gm, tm), fm * (1.0 - rough_amt)) * (1.0 - bm);
+		float wet = dew * mix(0.25, 1.0, mown) * smoothstep(0.2, 0.6, n_mid + 0.25 * (n_fine - 0.5)) * (1.0 - bm);
+		ROUGHNESS = mix(ROUGHNESS, 0.5 + 0.12 * n_fine, wet * 0.85);
+		SPECULAR = mix(SPECULAR, 0.34, wet);
+	}
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)
 	// Round 76: fade it by how much ground one pixel covers, not just by

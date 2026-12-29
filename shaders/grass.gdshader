@@ -12,6 +12,8 @@ uniform float fade_start = 45.0;
 uniform float fade_end = 85.0;
 // Round 80: direction toward the sun (world), set by Atmosphere.
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+// Round 91: morning dew on the blades (High and Ultra only; 0 elsewhere).
+uniform float dew = 0.0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/wind_gust.gdshaderinc"
@@ -156,6 +158,10 @@ void fragment() {
 	ALBEDO = c * vec3(0.79, 0.78, 0.94);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.11;
+	if (dew > 0.0) {
+		ROUGHNESS = mix(0.92, 0.58, dew * 0.6);
+		SPECULAR = mix(0.11, 0.3, dew * 0.7);
+	}
 	// Thin blades glow when the sun is behind them, most when looking
 	// toward it (round 80: light scatters forward through a blade).
 	vec3 sun_v = mat3(VIEW_MATRIX) * sun_dir;
