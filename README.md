@@ -62,6 +62,8 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 | Aim | A / D or arrow keys, or drag with right mouse | Left stick / D-pad |
 | Club | Q / E or mouse wheel (on the green: putt range) | LB / RB |
 | Spin | W / S (top spin, back spin) | D-pad up / down |
+| Shape | Z draw / X fade (press again for straight) | LT / RT |
+| Shot type | F (normal, low punch, or a high flop with the wedges) | Right stick up |
 | Landing view | C | Y |
 | Scorecard | Tab | Back / View |
 | Speed up the ball | Hold Space while it flies | Hold A |
@@ -88,8 +90,17 @@ click) is ignored, and the click that closes the controls panel or a menu
 never starts a swing. The bar flashes and clicks to show each click landed.
 
 The lie matters: rough takes distance and spin off, sand takes more, and you
-can't hit the driver off the ground. On the green you have a putter with five
-ranges and a grid that shows the slope.
+can't hit the driver off the ground. Some balls in the rough sit up (almost a
+fairway lie), some come out as fliers; now and then one on the fairway finishes
+in an old divot and comes out lower with less spin. A draw or fade with a long
+club is harder to time: mistime it and it curves more than a straight swing.
+Back spin makes a wedge check up on the green; top spin lets it run.
+
+On the green you have a putter with five ranges and a grid that shows the
+slope. The club card reads the putt: how far the hole sits uphill or downhill,
+how long the putt plays and how much it breaks. The putt line shows most of
+the roll on Easy, two thirds on Standard and less on Tour. Settings > Putting
+aids sets the full read, the grid and read without the line, or none.
 
 ## The courses
 

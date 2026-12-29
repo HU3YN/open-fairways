@@ -69,6 +69,7 @@ var settings_open := false
 var rumble_btn: Button
 var rides_btn: Button     # round 67
 var highlights_btn: Button     # round 89
+var putt_aids_btn: Button      # round 94
 var unplayable_btn: Button
 var prac_spot_btn: Button
 var prac_hole_btn: Button
@@ -100,6 +101,10 @@ const TIPS := [
 	"The Records page on the start menu keeps all your bests in one place.",
 	"Settings, in the pause menu or on the start menu, sets each sound's volume.",
 	"In match play your rival gives you any putt inside 3 feet.",
+	"With the putter out, the club card reads the putt: uphill or downhill, how long it plays and how much it breaks.",
+	"A shaped shot with a long club is harder to control: mistime a driver fade and it really slices.",
+	"Some balls in the rough sit up nicely; now and then one on the fairway finishes in an old divot.",
+	"Settings has Putting aids: the full read, the grid and read without the line, or nothing at all.",
 ]
 var help_panel: PanelContainer
 var score_panel: PanelContainer
@@ -777,7 +782,7 @@ func _build_help() -> void:
 		k.custom_minimum_size = Vector2(520, 0)
 		grid.add_child(k)
 		grid.add_child(label(r[2], f_reg, 20, DIM))
-	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin, allowing for the wind, and the aim arc shows where it lands in today's wind. If you miss your power, wait: the marker comes round again. From the rough a flier lie flies further and runs; a ball buried in a bunker comes out short. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. The putt line shows the first two thirds of the roll at the flag power.", f_reg, 19, DIM)
+	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin, allowing for the wind, and the aim arc shows where it lands in today's wind. If you miss your power, wait: the marker comes round again. From the rough a flier lie flies further and runs; a ball buried in a bunker comes out short. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. A draw or fade with a long club is harder to time, and curves more if you miss. A ball sitting up in the rough plays almost like the fairway; one in a divot comes out lower with less spin. With the putter the club card reads the putt (uphill or downhill, how long it plays, how much it breaks); the putt line shows most of the roll on Easy, two thirds on Standard and less on Tour. Settings > Putting aids turns the grid, read and line down or off.", f_reg, 19, DIM)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size = Vector2(900, 0)
 	v.add_child(tip)
@@ -857,6 +862,8 @@ func _build_pause() -> void:
 	rides_btn.custom_minimum_size = Vector2(420, 56)
 	highlights_btn = button("Replays: big shots", "highlights", settings_box)     # round 89: automatic highlight replays
 	highlights_btn.custom_minimum_size = Vector2(420, 56)
+	putt_aids_btn = button("Putting aids: full", "putt_aids", settings_box)     # round 94: grid, read and putt line
+	putt_aids_btn.custom_minimum_size = Vector2(420, 56)
 	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	settings_box.add_child(hint)
@@ -898,6 +905,7 @@ func show_settings(on: bool, from_menu := false) -> void:
 			set_rumble_label(Game.load_rumble())
 			set_rides_label(Game.load_rides())
 			set_highlights_label(Game.load_highlights())
+			set_putt_aids_label(Game.load_putt_aids())
 	if on:
 		(volume_btns["master"] as Button).grab_focus()
 	elif not from_menu:
@@ -950,6 +958,11 @@ func set_rides_label(on: bool) -> void:
 func set_highlights_label(v: int) -> void:
 	if highlights_btn:
 		highlights_btn.text = "REPLAYS: " + String(Game.HIGHLIGHT_NAMES[clampi(v, 0, Game.HIGHLIGHT_NAMES.size() - 1)]).to_upper()
+
+
+func set_putt_aids_label(v: int) -> void:
+	if putt_aids_btn:
+		putt_aids_btn.text = "PUTTING AIDS: " + String(Game.PUTT_AID_NAMES[clampi(v, 0, Game.PUTT_AID_NAMES.size() - 1)]).to_upper()
 
 
 func set_rumble_label(on: bool) -> void:

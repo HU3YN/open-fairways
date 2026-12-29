@@ -79,6 +79,7 @@ var last_safe := Vector3.ZERO     # last spot on the ground inside bounds
 var last_dry := Vector3.ZERO      # last spot over dry land (for water drops)
 var start_pos := Vector3.ZERO
 var use_trees := true
+var use_cup := true                # round 94: the putt read rolls past the hole
 var _dry_k := 0
 var step_dt := DT                  # previews may use a coarser step
 var events: Array = []            # [{type, pos, surface}] for sounds and messages
@@ -413,7 +414,8 @@ func _roll(h: float) -> void:
 		pos.y = gnew
 	if use_trees:
 		_check_pole()
-	_check_cup()
+	if use_cup:
+		_check_cup()
 	if state != State.ROLLING:
 		return
 	var slope_pull := g_t.length() * (5.0 / 7.0)
