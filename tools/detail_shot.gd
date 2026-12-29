@@ -120,6 +120,24 @@ func _make_views() -> void:
 			"Footbridge":
 				var r3b := Vector3(-gd3.z, 0, gd3.x)
 				views.append(["bridge_%d" % views.size(), ctr + r3b * 12.0 + gd3 * 6.0 + Vector3.UP * 3.5, ctr])
+	# Round 95: the practice green by the clubhouse (PG_AT=x,z gives the
+	# spot when there is none, for a before picture).
+	var pgc := Vector3.INF
+	var pgn := f.get_node_or_null("PracticeGreen") as MeshInstance3D
+	if pgn:
+		pgc = pgn.get_aabb().get_center()
+	elif OS.has_environment("PG_AT"):
+		var xz := OS.get_environment("PG_AT").split(",")
+		pgc = _g(Vector2(float(xz[0]), float(xz[1])))
+	var club := world.get_node_or_null("CourseLife/Clubhouse") as Node3D
+	if pgc != Vector3.INF and club:
+		var tc := club.global_position - pgc
+		tc.y = 0.0
+		tc = tc.normalized()
+		var sd := tc.cross(Vector3.UP)
+		views.append(["practice", pgc + tc * 16.0 + sd * 6.0 + Vector3.UP * 4.0, pgc])
+		views.append(["practiceclose", pgc - tc * 1.0 + sd * 7.0 + Vector3.UP * 1.3, pgc + sd * 1.5])
+		views.append(["practiceclub", pgc - tc * 22.0 + Vector3.UP * 3.0, club.global_position + Vector3.UP * 4.0])
 	if not keep.is_empty():
 		views = views.filter(func(v): return keep.has(v[0]) or keep.has(String(v[0]).get_slice("_", 0)))
 	if views.is_empty():
