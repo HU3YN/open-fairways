@@ -21,6 +21,9 @@ uniform vec3 sun_col = vec3(1.0, 0.95, 0.86);
 uniform vec2 drift = vec2(0.002, 0.001);
 // 0 = Balanced (plain), 1 = lit edges and self-shading.
 uniform int detail = 1;
+// Round 98: 0 clear (as before), 1 under an overcast deck: the clouds are
+// darker rolls under it, with no sunlit edges.
+uniform float overcast = 0.0;
 
 varying vec3 wpos;
 
@@ -74,7 +77,7 @@ void fragment() {
 	float shadow = clamp(0.56 * shade + 0.64 * thick - 0.34 * pile + 0.07 * strands, 0.0, 1.0);
 	vec3 underside = mix(cloud_shade, horizon_col, 0.18) * vec3(0.78, 0.83, 0.89);
 	vec3 ccol = mix(cloud_tint * 1.08, underside, shadow);
-	ccol += sun_col * (1.0 - thick) * (0.075 + pow(sd, 9.0) * 1.4);
+	ccol += sun_col * (1.0 - thick) * (0.075 + pow(sd, 9.0) * 1.4) * (1.0 - overcast);
 	ALBEDO = mix(horizon_col, ccol, smoothstep(0.10, 0.34, h)) * exposure;
 	ALPHA = cm * 0.97;
 }

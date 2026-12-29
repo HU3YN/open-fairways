@@ -14,6 +14,8 @@ uniform float fade_end = 85.0;
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 // Round 91: morning dew on the blades (High and Ultra only; 0 elsewhere).
 uniform float dew = 0.0;
+// Round 98: 1 in light rain, else 0 (the branch below is skipped).
+global uniform float weather_wet;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/wind_gust.gdshaderinc"
@@ -161,6 +163,13 @@ void fragment() {
 	if (dew > 0.0) {
 		ROUGHNESS = mix(0.92, 0.72, dew * 0.6);
 		SPECULAR = mix(0.11, 0.2, dew * 0.7);
+	}
+	if (weather_wet > 0.0) {
+		// Round 98: wet blades, a little darker and with a soft sheen, to
+		// match the wet turf under them.
+		ALBEDO *= 1.0 - 0.14 * weather_wet;
+		ROUGHNESS = mix(ROUGHNESS, 0.7, weather_wet * 0.5);
+		SPECULAR = mix(SPECULAR, 0.2, weather_wet * 0.6);
 	}
 	// Thin blades glow when the sun is behind them, most when looking
 	// toward it (round 80: light scatters forward through a blade).

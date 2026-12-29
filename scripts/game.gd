@@ -30,6 +30,8 @@ var hole_k := 0               # index into holes
 var scores: Array = []        # strokes per hole (null until played)
 var quality := 1
 var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
+var weather := 0              # round 98: WorldEnv.WEATHERS, picked in _ready
+var weather_choice := -1      # round 98: --weather from the command line; -1 = the menu's choice
 var autoplay := false         # the game swings by itself (used for testing)
 var roam := false             # round 66: Free roam (drive a cart, play any hole)
 var hold_aim := false         # with autoplay: stay at the first aim (frame-time tests)
@@ -219,7 +221,9 @@ func _ready() -> void:
 	golfer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(golfer)
 	golfer.impact.connect(_on_impact)
-	env = WorldEnv.create(theme, quality, light)
+	weather = pick_weather()
+	CourseCatalog.apply_conditions(theme, weather)
+	env = WorldEnv.create(theme, quality, light, weather)
 	add_child(env)
 	# Edge smoothing: 4x MSAA on High and Ultra; Ultra also smooths the thin
 	# grass blades and leaf edges with alpha-to-coverage style screen AA.
@@ -238,6 +242,7 @@ func _ready() -> void:
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	sfx.set_rain(1.0 if weather == 3 else 0.0)
 	sfx.set_ambience(theme["ambience"])
 	if champ:
 		bcast = BroadcastHud.new()
@@ -371,6 +376,7 @@ func _save_resume(next_k: int) -> void:
 		d["length"] = champ.length_i
 		d["level"] = champ.level_i
 		d["champ"] = champ.to_save()
+		d["weather"] = weather        # round 98: the resumed round keeps its weather
 	else:
 		d["kind"] = "play"
 		d["course"] = course_i
@@ -378,6 +384,7 @@ func _save_resume(next_k: int) -> void:
 		d["light"] = light
 		d["tees"] = tee_level         # round 87: kept for the resumed round
 		d["wind"] = wind_level
+		d["weather"] = weather
 		d["scoring"] = 1 if stableford else 0
 	SavedRound.save(d)
 
@@ -415,11 +422,11 @@ func load_hole() -> void:
 		var top := "%s  ·  %s" % [String(champ.event["name"]).to_upper(), champ.round_label()]
 		if hole_k == 0:
 			var t := "Sudden-death playoff" if champ.in_playoff else champ.round_title()
-			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards  ·  %s" % [h + 1, spec["n"], spec["p"], spec["y"], CourseCatalog.conditions_text(theme)])
+			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards  ·  %s" % [h + 1, spec["n"], spec["p"], spec["y"], CourseCatalog.conditions_text(theme, weather)])
 		else:
 			hud.show_loading(top, "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], course["name"]])
 	else:
-		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], CourseCatalog.conditions_text(theme)])
+		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], CourseCatalog.conditions_text(theme, weather)])
 	vis.hide_aim()
 	vis.clear_tracer()
 	vis.tracer_alpha = 0.0
@@ -2054,6 +2061,50 @@ func _tee_spot() -> Dictionary:
 				var along := layout.route_project(c).x
 				return {"pos": c, "yards": layout.yards - roundi(maxf(along - 1.5, 0.0) * 1.0936)}
 	return {"pos": layout.tee_pos, "yards": layout.yards}
+
+
+## Round 98: the weather for this round (WorldEnv.WEATHERS). A resumed
+## round keeps the weather it was started in; otherwise the menu's choice
+## (saved, [play] weather), where Random picks one now. The computer player
+## (tests) plays in clear weather unless --weather or WEATHER asks.
+func pick_weather() -> int:
+	if resume_state.has("weather"):
+		return clampi(int(resume_state["weather"]), 0, WorldEnv.WEATHERS.size() - 1)
+	var c := weather_choice
+	if c < 0:
+		if autoplay:
+			c = int(OS.get_environment("WEATHER")) if OS.has_environment("WEATHER") else 0
+		else:
+			c = load_weather()
+	c = clampi(c, 0, WorldEnv.WEATHER_CHOICES.size() - 1)
+	if c == WorldEnv.RANDOM_WEATHER:
+		c = random_weather(randf())
+	return c
+
+
+## Random weather from a number 0..1 (WorldEnv.WEATHER_ODDS).
+static func random_weather(r: float) -> int:
+	var acc := 0.0
+	for i in WorldEnv.WEATHER_ODDS.size():
+		acc += float(WorldEnv.WEATHER_ODDS[i])
+		if r < acc:
+			return i
+	return WorldEnv.WEATHERS.size() - 1
+
+
+## The menu's weather choice (WorldEnv.WEATHER_CHOICES, Random included).
+static func load_weather() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 0
+	return clampi(int(cfg.get_value("play", "weather", 0)), 0, WorldEnv.WEATHER_CHOICES.size() - 1)
+
+
+static func save_weather(w: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "weather", clampi(w, 0, WorldEnv.WEATHER_CHOICES.size() - 1))
+	cfg.save(Championship.SETTINGS)
 
 
 ## Round 36: free play's wind setting (start menu, saved): Calm, Course
