@@ -9,6 +9,7 @@ extends RefCounted
 ##   kind        "play" (free play) or "champ"
 ##   course, mode, light          free play: what the menu chose
 ##   tees, wind, scoring          free play (round 87): kept so the resumed round plays the same
+##   weather                      round 98, both kinds: the weather the round was started in
 ##   event, length, level, champ  championship: the event and the whole field
 ##   holes, hole_k, scores        the round, and the next hole to play
 ##   stats_shots, stats_holes     the round's shot stats so far

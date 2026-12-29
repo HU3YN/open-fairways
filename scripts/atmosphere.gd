@@ -8,8 +8,11 @@ extends Node3D
 ##   Ultra only);
 ## - the sun and wind for the water shader (sun glints, wind ripples), sent
 ##   to whichever HoleWorld is in the scene, whenever one is added.
+## - round 98: rain falling round the camera in light rain (one mesh of thin
+##   streaks moved by its shader, so it costs one draw and no simulation).
 ## Quality: the dome is on every level (Balanced draws plain clouds, High
 ## and Ultra add lit edges and self-shading); motes: High 50, Ultra 110.
+## Rain streaks: Balanced 420, High 1400, Ultra 2200.
 
 const DOME_R := 5200.0
 ## How fast the visible clouds drift, relative to their shadows' speed
@@ -27,6 +30,10 @@ var cloud_mat: ShaderMaterial
 var motes: GPUParticles3D
 var mote_mat: ShaderMaterial
 var world_ref: WeakRef
+var rain: MeshInstance3D       # round 98
+var rain_mat: ShaderMaterial
+const RAIN_STREAKS := [420, 1400, 2200]
+static var _rain_meshes := {}
 var _last_wind := Vector3(INF, 0, 0)
 var _sun_dir := Vector3.UP
 var _sun_light := Vector3.ONE
@@ -41,6 +48,8 @@ func setup(p_env: WorldEnv, p_theme: Dictionary, p_quality: int) -> void:
 	var se := float(theme["sun_energy"])
 	_sun_light = Vector3(sc.r, sc.g, sc.b) * se
 	_build_dome()
+	if float(theme.get("wet", 0.0)) > 0.0:
+		_build_rain()
 	# Round 80: a hole found before setup got the default sun; give it this one.
 	var w: HoleWorld = world_ref.get_ref() if world_ref else null
 	if w and is_instance_valid(w):
@@ -94,6 +103,18 @@ func _attach_world(w: HoleWorld) -> void:
 	for m in [w.terrain_mat, w.grass_mat]:
 		if m:
 			m.set_shader_parameter("dew", dew)
+	# Round 98: the cloud shadows on the ground follow the weather (big
+	# sailing shadows under scattered cloud, only a faint unevenness under
+	# an overcast deck). Clear leaves the course's own.
+	if theme.has("cloud_ground"):
+		var cg := float(theme["cloud_ground"])
+		var cmats: Array = [w.terrain_mat, w.foliage_mat, w.grass_mat]
+		cmats.append_array(w.water_mats)
+		if w.landscape:
+			cmats.append_array([w.landscape.fescue_mat, w.landscape.flower_mat])
+		for m in cmats:
+			if m:
+				m.set_shader_parameter("cloud_shadow_amount", cg)
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +140,8 @@ func _build_dome() -> void:
 	cloud_mat.set_shader_parameter("sun_dir", _sun_dir)
 	cloud_mat.set_shader_parameter("sun_col", _sun_light / maxf(_sun_light.x, 0.001))
 	cloud_mat.set_shader_parameter("detail", 1 if quality >= 1 else 0)
+	if float(theme.get("overcast", 0.0)) > 0.0:
+		cloud_mat.set_shader_parameter("overcast", float(theme["overcast"]))
 	_set_drift(Vector2(1.2, 0.5))
 	dome = MeshInstance3D.new()
 	dome.name = "CloudDome"
@@ -162,6 +185,75 @@ static func _make_dome() -> ArrayMesh:
 				st.set_normal(-(v as Vector3).normalized())
 				st.add_vertex(v)
 	return st.commit()
+
+
+# ---------------------------------------------------------------------------
+# Rain (round 98)
+# ---------------------------------------------------------------------------
+
+## Thin streaks in a box round the camera. Each streak is a quad whose
+## corners carry the same random spot (vertex colour); the shader moves
+## the spot down and with the wind over time and wraps it into the box
+## round the camera, so the rain is always there wherever the camera goes
+## (cuts included) with nothing to update on the CPU. Hills, trees and
+## people in front hide it through the depth test.
+func _build_rain() -> void:
+	var n: int = RAIN_STREAKS[clampi(quality, 0, 2)]
+	if not _rain_meshes.has(n):
+		_rain_meshes[n] = _make_rain_mesh(n)
+	rain_mat = ShaderMaterial.new()
+	rain_mat.shader = load("res://shaders/rain.gdshader")
+	var hz: Color = theme["horizon"]
+	rain_mat.set_shader_parameter("rain_col", Vector3(hz.r, hz.g, hz.b))
+	# Fewer, so each one is a little more visible on the lighter level.
+	rain_mat.set_shader_parameter("opacity", 0.42 if quality <= 0 else 0.32)
+	rain = MeshInstance3D.new()
+	rain.name = "Rain"
+	rain.mesh = _rain_meshes[n]
+	rain.material_override = rain_mat
+	rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	rain.top_level = true
+	# The shader places the streaks round the camera: never cull the mesh.
+	rain.custom_aabb = AABB(Vector3(-1e5, -1e4, -1e5), Vector3(2e5, 2e4, 2e5))
+	add_child(rain)
+
+
+static func _make_rain_mesh(n: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9811
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	verts.resize(n * 4)
+	cols.resize(n * 4)
+	uvs.resize(n * 4)
+	idx.resize(n * 6)
+	var corners := [Vector2(-1, 0), Vector2(1, 0), Vector2(1, 1), Vector2(-1, 1)]
+	for i in n:
+		var c := Color(rng.randf(), rng.randf(), rng.randf(), rng.randf())
+		for k in 4:
+			verts[i * 4 + k] = Vector3.ZERO
+			cols[i * 4 + k] = c
+			uvs[i * 4 + k] = corners[k]
+		var b := i * 4
+		var j := i * 6
+		idx[j] = b
+		idx[j + 1] = b + 1
+		idx[j + 2] = b + 2
+		idx[j + 3] = b
+		idx[j + 4] = b + 2
+		idx[j + 5] = b + 3
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +341,11 @@ func _process(_dt: float) -> void:
 				for m in w.water_mats:
 					m.set_shader_parameter("wind_dir", wd)
 					m.set_shader_parameter("wind_strength", float(ws))
+				if rain_mat:
+					# Round 98: the rain slants with the wind (ws is about
+					# mph / 15; a drop drifts at most of the wind's speed).
+					var wmps := float(ws) * 15.0 * 0.447 * 0.7
+					rain_mat.set_shader_parameter("wind", Vector2(wd.x, wd.y).normalized() * wmps)
 				if motes:
 					var pm := motes.process_material as ParticleProcessMaterial
 					pm.direction = Vector3(wd.x, 0.12, wd.y)

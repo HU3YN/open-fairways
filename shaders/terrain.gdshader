@@ -176,6 +176,9 @@ void art_mix(inout float w[7], int layer, float amt) {
 uniform float reflection_level = -10000.0;
 // Round 91: morning dew on the turf (High and Ultra only; 0 elsewhere).
 uniform float dew = 0.0;
+// Round 98: how wet the ground is (1 in light rain, 0 in every other
+// weather, which skips both branches that read it).
+global uniform float weather_wet;
 void fragment() {
 	// Only the mirror camera excludes layer 20. Hide the submerged
 	// ground that would otherwise block its view of the far shore.
@@ -667,6 +670,11 @@ void fragment() {
 		col = mix(col, vec3(0.92), (1.0 - smoothstep(0.054, 0.058, cd)) * smoothstep(0.044, 0.048, cd));
 		col = mix(col, vec3(0.02), 1.0 - smoothstep(0.044, 0.047, cd));
 	}
+	if (weather_wet > 0.0) {
+		// Round 98: rain darkens the ground: water fills the gaps between
+		// the blades and wets the sand right through (wet sand much darker).
+		col *= 1.0 - weather_wet * mix(0.15, 0.36, bm);
+	}
 	col *= cloud_light(wpos);
 	// Round 75: soft contact shade around trunks, props, people and carts
 	// where there is no SSAO (see ground_ao.gdshaderinc).
@@ -710,6 +718,13 @@ void fragment() {
 		float wet = dew * mix(0.25, 1.0, mown) * mix(0.55, 1.0, smoothstep(0.25, 0.7, n_mid)) * (1.0 - bm);
 		ROUGHNESS = mix(ROUGHNESS, 0.7 + 0.06 * n_fine, wet * 0.75);
 		SPECULAR = mix(SPECULAR, 0.19, wet);
+	}
+	if (weather_wet > 0.0) {
+		// Round 98: wet turf has a soft sheen under the grey sky (most on the
+		// short grass, less in the long rough and the sand).
+		float mown_w = max(max(gm, tm), fm * (1.0 - rough_amt));
+		ROUGHNESS = mix(ROUGHNESS, 0.58, weather_wet * mix(0.3, 0.75, mown_w) * (1.0 - 0.6 * bm));
+		SPECULAR = mix(SPECULAR, 0.24, weather_wet * 0.6);
 	}
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)

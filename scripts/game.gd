@@ -30,6 +30,8 @@ var hole_k := 0               # index into holes
 var scores: Array = []        # strokes per hole (null until played)
 var quality := 1
 var light := 0                # time of day: 0 Midday, 1 Morning, 2 Golden hour
+var weather := 0              # round 98: WorldEnv.WEATHERS, picked in _ready
+var weather_choice := -1      # round 98: --weather from the command line; -1 = the menu's choice
 var autoplay := false         # the game swings by itself (used for testing)
 var roam := false             # round 66: Free roam (drive a cart, play any hole)
 var hold_aim := false         # with autoplay: stay at the first aim (frame-time tests)
@@ -219,7 +221,9 @@ func _ready() -> void:
 	golfer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(golfer)
 	golfer.impact.connect(_on_impact)
-	env = WorldEnv.create(theme, quality, light)
+	weather = pick_weather()
+	CourseCatalog.apply_conditions(theme, weather)
+	env = WorldEnv.create(theme, quality, light, weather)
 	add_child(env)
 	# Edge smoothing: 4x MSAA on High and Ultra; Ultra also smooths the thin
 	# grass blades and leaf edges with alpha-to-coverage style screen AA.
@@ -238,6 +242,8 @@ func _ready() -> void:
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	sfx.set_daypart(light)   # round 96: dawn chorus, midday insects, evening crickets
+	sfx.set_rain(1.0 if weather == 3 else 0.0)
 	sfx.set_ambience(theme["ambience"])
 	if champ:
 		bcast = BroadcastHud.new()
@@ -249,6 +255,7 @@ func _ready() -> void:
 		(hud.pause_box.get_child(4) as Button).text = "RESTART EVENT"
 		hud.mulligan_btn.visible = false
 		_sfx_call("set_crowd_ambience", [0.7])
+		sfx.far_cheers = true   # round 96: galleries on other holes roar now and then
 	else:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
 		hud.build_caddie_note()
@@ -371,6 +378,7 @@ func _save_resume(next_k: int) -> void:
 		d["length"] = champ.length_i
 		d["level"] = champ.level_i
 		d["champ"] = champ.to_save()
+		d["weather"] = weather        # round 98: the resumed round keeps its weather
 	else:
 		d["kind"] = "play"
 		d["course"] = course_i
@@ -378,6 +386,7 @@ func _save_resume(next_k: int) -> void:
 		d["light"] = light
 		d["tees"] = tee_level         # round 87: kept for the resumed round
 		d["wind"] = wind_level
+		d["weather"] = weather
 		d["scoring"] = 1 if stableford else 0
 	SavedRound.save(d)
 
@@ -415,11 +424,11 @@ func load_hole() -> void:
 		var top := "%s  ·  %s" % [String(champ.event["name"]).to_upper(), champ.round_label()]
 		if hole_k == 0:
 			var t := "Sudden-death playoff" if champ.in_playoff else champ.round_title()
-			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards  ·  %s" % [h + 1, spec["n"], spec["p"], spec["y"], CourseCatalog.conditions_text(theme)])
+			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards  ·  %s" % [h + 1, spec["n"], spec["p"], spec["y"], CourseCatalog.conditions_text(theme, weather)])
 		else:
 			hud.show_loading(top, "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], course["name"]])
 	else:
-		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], CourseCatalog.conditions_text(theme)])
+		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], CourseCatalog.conditions_text(theme, weather)])
 	vis.hide_aim()
 	vis.clear_tracer()
 	vis.tracer_alpha = 0.0
@@ -784,6 +793,7 @@ func _process(dt: float) -> void:
 	if paused or state == S.LOADING:
 		return
 	state_t += dt
+	sfx.set_duck(_duck_db())
 	match state:
 		S.FLYOVER:
 			if cam.flyover_done() or (autoplay and not human_pace):
@@ -1648,6 +1658,9 @@ func _on_ball_stopped() -> void:
 		BallPhysics.State.HOLED:
 			ball_pos = ball.pos
 			if practice:
+				# Round 97: he celebrates a holed practice ball too (a fist
+				# pump for a chip-in, a touch of the cap for a putt).
+				golfer.celebrate(holed_celebration(0, club == Clubs.PUTTER, shot_dist0, 2))
 				hud.toast("In the hole!", "Another from the same spot.", Hud.GOOD, 2.2)
 				sfx.play("clap_small", -10)
 				if challenge >= 0:
@@ -2056,6 +2069,50 @@ func _tee_spot() -> Dictionary:
 	return {"pos": layout.tee_pos, "yards": layout.yards}
 
 
+## Round 98: the weather for this round (WorldEnv.WEATHERS). A resumed
+## round keeps the weather it was started in; otherwise the menu's choice
+## (saved, [play] weather), where Random picks one now. The computer player
+## (tests) plays in clear weather unless --weather or WEATHER asks.
+func pick_weather() -> int:
+	if resume_state.has("weather"):
+		return clampi(int(resume_state["weather"]), 0, WorldEnv.WEATHERS.size() - 1)
+	var c := weather_choice
+	if c < 0:
+		if autoplay:
+			c = int(OS.get_environment("WEATHER")) if OS.has_environment("WEATHER") else 0
+		else:
+			c = load_weather()
+	c = clampi(c, 0, WorldEnv.WEATHER_CHOICES.size() - 1)
+	if c == WorldEnv.RANDOM_WEATHER:
+		c = random_weather(randf())
+	return c
+
+
+## Random weather from a number 0..1 (WorldEnv.WEATHER_ODDS).
+static func random_weather(r: float) -> int:
+	var acc := 0.0
+	for i in WorldEnv.WEATHER_ODDS.size():
+		acc += float(WorldEnv.WEATHER_ODDS[i])
+		if r < acc:
+			return i
+	return WorldEnv.WEATHERS.size() - 1
+
+
+## The menu's weather choice (WorldEnv.WEATHER_CHOICES, Random included).
+static func load_weather() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 0
+	return clampi(int(cfg.get_value("play", "weather", 0)), 0, WorldEnv.WEATHER_CHOICES.size() - 1)
+
+
+static func save_weather(w: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "weather", clampi(w, 0, WorldEnv.WEATHER_CHOICES.size() - 1))
+	cfg.save(Championship.SETTINGS)
+
+
 ## Round 36: free play's wind setting (start menu, saved): Calm, Course
 ## (each course's own breeze, as before) or Windy. Championships keep their
 ## own weather. Rounds in Calm aren't saved to the records.
@@ -2280,6 +2337,11 @@ func _take_gimme() -> void:
 	var d := _dist_to_pin()
 	var pin3 := _v3(layout.pin)
 	strokes += 1
+	# Round 97: the gimme is the hole's last stroke, at its own length: the
+	# hole is not finished as if the long putt before it had dropped (no
+	# long-putt achievement or career long putt, cap or highlight for it).
+	shot_dist0 = d
+	shot_from = ball_pos
 	round_stats.shot_start(hole_k, layout.par, strokes, d, lie, false)
 	round_stats.shot_end(0.0, HoleLayout.Surf.GREEN, d, 0, true)
 	_hole_shots.append({"n": strokes, "club": "Gimme", "club_short": "PT",
@@ -2364,7 +2426,11 @@ func _replay_ready() -> bool:
 	return (_replay["p"] as PackedVector3Array).size() >= 2 and (state == S.AIM or state == S.HOLE_DONE)
 
 
+var _replays_started := 0      # round 97: replays begun so far
+
+
 func _start_replay() -> void:
+	_replays_started += 1
 	golfer.finish_walk()
 	_rp_back = state
 	_rp_t = -1.0
@@ -2983,13 +3049,18 @@ func _hole_finished(picked_up: bool) -> void:
 	# straight away, like a broadcast highlight (Space or R skips it).
 	if highlights >= 1 and not picked_up and _highlight_worthy(diff) and _replay_ready():
 		var cap := holed_caption(strokes, diff, club == Clubs.PUTTER, shot_dist0)
+		var seen := _replays_started
 		# Round 90: after the reaction shot, if there is one.
 		await get_tree().create_timer(HIGHLIGHT_DELAY + (REACT_HOLD if _react_cut_pending else 0.0)).timeout
-		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready():
+		# Round 97: not again if R already played it meanwhile (the wait is
+		# long enough for a short putt's replay since round 90).
+		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready() and _replays_started == seen:
 			_rp_auto = true
 			_rp_caption = cap
 			_start_replay()
 			return
+		if _replays_started != seen:
+			return      # the end of that replay brings the scorecard on
 	_scorecard_later()
 
 
@@ -3726,6 +3797,21 @@ func _auto_shot() -> void:
 # ===========================================================================
 # Championship mode
 # ===========================================================================
+
+## Round 96: how far the course's sounds are turned down (dB) right now:
+## a little while you line up, more through the swing, and a putt stays
+## hushed until it stops rolling.
+func _duck_db() -> float:
+	var putt := club == Clubs.PUTTER
+	match state:
+		S.AIM:
+			return -5.0 if putt else -2.0
+		S.BACKSWING, S.RETURN, S.SWING:
+			return -10.0 if putt else -8.0
+		S.FLIGHT:
+			return -6.0 if putt else 0.0
+	return 0.0
+
 
 ## Calls an optional Sfx method (crowd sounds are added by another script).
 func _sfx_call(m: String, args: Array) -> void:
@@ -4788,11 +4874,23 @@ func _spawn_cart() -> void:
 	cart = CartDrive.new(world, at, face)
 	cart.path_line = line
 	cart.more_paths = world.furniture.extra_paths if world.furniture else []
-	cart.extra_block = func(q: Vector2) -> String: return _life.cart_blocked(q, cart_v) if _life and is_instance_valid(_life) else ""
+	cart.extra_block = _cart_extra_block
 	cart_v = _life.player_cart(cart.xf()) if _life else null
 	_auto_best = 1e9
 	_auto_stuck = 0.0
 	_auto_back = 0.0
+
+
+## What of the course's life or furniture is in the cart's way at q (its
+## front), or "". Round 97: the practice green and the upright furniture
+## (benches, signs, posts) stop it as the greens and the clubhouse do.
+func _cart_extra_block(q: Vector2) -> String:
+	var e := ""
+	if _life and is_instance_valid(_life):
+		e = _life.cart_blocked(q, cart_v)
+	if e == "" and world and world.furniture:
+		e = world.furniture.cart_blocked(q)
+	return e
 
 
 func _enter_drive() -> void:
@@ -4914,8 +5012,10 @@ func _drive_hint(near: bool) -> String:
 			why = "Carts stay off the greens and out of the bunkers   ·   "
 		"water":
 			why = "Too wet for the cart   ·   "
-		"tree", "clubhouse", "cart", "person":
+		"tree", "clubhouse", "cart", "person", "bench", "sign", "ball washer", "post":
 			why = "Mind the %s   ·   " % cart.blocked_by
+		"furniture":
+			why = "Mind the tee furniture   ·   "
 		"slope":
 			why = "Too steep for the cart   ·   "
 		"edge":
@@ -4972,7 +5072,7 @@ func _engine_sound(dt: float) -> void:
 ## with a squeal at a green, a bunker, water, a slope or a person.
 func _cart_hit(what: String, speed: float) -> void:
 	var k := clampf(speed / CartDrive.TOP, 0.0, 1.0)
-	if what in ["tree", "clubhouse", "cart"]:
+	if what in ["tree", "clubhouse", "cart", "bench", "sign", "ball washer", "post", "furniture"]:
 		sfx.play("cart_bump", lerpf(-20.0, -10.0, k), randf_range(0.94, 1.06))
 	elif speed > 2.5:
 		sfx.play("cart_brake", lerpf(-22.0, -15.0, k), randf_range(0.95, 1.05))

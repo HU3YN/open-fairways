@@ -218,7 +218,7 @@ static func _ironwood() -> Dictionary:
 			"zenith": Color(0.16, 0.38, 0.82), "horizon": Color(0.70, 0.82, 0.94),
 			"sun_elev": 40.0, "sun_az": 200.0, "sun_energy": 2.3, "sun_col": Color(1.0, 0.96, 0.90),
 			"fog": Color(0.72, 0.81, 0.90), "fog_density": 0.0006, "clouds": 0.3,
-			"wind_min": 2.0, "wind_max": 12.0, "ambience": "forest", "flag": Color(0.95, 0.62, 0.12),
+			"wind_min": 2.0, "wind_max": 12.0, "ambience": "ridge", "flag": Color(0.95, 0.62, 0.12),
 		},
 		"holes": [
 			{"n": "Trailhead", "p": 4, "y": 445, "d": 0.15, "w": "", "s": "", "e": -4.0},
@@ -245,15 +245,22 @@ static func _ironwood() -> Dictionary:
 
 ## Round 19: sets the course's playing conditions (rough, green speed,
 ## fairway firmness) for the shot maths and the ball physics.
-static func apply_conditions(theme: Dictionary) -> void:
+## Round 98: weather (WorldEnv.WEATHERS) wets the course in light rain:
+## slower greens and softer fairways (WorldEnv.WEATHER_GREEN, WEATHER_FIRM).
+static func apply_conditions(theme: Dictionary, weather: int = 0) -> void:
+	var w := clampi(weather, 0, WorldEnv.WEATHERS.size() - 1)
 	Clubs.rough_severity = float(theme.get("rough_sev", 1.0))
-	BallPhysics.green_speed = float(theme.get("green_speed", 1.0))
-	BallPhysics.firmness = float(theme.get("firm", 1.0))
+	BallPhysics.green_speed = float(theme.get("green_speed", 1.0)) * float(WorldEnv.WEATHER_GREEN[w])
+	BallPhysics.firmness = float(theme.get("firm", 1.0)) * float(WorldEnv.WEATHER_FIRM[w])
 
 
-## Words for the conditions, for the loading screen ("Greens 11 · firm").
-static func conditions_text(theme: Dictionary) -> String:
-	var stimp := roundi(10.0 * float(theme.get("green_speed", 1.0)))
-	var f := float(theme.get("firm", 1.0))
+## Words for the conditions, for the loading screen ("Greens 11 · firm";
+## round 98: "· Light rain" after them in any weather but clear).
+static func conditions_text(theme: Dictionary, weather: int = 0) -> String:
+	var w := clampi(weather, 0, WorldEnv.WEATHERS.size() - 1)
+	var stimp := roundi(10.0 * float(theme.get("green_speed", 1.0)) * float(WorldEnv.WEATHER_GREEN[w]))
+	var f := float(theme.get("firm", 1.0)) * float(WorldEnv.WEATHER_FIRM[w])
 	var firm := "firm and running" if f >= 1.2 else ("firm" if f >= 1.08 else ("soft" if f <= 0.9 else "medium"))
+	if w > 0:
+		return "Greens %d  ·  Fairways %s  ·  %s" % [stimp, firm, WorldEnv.WEATHERS[w]]
 	return "Greens %d  ·  Fairways %s" % [stimp, firm]

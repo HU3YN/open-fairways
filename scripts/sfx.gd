@@ -23,10 +23,12 @@ const BIRDS := {
 	"coast": ["bird_gull", "bird_gull", "bird_gull_laugh", "bird_gull_laugh", "bird_robin", "bird_chirps"],
 	"forest": ["bird_robin", "bird_trill", "bird_whistle", "bird_chirps"],
 	"desert": ["bird_hawk", "bird_hawk", "bird_dove", "bird_dove", "bird_desert", "bird_desert", "bird_chirps"],
+	# Round 96: the mountain course (Ironwood Ridge) has its own sound:
+	# whistles and a hawk over the pines, fewer of the parkland's robins.
+	"ridge": ["bird_whistle", "bird_whistle", "bird_hawk", "bird_trill", "bird_robin", "bird_chirps"],
 }
-## Seconds between bird calls: picked at random each time so it never sounds like a loop.
-const BIRD_GAP_MIN := 4.0
-const BIRD_GAP_MAX := 14.0
+## Seconds between bird calls: picked at random each time so it never sounds
+## like a loop (round 96: by time of day, see BIRD_GAPS).
 
 var streams := {}
 var players: Array[AudioStreamPlayer] = []
@@ -40,6 +42,29 @@ var next_bird_player := 0
 var bird_timer: Timer
 var bird_kind := ""
 var ambience_kind := ""
+var ambience_file := ""   # round 96: the bed now playing (for the tests)
+
+## Round 96: the time of day (0 Midday, 1 Morning, 2 Golden hour, as
+## WorldEnv.LIGHTS) changes the birds and the day layer: a dawn chorus in
+## the morning, insects in the heat of midday, crickets and only a few
+## calls at golden hour. Set it before set_ambience().
+var daypart := 0
+## Seconds between bird calls [min, max] and their level [min, max] dB.
+const BIRD_GAPS := [[4.0, 14.0], [2.2, 7.0], [7.0, 20.0]]
+const BIRD_DB := [[-20.0, -14.0], [-18.0, -12.0], [-23.0, -16.0]]
+## The bed itself: a little quieter early and late, when the air is still.
+const BED_DB := [-14.0, -15.0, -16.5]
+## The one day layer each course kind has at each time of day, with its
+## level (0..1): [midday, morning, golden hour]. "" = none.
+const DAY_LAYERS := {
+	"coast": [["", 0.0], ["chorus", 0.5], ["crickets", 0.45]],
+	"forest": [["meadow", 0.8], ["chorus", 1.0], ["crickets", 1.0]],
+	"ridge": [["meadow", 0.55], ["chorus", 0.75], ["crickets", 0.7]],
+	"desert": [["insects", 1.0], ["chorus", 0.4], ["crickets", 0.8]],
+}
+## How exposed each kind is to the wind (dB on the wind layer): the open
+## clifftop and the ridge catch it, the tree-lined parkland is sheltered.
+const KIND_WIND_DB := {"coast": 2.0, "ridge": 2.5, "forest": -2.0, "desert": 0.0}
 
 ## Round 51: sound settings. Shot sounds, the gallery and the course's
 ## nature and life each play on their own bus under Master, so each has a
@@ -79,7 +104,45 @@ static func apply_volumes() -> void:
 		var i := 0 if k == "master" else AudioServer.get_bus_index(BUSES[VOLUME_KEYS.find(k) - 1])
 		var v := load_volume(k)
 		AudioServer.set_bus_mute(i, v == 0)
-		AudioServer.set_bus_volume_db(i, linear_to_db(pow(v / 10.0, 2.0)) if v > 0 else -80.0)
+		var db := linear_to_db(pow(v / 10.0, 2.0)) if v > 0 else -80.0
+		if k == "nature":
+			_nature_db = db
+			db += duck_db
+		AudioServer.set_bus_volume_db(i, db)
+
+
+## Round 96: the course goes quiet while you swing and putt. The Nature bus
+## (ambience, birds, course life) is turned down by duck_db on top of the
+## player's own Nature volume, so the setting is kept; the game sets the
+## wanted duck every frame (set_duck) and it eases there and back.
+static var duck_db := 0.0
+static var _nature_db := 0.0
+var _duck_want := 0.0
+
+
+func set_duck(db: float) -> void:
+	_duck_want = clampf(db, -30.0, 0.0)
+
+
+func _update_duck(dt: float) -> void:
+	if is_equal_approx(duck_db, _duck_want):
+		return
+	# Hushes in about half a second, comes back over two.
+	duck_db = move_toward(duck_db, _duck_want, dt * (18.0 if _duck_want < duck_db else 5.0))
+	_apply_duck()
+
+
+static func _apply_duck() -> void:
+	var i := AudioServer.get_bus_index("Nature")
+	if i >= 0 and _nature_db > -79.0:
+		AudioServer.set_bus_volume_db(i, _nature_db + duck_db)
+
+
+func _exit_tree() -> void:
+	# Back to the menu or quitting: never leave the next scene hushed.
+	duck_db = 0.0
+	_duck_want = 0.0
+	_apply_duck()
 
 
 ## A looping copy of a WAV. Round 72: the loop now ends at the sound's
@@ -123,6 +186,7 @@ func _ready() -> void:
 	add_child(ambience)
 	_setup_birds()
 	_setup_roll()
+	_setup_far()
 
 
 ## Round 72: tools/sound_test.gd sets log_plays and reads which sounds were
@@ -200,20 +264,37 @@ func set_ambience(kind: String, quality := -1) -> void:
 	if s == null:
 		return
 	ambience.stream = s
-	ambience.play()
+	ambience_file = "amb_%s" % kind
+	ambience.volume_db = BED_DB[clampi(daypart, 0, 2)]
+	ambience.play(randf() * s.get_length())
 	ambience_kind = kind
 	_start_birds(kind)
 	_setup_life(kind)
+	_start_far()
+
+
+## Round 96: the time of day for the sound (see daypart). Applies at once
+## to a course that is already playing.
+func set_daypart(light: int) -> void:
+	daypart = clampi(light, 0, 2)
+	if ambience_kind != "":
+		ambience.volume_db = BED_DB[daypart]
+		_setup_life(ambience_kind)
 
 
 func stop_ambience() -> void:
 	ambience.stop()
 	ambience_kind = ""
 	_stop_birds()
+	_stop_far()
 	for n in life_players:
 		(life_players[n] as AudioStreamPlayer).stop()
 		life_target[n] = 0.0
 		life_level[n] = 0.0
+	# Round 96: and nothing may start again (the wind's level comes from the
+	# wind, not its target, so it used to come straight back the next frame).
+	life_allowed.clear()
+	day_layer = ""
 
 
 ## Loads every bird call once and makes the players and the timer that spaces the calls out.
@@ -266,10 +347,12 @@ func _on_bird_timer() -> void:
 			next_bird_player = (next_bird_player + 1) % bird_players.size()
 			p.stream = bird_streams[n]
 			## Quiet and a little different every time: birds are background, not effects.
-			p.volume_db = randf_range(-20.0, -14.0)
+			var lv: Array = BIRD_DB[daypart]
+			p.volume_db = randf_range(lv[0], lv[1])
 			p.pitch_scale = randf_range(0.92, 1.08)
 			p.play()
-	bird_timer.start(randf_range(BIRD_GAP_MIN, BIRD_GAP_MAX))
+	var gap: Array = BIRD_GAPS[daypart]
+	bird_timer.start(randf_range(gap[0], gap[1]))
 
 
 ## Round 51: "vol:<key>:<step>" from a Settings page (the pause menu's, or
@@ -431,9 +514,18 @@ const LIFE_LAYERS := {
 	"club": ["life_club", -21.0],
 	"sprinkler": ["life_sprinkler", -24.0],
 	"cart": ["life_cart", -31.0],
+	# Round 96 (tools/make_ambience_sounds.py): the time-of-day layers and
+	# a creek babbling near the creek holes.
+	"chorus": ["life_chorus", -22.0],
+	"meadow": ["life_meadow", -24.0],
+	"crickets": ["life_crickets", -25.0],
+	"creek": ["life_creek", -21.0],
+	"rain": ["life_rain", -17.0],      # round 98 (tools/make_rain_sounds.py)
 }
 ## Layers each ambience kind always has (Balanced gets only the first).
-const LIFE_BY_KIND := {"coast": ["wind", "waves"], "forest": ["wind", "leaves"], "desert": ["wind", "insects"]}
+## The creek is only heard near a creek (course_life sets its level).
+const LIFE_BY_KIND := {"coast": ["wind", "waves", "creek"], "forest": ["wind", "leaves", "creek"],
+	"desert": ["wind", "insects"], "ridge": ["wind", "creek"]}
 ## Far-away layers course_life drives; Balanced gets none, High the first two.
 const LIFE_FAR := ["mower", "club", "sprinkler", "cart"]
 ## One-shots: another group's club strike and their polite clapping, and
@@ -441,12 +533,14 @@ const LIFE_FAR := ["mower", "club", "sprinkler", "cart"]
 const LIFE_SHOTS := {"strike": "life_strike", "clap": "life_clap", "flap": "bird_flap"}
 
 var life_quality := 1
+var day_layer := ""      # round 96: the time of day's layer now playing
+var _wind_db := 0.0
 var life_players := {}   # name -> AudioStreamPlayer
 var life_target := {}    # name -> wanted level 0..1
 var life_level := {}     # name -> current level 0..1
 var life_allowed := {}   # name -> true when this kind and quality may play it
 var life_shot_streams := {}
-var life_shot_players: Array[AudioStreamPlayer] = []
+var life_shot_players: Array[AudioStreamPlayer3D] = []
 var next_life_shot := 0
 ## Wind: overall strength 0..1 (set from the hole's wind) and the current
 ## gust, 0 (calm) .. 1 (full gust). Readable by anything that wants to sway.
@@ -468,8 +562,22 @@ var _field_pos := Vector2.ZERO
 static var _field_t0 := -1
 
 
+## Round 98: light rain on the course, 0 (none) to 1. Plays on every
+## graphics level (a sound costs the graphics nothing).
+var rain_level := 0.0
+
+
+func set_rain(level: float) -> void:
+	rain_level = clampf(level, 0.0, 1.0)
+	if rain_level > 0.0:
+		life_allowed["rain"] = true
+	life_target["rain"] = rain_level
+
+
 func _setup_life(kind: String) -> void:
 	life_allowed.clear()
+	if rain_level > 0.0:
+		life_allowed["rain"] = true
 	var own: Array = LIFE_BY_KIND.get(kind, ["wind"])
 	for i in own.size():
 		if i == 0 or life_quality >= 1:
@@ -483,17 +591,29 @@ func _setup_life(kind: String) -> void:
 			life_target[n] = 0.0
 	for n in own:
 		if life_allowed.has(n):
-			life_target[n] = 1.0 if n != "leaves" and n != "waves" else life_target.get(n, 0.6)
+			if n == "creek":
+				life_target[n] = life_target.get(n, 0.0)
+			elif n == "leaves" or n == "waves":
+				life_target[n] = life_target.get(n, 0.6)
+			else:
+				life_target[n] = 1.0
+	# Round 96: the time of day's layer, on every quality (one quiet loop).
+	day_layer = ""
+	var day: Array = DAY_LAYERS.get(kind, DAY_LAYERS["forest"])[daypart]
+	if day[0] != "":
+		day_layer = day[0]
+		life_allowed[day_layer] = true
+		life_target[day_layer] = float(day[1])
+	if kind == "desert" and life_allowed.has("insects") and daypart != 0:
+		life_target["insects"] = 0.35     # cicadas sing in the heat
+	_wind_db = float(KIND_WIND_DB.get(kind, 0.0))
 	if life_shot_players.is_empty():
 		for n in LIFE_SHOTS:
 			var st: AudioStream = load("res://audio/%s.wav" % LIFE_SHOTS[n])
 			if st:
 				life_shot_streams[n] = st
 		for i in 2:
-			var p := AudioStreamPlayer.new()
-			p.bus = "Nature"
-			add_child(p)
-			life_shot_players.append(p)
+			life_shot_players.append(_far_player("Nature"))
 
 
 ## Sets how loud a course-life layer should be (0 = off, 1 = full). The level
@@ -542,7 +662,8 @@ static func gust_at(xz: Vector2, dir: Vector2, strength: float, t: float) -> flo
 
 
 ## A far-away one-shot ("strike" or "clap") at volume_db (already quiet).
-func life_event(n: String, volume_db: float) -> void:
+## Round 96: at = where it happens, so it is heard from that side.
+func life_event(n: String, volume_db: float, at := Vector3.INF) -> void:
 	if log_plays:
 		played.append("life:%s:%.2f" % [n, volume_db])
 	if muted or not life_shot_streams.has(n) or volume_db < -60.0:
@@ -552,18 +673,21 @@ func life_event(n: String, volume_db: float) -> void:
 	p.stream = life_shot_streams[n]
 	p.volume_db = volume_db
 	p.pitch_scale = randf_range(0.94, 1.06)
+	_aim_far(p, at)
 	p.play()
 
 
 func _process(dt: float) -> void:
 	_update_roll(dt)
+	_update_duck(dt)
 	if life_allowed.is_empty():
 		return
 	_update_gust(dt)
 	for n in LIFE_LAYERS:
 		var want: float = life_target.get(n, 0.0)
 		if n == "wind":
-			want = (0.35 + 0.65 * wind_strength) * (0.4 + 0.75 * gust)
+			# Round 96: a calm day is nearly still, a strong one roars.
+			want = (0.2 + 0.8 * wind_strength) * (0.35 + 0.8 * gust)
 		elif n == "leaves":
 			want *= 0.35 + 0.65 * gust * clampf(0.4 + wind_strength, 0.0, 1.2)
 		if muted or not life_allowed.has(n):
@@ -583,6 +707,10 @@ func _process(dt: float) -> void:
 		if not p.playing:
 			p.play(randf() * 4.0)
 		p.volume_db = float(LIFE_LAYERS[n][1]) + linear_to_db(cur)
+		if n == "wind":
+			# Stronger air sounds higher and hissier, a gust most of all.
+			p.volume_db += _wind_db
+			p.pitch_scale = 0.9 + 0.1 * clampf(wind_strength, 0.0, 1.3) + 0.12 * gust
 
 
 func _make_life_player(n: String) -> AudioStreamPlayer:
@@ -720,3 +848,155 @@ func cart_playing() -> Array:
 		if (_cart_players[n] as AudioStreamPlayer).playing:
 			out.append(n)
 	return out
+
+
+# ---------------------------------------------------------------------------
+# Round 96: far-off sounds now and then, each from a direction (made by
+# tools/make_ambience_sounds.py): a bell buoy off the cliffs, a woodpecker
+# in the woods, a raven over the ridge, a quail in the canyon, a jet high
+# overhead, and in a championship a roar from a gallery on another hole.
+# Two 3D players with no distance fall-off: the level is set here, the
+# direction only pans. Nothing runs per frame; a timer spaces them out.
+# ---------------------------------------------------------------------------
+
+## name: [file, bus, volume dB]
+const FAR_SOUNDS := {
+	"cheer": ["far_cheer", "Crowd", -21.0],
+	"plane": ["far_plane", "Nature", -25.0],
+	"bell": ["far_bell", "Nature", -25.0],
+	"woodpecker": ["far_woodpecker", "Nature", -22.0],
+	"raven": ["far_raven", "Nature", -22.0],
+	"quail": ["far_quail", "Nature", -21.0],
+}
+## What each kind may hear (a name listed twice is picked twice as often).
+const FAR_BY_KIND := {
+	"coast": ["bell", "bell", "plane"],
+	"forest": ["woodpecker", "woodpecker", "plane"],
+	"ridge": ["raven", "raven", "woodpecker", "plane"],
+	"desert": ["quail", "quail", "plane"],
+}
+const FAR_GAP := [30.0, 80.0]
+const PLANE_EVERY := 240.0     # at most one jet in four minutes
+## Set by the game in a championship: other holes' galleries roar now and then.
+var far_cheers := false
+var far_streams := {}
+var far_players: Array[AudioStreamPlayer3D] = []
+var next_far := 0
+var far_timer: Timer
+var _last_plane := -1e9
+var _plane_tween: Tween
+var _plane_player: AudioStreamPlayer3D
+
+
+func _setup_far() -> void:
+	far_timer = Timer.new()
+	far_timer.one_shot = true
+	far_timer.timeout.connect(_on_far_timer)
+	add_child(far_timer)
+
+
+func _far_player(bus_name: String) -> AudioStreamPlayer3D:
+	var p := AudioStreamPlayer3D.new()
+	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+	p.attenuation_filter_db = 0.0
+	p.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
+	p.bus = bus_name
+	add_child(p)
+	return p
+
+
+## Puts a far player where its sound comes from; with no place, just in
+## front of the listener, so it is heard from the middle.
+func _aim_far(p: AudioStreamPlayer3D, at: Vector3) -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		p.position = at if at != Vector3.INF else Vector3.ZERO
+		return
+	if at == Vector3.INF:
+		p.global_position = cam.global_position - cam.global_transform.basis.z
+	else:
+		p.global_position = at
+
+
+func _start_far() -> void:
+	if far_timer == null:
+		return
+	if far_players.is_empty():
+		for i in 2:
+			far_players.append(_far_player("Nature"))
+	far_timer.start(randf_range(15.0, 35.0))
+
+
+func _stop_far() -> void:
+	if far_timer:
+		far_timer.stop()
+	for p in far_players:
+		p.stop()
+
+
+## Which far sound comes next (and none while the course is hushed).
+func _pick_far() -> String:
+	var choices: Array = FAR_BY_KIND.get(ambience_kind, []).duplicate()
+	if far_cheers:
+		choices.append_array(["cheer", "cheer", "cheer"])
+	var now := Time.get_ticks_msec() * 0.001
+	if now - _last_plane < PLANE_EVERY:
+		choices.erase("plane")
+		choices.erase("plane")
+	if choices.is_empty():
+		return ""
+	return choices.pick_random()
+
+
+func _on_far_timer() -> void:
+	if ambience_kind == "":
+		return
+	# Never over the swing or a putt, or while the game is paused: wait a little.
+	if muted or duck_db < -1.0 or _duck_want < -1.0 or get_tree().paused:
+		far_timer.start(4.0)
+		return
+	play_far(_pick_far())
+	var gap := randf_range(FAR_GAP[0], FAR_GAP[1]) * (0.7 if far_cheers else 1.0)
+	far_timer.start(gap)
+
+
+## Plays one far sound now, from a random direction (the jet crosses the sky).
+func play_far(n: String) -> void:
+	if log_plays and n != "":
+		played.append("far:" + n)
+	if n == "" or not FAR_SOUNDS.has(n) or muted:
+		return
+	var e: Array = FAR_SOUNDS[n]
+	if not far_streams.has(n):
+		var st: AudioStream = load("res://audio/%s.wav" % e[0])
+		if st == null:
+			return
+		far_streams[n] = st
+	if far_players.is_empty():
+		for i in 2:
+			far_players.append(_far_player("Nature"))
+	# Take a free player if there is one, so a crossing jet is not cut off.
+	if far_players[next_far].playing and not far_players[(next_far + 1) % far_players.size()].playing:
+		next_far = (next_far + 1) % far_players.size()
+	var p := far_players[next_far]
+	next_far = (next_far + 1) % far_players.size()
+	p.stop()
+	if p == _plane_player and _plane_tween and _plane_tween.is_valid():
+		_plane_tween.kill()     # a jet still crossing on this player stops moving it
+	p.bus = e[1]
+	p.stream = far_streams[n]
+	p.volume_db = float(e[2]) + randf_range(-2.0, 1.0)
+	p.pitch_scale = randf_range(0.95, 1.04) if n != "plane" else 1.0
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var c := cam.global_position if cam else Vector3.ZERO
+	var dir := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
+	if n == "plane":
+		_last_plane = Time.get_ticks_msec() * 0.001
+		var side := dir.cross(Vector3.UP)
+		p.global_position = c + side * -900.0 + Vector3.UP * 1000.0
+		_plane_player = p
+		_plane_tween = create_tween()
+		_plane_tween.tween_property(p, "global_position", c + side * 900.0 + Vector3.UP * 1000.0, p.stream.get_length())
+	else:
+		p.global_position = c + dir * randf_range(250.0, 500.0) + Vector3.UP * 10.0
+	p.play()
