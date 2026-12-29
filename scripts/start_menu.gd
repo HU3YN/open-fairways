@@ -643,6 +643,11 @@ func _on_action(id: String) -> void:
 		Game.save_highlights(hv)
 		hud.set_highlights_label(hv)
 		sfx.play("ui_select", -4)
+	elif id == "putt_aids":
+		var pa := (Game.load_putt_aids() + 1) % Game.PUTT_AID_NAMES.size()
+		Game.save_putt_aids(pa)
+		hud.set_putt_aids_label(pa)
+		sfx.play("ui_select", -4)
 	elif id == "rumble":
 		var on := not Game.load_rumble()
 		Game.save_rumble(on)

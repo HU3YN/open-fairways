@@ -188,8 +188,12 @@ func _set_landing_zones() -> void:
 	terrain_mat.set_shader_parameter("land_r", Vector2(42.0, 32.0))
 
 
+## Round 94: the Putting aids setting can turn the green's read grid off.
+static var read_grid := true
+
+
 func set_grid(on: bool, center: Vector2, radius: float = 18.0) -> void:
-	terrain_mat.set_shader_parameter("grid_on", on)
+	terrain_mat.set_shader_parameter("grid_on", on and read_grid)
 	terrain_mat.set_shader_parameter("grid_center", center)
 	terrain_mat.set_shader_parameter("grid_radius", radius)
 

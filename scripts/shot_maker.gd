@@ -60,6 +60,12 @@ static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy
 	var a := accuracy
 	var miss := maxf(absf(a) - 0.02, 0.0) * signf(a)
 	var curve := 1.3 if c["kind"] == "wood" else 1.0
+	# Round 94: working the ball is harder with a long club. A shaped swing
+	# that is mistimed curves more than a straight one would, most with the
+	# driver and woods, hardly at all with the wedges. A well-timed shaped
+	# shot (the sweet spot) is unchanged.
+	if shape != 0:
+		miss *= 1.0 + shape_difficulty(club_i)
 	var side := miss * 8500.0 * float(f["error"]) * curve * (0.45 + 0.55 * p)
 	var dir_deg := miss * 7.0 * float(f["error"])
 	# Round 18: a shaped shot. The face points a little where the ball
@@ -105,7 +111,20 @@ static func params(club_i: int, power: float, lie: int, spin_mode: int, accuracy
 		spin *= 1.12
 		speed *= 0.84
 		side *= 1.15
+	# Round 94: an old divot hole. The club has to dig the ball out, so it
+	# comes off lower with less spin.
+	if lie_mod == "divot":
+		launch = maxf(launch - 1.5, 3.0)
 	return {"speed": speed, "launch": launch, "spin": spin, "side": side, "dir_deg": dir_deg}
+
+
+## Round 94: how much harder a shaped shot is to control with this club,
+## 0 (wedges) to 0.3 (driver): a mistimed shaped swing curves this much more.
+static func shape_difficulty(club_i: int) -> float:
+	var c: Dictionary = Clubs.get_club(club_i)
+	if c["kind"] == "putter":
+		return 0.0
+	return 0.3 * clampf((float(c["carry"]) - 110.0) / 142.0, 0.0, 1.0)
 
 
 ## Round 18: the slope of the ground at the ball for a shot toward `dir`
@@ -156,6 +175,18 @@ static func lie_factor(lie: int, club_i: int, lie_mod := "") -> Dictionary:
 		f["power"] = float(f["power"]) * 0.72
 		f["spin"] = float(f["spin"]) * 0.3
 		f["error"] = float(f["error"]) * 1.25
+	elif lie_mod == "divot":
+		# Round 94: in an old divot on the fairway: a little shorter, less
+		# spin and harder to strike cleanly.
+		f["power"] = float(f["power"]) * 0.95
+		f["spin"] = float(f["spin"]) * 0.75
+		f["error"] = float(f["error"]) * 1.15
+	elif lie_mod == "sitting":
+		# Round 94: sitting up on top of the rough: about half the rough's
+		# cost in distance, spin and control.
+		f["power"] = 1.0 - (1.0 - float(f["power"])) * 0.5
+		f["spin"] = 1.0 - (1.0 - float(f["spin"])) * 0.5
+		f["error"] = 1.0 + (float(f["error"]) - 1.0) * 0.5
 	return f
 
 
@@ -176,6 +207,26 @@ static func lie_mod_at(lie: int, at: Vector3, plugged: bool) -> String:
 		return "flier"
 	if lie == HoleLayout.Surf.ROUGH and spot_chance(at.x, at.z, 5) < 0.1:
 		return "flier"
+	# Round 94: lies vary more. About 1 in 6 balls in the rough sit up on
+	# top of the grass; about 1 in 20 on the fairway finish in an old divot.
+	if lie == HoleLayout.Surf.ROUGH and spot_chance(at.x, at.z, 5) < 0.26:
+		return "sitting"
+	if lie == HoleLayout.Surf.FAIRWAY and spot_chance(at.x, at.z, 9) < 0.05:
+		return "divot"
+	return ""
+
+
+## Round 94: the HUD's name for a lie_mod ("" for none).
+static func lie_mod_name(lie_mod: String) -> String:
+	match lie_mod:
+		"flier":
+			return "FLIER LIE"
+		"buried":
+			return "BURIED LIE"
+		"divot":
+			return "IN A DIVOT"
+		"sitting":
+			return "SITTING UP"
 	return ""
 
 
@@ -240,11 +291,97 @@ static func power_for(world: HoleWorld, from: Vector3, dir: Vector2, club_i: int
 	return (lo + hi) * 0.5
 
 
+## Round 94: how much of the putt line shows, by the swing setting (Easy,
+## Standard, Tour). Standard is the line as it was.
+const PUTT_SHOW := [0.9, 0.65, 0.4]
+
+
+## Round 94: the read of a putt straight at the hole, for the HUD:
+##  rise     metres the hole sits above (+) or below (-) the ball
+##  plays    how long the putt plays (metres): the flat-green length that
+##           needs the same stroke, from a roll with the cup left out
+##  brk      how far the ball has moved right (+) or left (-) of the
+##           straight line by the time it reaches the hole (metres), when
+##           struck at the strength that gets it there
+##  dist     the straight distance (metres)
+static func putt_info(world: HoleWorld, from: Vector3, pin: Vector2, lie: int) -> Dictionary:
+	var to := pin - Vector2(from.x, from.z)
+	var dist := to.length()
+	var out := {"rise": 0.0, "plays": dist, "brk": 0.0, "dist": dist}
+	if dist < 0.3:
+		return out
+	var dir := to / dist
+	out["rise"] = world.terrain.height(pin.x, pin.y) - (from.y - BallPhysics.RADIUS)
+	# The stroke's speed depends only on range x power, so the longest
+	# range reads every putt without running out of power.
+	var putt_range := Clubs.PUTT_RANGES.size() - 1
+	var reach: float = Clubs.PUTT_RANGES[putt_range]
+	# First the flat-green strength: how far along the line it really goes.
+	var r1 := _putt_roll(world, from, dir, lie, putt_range, minf(dist / reach, 1.0), dist)
+	var along: float = r1["along"]
+	if along > 0.2:
+		out["plays"] = clampf(dist * dist / along, dist * 0.4, dist * 2.5)
+	# Then at the strength that reaches the hole: the break on the way.
+	var p2 := minf(float(out["plays"]) / reach, 1.0)
+	var r2 := _putt_roll(world, from, dir, lie, putt_range, p2, dist)
+	out["brk"] = r2["side"]
+	return out
+
+
+## One roll for putt_info: how far along `dir` it got, and how far to the
+## side it was when it passed `dist` along the line (or where it stopped).
+static func _putt_roll(world: HoleWorld, from: Vector3, dir: Vector2, lie: int, putt_range: int, power: float, dist: float) -> Dictionary:
+	var sp := params(Clubs.PUTTER, power, lie, 0, 0.0, putt_range)
+	var b := BallPhysics.new(world)
+	b.use_trees = false
+	b.use_cup = false
+	b.step_dt = BallPhysics.DT * 2.0
+	b.launch(from, dir, sp["speed"], 0.0, 0.0, 0.0)
+	var right := HoleLayout.right_of(dir)
+	var side := 0.0
+	var passed := false
+	var along := 0.0
+	var t := 0.0
+	while b.is_moving() and t < 12.0:
+		b.step(1.0 / 30.0)
+		t += 1.0 / 30.0
+		var v := Vector2(b.pos.x - from.x, b.pos.z - from.z)
+		along = maxf(along, v.dot(dir))
+		if not passed and v.dot(dir) >= dist:
+			passed = true
+			side = v.dot(right)
+	if not passed:
+		side = Vector2(b.pos.x - from.x, b.pos.z - from.z).dot(right)
+	return {"along": along, "side": side}
+
+
+## Round 94: the putt read as HUD text: [length line, break line].
+static func putt_words(info: Dictionary) -> Array:
+	var rise_in := float(info["rise"]) * 39.37
+	var plays_ft := roundi(float(info["plays"]) * 3.281)
+	var dist_ft := roundi(float(info["dist"]) * 3.281)
+	var l1 := ""
+	if absf(rise_in) < 1.0:
+		l1 = "LEVEL"
+	elif absf(rise_in) < 24.0:
+		l1 = "%d IN %s" % [roundi(absf(rise_in)), "UPHILL" if rise_in > 0.0 else "DOWNHILL"]
+	else:
+		l1 = "%.1f FT %s" % [absf(rise_in) / 12.0, "UPHILL" if rise_in > 0.0 else "DOWNHILL"]
+	if absf(plays_ft - dist_ft) >= maxi(2, roundi(dist_ft * 0.1)) and dist_ft >= 3:
+		l1 += " · PLAYS %d FT" % plays_ft
+	var brk_in := float(info["brk"]) * 39.37
+	var l2 := "STRAIGHT"
+	if absf(brk_in) >= 2.0:
+		var n := "%d IN" % roundi(absf(brk_in)) if absf(brk_in) < 24.0 else "%.1f FT" % (absf(brk_in) / 12.0)
+		l2 = "BREAKS %s %s" % [n, "LEFT TO RIGHT" if brk_in > 0.0 else "RIGHT TO LEFT"]
+	return [l1, l2]
+
+
 ## Round 18: the putt line. Rolls a ball along the aim at `power` (the game
 ## passes the power that would reach the hole's distance on the flat) and
 ## returns the first two thirds of its path (at least 1.5 m), so most of the
 ## break shows and the last part of the read is still the player's.
-static func putt_read(world: HoleWorld, from: Vector3, dir: Vector2, lie: int, putt_range: int, power: float, share := 0.65) -> PackedVector3Array:
+static func putt_read(world: HoleWorld, from: Vector3, dir: Vector2, lie: int, putt_range: int, power: float, share := PUTT_SHOW[1]) -> PackedVector3Array:
 	var sp := params(Clubs.PUTTER, power, lie, 0, 0.0, putt_range)
 	var b := BallPhysics.new(world)
 	b.use_trees = false
