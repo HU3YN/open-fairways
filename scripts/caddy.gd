@@ -101,6 +101,10 @@ func setup(p_world: HoleWorld, p_quality: int) -> void:
 				if bi.has(nm):
 					_fingers[bi[nm]] = f
 	_make_roles()
+	var seen := SeenCheck.new()
+	seen.caddy = self
+	seen.process_priority = 101
+	add_child(seen)
 	bag = _make_bag()
 	add_child(bag)
 	visible = false
@@ -305,7 +309,55 @@ func _process(dt: float) -> void:
 	else:
 		_walk_w = maxf(_walk_w - dt * 3.0, 0.0)
 		_yaw = lerp_angle(_yaw, _face_yaw(dt), 1.0 - exp(-dt * (4.0 if _turn_k < 0.01 else 2.2)))
-	_apply()
+	if _unseen:
+		rotation = Vector3(0, _yaw, 0)
+		_pose_pending = true
+	else:
+		_apply()
+
+
+# Round 99: well away from the picture his pose (and the bag) isn't worked
+# out every frame; it is brought up to date as soon as he could be seen
+# again, by a check that runs after the camera has moved (priority 101,
+# the camera rig is 100), before that frame is drawn. His pose depends only
+# on the clocks and where he is, so nothing is lost meanwhile.
+const SEEN_R := 40.0      # metres round him: room for his shadow on a low sun
+const SEEN_DROP := 15.0   # and for his reflection in water this far below him
+var _unseen := false
+var _pose_pending := false
+
+
+class SeenCheck extends Node:
+	var caddy: Caddy
+
+	func _process(_dt: float) -> void:
+		caddy._check_seen()
+
+
+func _check_seen() -> void:
+	_unseen = not _maybe_seen()
+	if not _unseen and _pose_pending:
+		_pose_pending = false
+		_apply()
+
+
+func _maybe_seen() -> bool:
+	if not is_visible_in_tree():
+		return false
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return true
+	var c := global_position + Vector3(0.0, -SEEN_DROP, 0.0)
+	for pl: Plane in cam.get_frustum():
+		if pl.distance_to(c) > SEEN_R:
+			return false
+	return true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _pose_pending and is_visible_in_tree():
+		_pose_pending = false
+		_apply()
 
 
 ## Round 90: he faces the golfer, but while the ball is in the air (the

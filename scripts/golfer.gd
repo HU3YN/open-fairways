@@ -257,6 +257,10 @@ func _ready() -> void:
 	for nm in ["root", "spine05", "spine04", "spine03", "spine02", "spine01", "neck01"]:
 		_spine_chain.append(bi[nm])
 	_make_roles()
+	var seen := SeenCheck.new()
+	seen.golfer = self
+	seen.process_priority = 101
+	add_child(seen)
 	_idle_rng.seed = 7151
 	_make_club()
 	set_club(club_index)
@@ -757,7 +761,64 @@ func _tick(dt: float) -> void:
 			t += dt
 			alpha = _fin_alpha
 			beta = _fin_beta
+	if _unseen:
+		_pose_pending = true
+		_skipped_dt += dt
+	else:
+		_apply_pose()
+
+
+# Round 99: while he can't be seen (hidden, or well away from the picture)
+# his pose isn't worked out every frame. It is brought up to date the
+# moment he could be seen again, before that frame is drawn: by a check
+# that runs after the camera has moved (process priority 101, the camera
+# rig is 100), or as soon as he is shown.
+const SEEN_R := 40.0      # metres round him: room for his shadow on a low sun
+const SEEN_DROP := 15.0   # and for his reflection in water this far below him
+var _unseen := false
+var _pose_pending := false
+var _skipped_dt := 0.0
+
+
+class SeenCheck extends Node:
+	var golfer: Golfer
+
+	func _process(_dt: float) -> void:
+		golfer._check_seen()
+
+
+func _check_seen() -> void:
+	_unseen = not _maybe_seen()
+	if not _unseen and _pose_pending:
+		_catch_up()
+
+
+func _maybe_seen() -> bool:
+	if not is_visible_in_tree():
+		return false
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return true
+	var c := global_position + Vector3(0.0, -SEEN_DROP, 0.0)
+	for pl: Plane in cam.get_frustum():
+		if pl.distance_to(c) > SEEN_R:
+			return false
+	return true
+
+
+## The pose as it would be now: the eyes and hands that ease toward their
+## targets ease over all the time he went unseen.
+func _catch_up() -> void:
+	_pose_pending = false
+	_look_dt = _skipped_dt
+	_pose_dt = _skipped_dt
+	_skipped_dt = 0.0
 	_apply_pose()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _pose_pending and is_visible_in_tree():
+		_catch_up()
 
 
 func _follow_alpha() -> float:
