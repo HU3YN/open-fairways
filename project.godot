@@ -63,3 +63,7 @@ weather_wet={
 "type": "float",
 "value": 0.0
 }
+weather_rain_fx={
+"type": "float",
+"value": 0.0
+}

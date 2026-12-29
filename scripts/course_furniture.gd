@@ -1326,6 +1326,8 @@ uniform sampler2D art_rough : hint_default_white, filter_linear_mipmap, repeat_e
 uniform float art_repeat = 1.2;   // metres per tile
 // Round 98: 1 in light rain, else 0 (the branch that reads it is skipped).
 global uniform float weather_wet;
+// Round 101: 1 in light rain on High and Ultra only (puddles), else 0.
+global uniform float weather_rain_fx;
 varying vec3 wpos;
 #include "res://shaders/ground_ao.gdshaderinc"
 
@@ -1373,6 +1375,19 @@ void fragment() {
 		ALBEDO = c * (1.0 - 0.36 * weather_wet);
 		ROUGHNESS = mix(rough, 0.55 + 0.12 * n, weather_wet * (0.7 + 0.3 * tyre * tyre_amt));
 		SPECULAR = mix(0.5, 0.35, weather_wet);
+		if (weather_rain_fx > 0.0) {
+			// Round 101 (High, Ultra): a little more sheen, and shallow
+			// puddles here and there, most in the worn tyre lines, that hold
+			// a still, dark mirror of the grey sky.
+			float pn = texture(noise_tex, wpos.xz * 0.07 + vec2(0.4, 0.2)).r;
+			float pud = smoothstep(0.64, 0.72, pn + 0.08 * tyre * tyre_amt + 0.04 * (n - 0.5)) * weather_rain_fx;
+			ALBEDO *= (1.0 - 0.14 * weather_rain_fx) * (1.0 - 0.5 * pud);
+			ROUGHNESS = mix(ROUGHNESS - 0.07 * weather_rain_fx, 0.1, pud);
+			SPECULAR = mix(SPECULAR, 0.3, pud);
+			if (has_normal) {
+				NORMAL_MAP = mix(NORMAL_MAP, vec3(0.5, 0.5, 1.0), pud);
+			}
+		}
 	}
 }
 """

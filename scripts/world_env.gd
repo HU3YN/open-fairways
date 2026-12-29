@@ -39,6 +39,9 @@ var quality := 1
 var photo := 0
 ## The theme after the time of day was applied.
 var lit: Dictionary
+## Round 101: 1 in light rain on High and Ultra (the photographic look),
+## else 0: see the global shader parameter weather_rain_fx.
+var rain_fx := 0.0
 
 
 static func create(theme: Dictionary, quality: int, p_light: int = 0, p_weather: int = 0) -> WorldEnv:
@@ -220,6 +223,11 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	# it is raining.
 	RenderingServer.global_shader_parameter_set("weather_wet", float(t.get("wet", 0.0)))
 	raining = weather == 3
+	# Round 101: the photographic rain details of High and Ultra (puddles,
+	# glossier greens, drops landing near the camera, rings on the water);
+	# 0 on Balanced and in laptop mode, which skips every branch reading it.
+	rain_fx = float(t.get("wet", 0.0)) if photo > 0 else 0.0
+	RenderingServer.global_shader_parameter_set("weather_rain_fx", rain_fx)
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var z: Color = t["zenith"]
@@ -258,6 +266,9 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	sky_mat.set_shader_parameter("photo", photo)
 	if weather > 0:
 		sky_mat.set_shader_parameter("overcast", float(t["overcast"]))
+	if weather >= 2 and photo > 0:
+		# Round 101: High and Ultra's photographic deck (sky.gdshader).
+		sky_mat.set_shader_parameter("deck_photo", weather - 1)
 	if photo == 0:
 		# Round 93 (Balanced, laptop mode): the sky you see deepens about 90
 		# degrees from the sun (High and Ultra's photo_sky does this its own way).
@@ -353,6 +364,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 			# bounce of a sunny day (most of the light is the sky now).
 			env.ambient_light_color = Color(0.72, 0.76, 0.78)
 			env.ambient_light_sky_contribution = 0.62
+		if photo > 0:
+			_photo_weather(t)
 
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
@@ -388,6 +401,10 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		sun.shadow_blur = 1.65 * float(t["shadow_soft"])
 		if full:
 			sun.light_angular_distance = 0.53 * float(t["shadow_soft"])
+		if photo > 0:
+			# Round 101 (High, Ultra): under a real deck the sun barely casts a
+			# shadow at all; the ambient occlusion shapes things instead.
+			sun.shadow_opacity = PHOTO_SHADOW[weather]
 	if float(t["sun_elev"]) < 15.0:
 		# A low sun grazes the ground: a touch more bias keeps the long
 		# shadows clean.
@@ -481,7 +498,7 @@ static func photo_level(p_quality: int) -> int:
 ## day, with a small colour lookup table applied in the existing tone
 ## mapping pass (no extra pass): see _grade.
 func _photo_grade() -> void:
-	env.adjustment_color_correction = grade_lut(light)
+	env.adjustment_color_correction = grade_lut(light, GREY_KEY[weather])
 	# A wider, fainter bloom round the sun and its glints, as a camera lens
 	# spreads very bright light (one more of the glow's small downsampled
 	# levels, 1/32 of the screen; no new full-screen pass).
@@ -490,12 +507,17 @@ func _photo_grade() -> void:
 
 static var _luts := {}
 const LUT_N := 32
+## Round 101: which grade each weather takes: 0 the time of day's own (clear
+## and scattered cloud, exactly as before), 1 overcast, 2 light rain.
+const GREY_KEY := [0, 0, 1, 2]
 
 
-## The lookup table for a time of day (made once, then shared).
-static func grade_lut(p_light: int) -> ImageTexture3D:
-	if _luts.has(p_light):
-		return _luts[p_light]
+## The lookup table for a time of day and a grey day (made once, then
+## shared). p_grey 0 is the table of round 91, unchanged.
+static func grade_lut(p_light: int, p_grey: int = 0) -> ImageTexture3D:
+	var key := p_light + 10 * p_grey
+	if _luts.has(key):
+		return _luts[key]
 	var n := LUT_N
 	var imgs: Array[Image] = []
 	var data := PackedByteArray()
@@ -507,6 +529,8 @@ static func grade_lut(p_light: int) -> ImageTexture3D:
 				# The tone mapping pass reads the table at the colour itself, so
 				# each texel holds the grade of the colour at its centre.
 				var c := _grade(Color((r + 0.5) / n, (g + 0.5) / n, (b + 0.5) / n), p_light)
+				if p_grey > 0:
+					c = _grade_grey(c, p_grey)
 				data[i] = clampi(roundi(c.r * 255.0), 0, 255)
 				data[i + 1] = clampi(roundi(c.g * 255.0), 0, 255)
 				data[i + 2] = clampi(roundi(c.b * 255.0), 0, 255)
@@ -514,7 +538,7 @@ static func grade_lut(p_light: int) -> ImageTexture3D:
 		imgs.append(Image.create_from_data(n, n, false, Image.FORMAT_RGB8, data))
 	var tex := ImageTexture3D.new()
 	tex.create(Image.FORMAT_RGB8, n, n, n, false, imgs)
-	_luts[p_light] = tex
+	_luts[key] = tex
 	return tex
 
 
@@ -548,6 +572,75 @@ static func _grade(c: Color, p_light: int) -> Color:
 	var o := Vector3(c.r * tint.x, c.g * tint.y, c.b * tint.z)
 	o = o * (1.0 - lift) + Vector3.ONE * lift
 	return Color(clampf(o.x, 0.0, 1.0), clampf(o.y, 0.0, 1.0), clampf(o.z, 0.0, 1.0))
+
+
+## Round 101: the grade of a grey day (High, Ultra), on top of the time of
+## day's. Under a cloud deck a camera sees flat, slightly cool light:
+## * the warm tint the clear-day grade gives the highlights is taken back
+##   out, and the highlights lean a touch cool-neutral instead;
+## * lower contrast: the tone curve is flattened round the middle (lifted
+##   shade, the brightest tones held back a little), as damp air and the
+##   even light from the whole sky do;
+## * greens lose more of their saturation and turn a little olive (wet
+##   turf under grey light photographs darker and duller, not vivid);
+## * light rain goes a little further than overcast in all of these.
+## (Applied in the same lookup table, so it costs nothing extra.)
+static func _grade_grey(c: Color, p_grey: int) -> Color:
+	var k := 1.0 if p_grey == 1 else 1.25
+	var h := c.h
+	var s := c.s
+	var v := c.v
+	var gw := smoothstep(0.15, 0.24, h) * (1.0 - smoothstep(0.47, 0.55, h)) * smoothstep(0.15, 0.5, s)
+	if gw > 0.0:
+		# (Blue-green turf, which the cool sky light pushes it toward, is
+		# turned back the most.)
+		h -= (0.012 + 0.02 * smoothstep(0.36, 0.46, h)) * k * gw
+		s *= 1.0 - 0.09 * k * gw
+	# Everything a little less saturated still (less than the greens).
+	s *= 1.0 - 0.04 * k
+	c = Color.from_hsv(h, s, v)
+	var luma := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+	var hw := smoothstep(0.35, 0.95, luma)
+	var sw := 1.0 - smoothstep(0.05, 0.5, luma)
+	# Cool-neutral highlights (undoing the clear-day warmth), cool shade.
+	var tint := Vector3.ONE.lerp(Vector3(0.992, 1.0, 1.012), hw).lerp(Vector3(0.99, 1.0, 1.012), sw * k)
+	var o := Vector3(c.r * tint.x, c.g * tint.y, c.b * tint.z)
+	# Flatter: pull every tone a share of the way toward a mid grey, more
+	# in the deep shade (lift) than at the top (a soft shoulder).
+	var flat := 0.05 * k
+	var mid := Vector3.ONE * 0.46
+	o = o.lerp(mid, flat * (0.6 + 0.4 * sw))
+	return Color(clampf(o.x, 0.0, 1.0), clampf(o.y, 0.0, 1.0), clampf(o.z, 0.0, 1.0))
+
+
+## Round 101: the sun's shadow strength on High and Ultra for each weather
+## (only overcast and light rain read it).
+const PHOTO_SHADOW := [1.0, 1.0, 0.3, 0.2]
+
+
+## Round 101: High and Ultra under a grey sky (overcast and light rain).
+## Only values of passes that already run on these levels (no new pass,
+## light, texture or sample count):
+## * fainter sun shadows (the light comes from the whole sky: set with the
+##   sun in _build); ambient occlusion carries the shape instead, a little
+##   stronger and wider;
+## * a touch less fill-light energy, so the picture keeps some depth;
+## * Ultra: the volumetric haze turns from sunbeams into a grey mist lit
+##   by the sky (little forward scattering, more sky light in it, denser
+##   in the rain); High: a little more of the plain distance haze.
+func _photo_weather(t: Dictionary) -> void:
+	var rain := weather == 3
+	env.ssao_intensity = 1.32 * (1.25 if not rain else 1.3)
+	env.ssao_radius = 0.74 * 1.15
+	env.ambient_light_energy *= 0.96
+	if env.volumetric_fog_enabled:
+		env.volumetric_fog_anisotropy = 0.25
+		env.volumetric_fog_ambient_inject = 0.7
+		env.volumetric_fog_density *= 1.5 if not rain else 2.3
+		var fc: Color = t["fog"]
+		env.volumetric_fog_albedo = fc.lerp(Color(1, 1, 1), 0.15)
+	else:
+		env.fog_density *= 1.08 if not rain else 1.15
 
 
 static func _vec(c: Color) -> Vector3:
