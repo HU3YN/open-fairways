@@ -287,3 +287,14 @@ A photographic look for High and Ultra on the full renderer (`WorldEnv.photo_lev
 - Sky (`shaders/sky.gdshader`, `photo_sky()`): the visible sky now darkens about 90 degrees from the sun, deepens toward the zenith, goes milky in a thin band on the horizon, has a tight bright aureole round the sun and, with a low sun, a faint rose band opposite it. The sun disk is smaller (about 0.47 degrees radius) with limb darkening. None of this reaches the radiance cubemap, so the scene's lighting and reflections are as before.
 - Colour grade (`WorldEnv._grade()`): a 32x32x32 lookup table per time of day in the existing tone-mapping pass. Vivid greens turn slightly toward olive and lose a little saturation; split toning (midday near neutral, morning cool shade with pale warm highlights, golden hour warm highlights over cooler shade); the deepest shadows open slightly. If you repaint turf or foliage textures, judge them on High or Ultra: they now read about 5-10% less saturated there than on Balanced.
 - Morning dew (`dew` uniform in terrain and grass shaders): a faint wet sheen on the mown turf toward the low sun.
+
+## Round 95 (Claude)
+
+Course dressing, all in code (`scripts/course_furniture.gd`); no asset was edited.
+
+- Tee markers are now drawn as one MultiMesh from `TeeMarker` in props.glb (same matte enamel, colour per copy as sRGB). If you remodel the marker, keep its origin on the ground and it stays one draw call.
+- A practice putting green on the clubhouse lawn (wherever there is a clubhouse): lobed oval of turf with a collar (`shaders/practice_green.gdshader` draws straight mowing stripes), four short practice flags with cups, a few balls and a `CartSign` reading PRACTICE GREEN. The flags, cups and balls are procedural (one mesh, vertex colours).
+
+Requests, if you want to take it further:
+- A **practice flag** prop in props.glb: a 0.5-0.6 m thin pole with a small pennant (about 17 x 11 cm), origin at the cup's lip, pole along +Y, pennant toward +X, a "Paint" surface for the pennant so the code can colour each copy. It would replace the procedural one.
+- A small **free-standing sign** (post and plate, plate about 40 x 25 cm, face +Z) distinct from the cart-path sign, for the practice green and similar notices.

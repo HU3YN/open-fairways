@@ -2288,44 +2288,45 @@ func _build_practice_green() -> void:
 	_life.call("_clear_trees", best, PG_HALF.x + 4.0)
 	world.clear_grass_along(PackedVector2Array([best - ax * (PG_HALF.x - PG_HALF.y * 0.5), best + ax * (PG_HALF.x - PG_HALF.y * 0.5)]), PG_HALF.y + PG_COLLAR + 0.4)
 	_take(best, PG_HALF.x + PG_COLLAR + 1.0)
-	# The turf: fine mowing stripes across, a collar of longer grass.
+	# The turf: a green with gentle lobes (not a perfect oval) and a collar
+	# of longer grass round it; the mowing stripes are drawn by its shader.
 	var gc: Color = theme["green"]
 	var fw: Color = theme.get("fairway", gc)
-	var collar := fw.lerp(gc, 0.4) * 1.04
+	var green := gc * 0.72
+	green.a = 1.0
+	var collar := fw.lerp(gc, 0.5) * 0.8
 	collar.a = 1.0
+	var ph := Vector2(rng.randf() * TAU, rng.randf() * TAU)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var seg := 40
-	var rings := [0.0, 0.25, 0.5, 0.72, 0.9, 1.0]
+	var seg := 48
+	var rings := [0.0, 0.3, 0.55, 0.75, 0.9, 1.0, -1.0]      # -1: the collar's outer edge
 	var pts: Array = []
-	for ri in rings.size() + 1:
+	for ri in rings.size():
 		var ring: Array = []
 		for k in seg:
 			var a := TAU * k / seg
-			var e := Vector2(cos(a), sin(a))
-			var off: Vector2
-			if ri < rings.size():
-				off = ax * (e.x * PG_HALF.x * float(rings[ri])) + az * (e.y * PG_HALF.y * float(rings[ri]))
-			else:
-				off = ax * (e.x * (PG_HALF.x + PG_COLLAR)) + az * (e.y * (PG_HALF.y + PG_COLLAR))
-			var q := best + off
+			var lobe := 1.0 + 0.07 * sin(2.0 * a + ph.x) + 0.045 * sin(3.0 * a + ph.y)
+			var e := Vector2(cos(a), sin(a)) * lobe
+			var f: float = float(rings[ri])
+			var half := PG_HALF * f if f >= 0.0 else PG_HALF + Vector2.ONE * PG_COLLAR
+			var q := best + ax * (e.x * half.x) + az * (e.y * half.y)
 			ring.append(Vector3(q.x, float(_life.call("_gy", q.x, q.y)) + 0.05, q.y))
 		pts.append(ring)
 	for ri in pts.size() - 1:
+		var on_green := ri < pts.size() - 2
 		for k in seg:
 			var k2 := (k + 1) % seg
-			var c := collar
-			if ri < pts.size() - 2:
-				# Stripes run across the green, by the position along its length.
-				var mid: Vector3 = (pts[ri][k] + pts[ri + 1][k2]) * 0.5
-				var u := (Vector2(mid.x, mid.z) - best).dot(ax)
-				c = gc * (1.045 if int(floor(u / 1.6)) % 2 == 0 else 0.955)
-				c.a = 1.0
-			_pg_quad(st, pts[ri][k], pts[ri][k2], pts[ri + 1][k2], pts[ri + 1][k], c)
+			_pg_quad(st, pts[ri][k], pts[ri][k2], pts[ri + 1][k2], pts[ri + 1][k], green if on_green else collar,
+					1.0 if on_green else 0.0, 1.0 if on_green else 0.0)
+	var gmat := ShaderMaterial.new()
+	gmat.shader = load("res://shaders/practice_green.gdshader")
+	gmat.set_shader_parameter("noise_tex", Textures.noise_tex)
+	gmat.set_shader_parameter("stripe_axis", ax)
 	var gm := MeshInstance3D.new()
 	gm.name = "PracticeGreen"
 	gm.mesh = st.commit()
-	gm.material_override = _life.call("_turf_mat")
+	gm.material_override = gmat
 	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(gm)
 	# Cups with short practice flags (club colours) and a few balls: one mesh.
@@ -2436,7 +2437,8 @@ func _pg_ground_ok(q: Vector2) -> bool:
 	return _dry(q, 6.0)
 
 
-func _pg_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
+## A quad facing up; ua is UV.x on its inner edge (a, b), uc on its outer.
+func _pg_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, ua := 0.0, uc := 0.0) -> void:
 	# Clockwise triangles are front faces in Godot: wind them to face up.
 	var n := (d - b).cross(c - a).normalized()
 	var order := [a, b, c, a, c, d]
@@ -2446,6 +2448,7 @@ func _pg_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, c
 	for v in order:
 		st.set_color(col)
 		st.set_normal(n)
+		st.set_uv(Vector2(ua if (v == a or v == b) else uc, 0.0))
 		st.add_vertex(v)
 
 
