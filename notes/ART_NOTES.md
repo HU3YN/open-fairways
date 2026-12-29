@@ -279,3 +279,11 @@ Course life on a playing day, all in code (`scripts/course_life.gd`), using the 
 Requests, if you want to take it further:
 - A tiny **bird** mesh set in life.glb (perched with wings folded, wings up, wings down; under 150 triangles each, beak along +Z, about 0.4 m span for a songbird and 1 m for a gull). The code would swap them in for the procedural silhouette with no other change.
 - A **hold a long tool** arm pose for one of the standing crowd meshes (both hands together at hip height, forward), for the greenkeeper's rake and a marshal's sign.
+
+## Round 91 (Claude)
+
+A photographic look for High and Ultra on the full renderer (`WorldEnv.photo_level()`); Balanced and laptop mode are unchanged.
+
+- Sky (`shaders/sky.gdshader`, `photo_sky()`): the visible sky now darkens about 90 degrees from the sun, deepens toward the zenith, goes milky in a thin band on the horizon, has a tight bright aureole round the sun and, with a low sun, a faint rose band opposite it. The sun disk is smaller (about 0.47 degrees radius) with limb darkening. None of this reaches the radiance cubemap, so the scene's lighting and reflections are as before.
+- Colour grade (`WorldEnv._grade()`): a 32x32x32 lookup table per time of day in the existing tone-mapping pass. Vivid greens turn slightly toward olive and lose a little saturation; split toning (midday near neutral, morning cool shade with pale warm highlights, golden hour warm highlights over cooler shade); the deepest shadows open slightly. If you repaint turf or foliage textures, judge them on High or Ultra: they now read about 5-10% less saturated there than on Balanced.
+- Morning dew (`dew` uniform in terrain and grass shaders): a faint wet sheen on the mown turf toward the low sun.

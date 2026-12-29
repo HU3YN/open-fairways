@@ -64,6 +64,12 @@ var chase_dir := Vector3.FORWARD
 var flight_t := 0.0
 var shot_start := Vector3.ZERO
 
+# Round 90: the reaction shot after a long holed ball (game.gd cuts to it
+# with snap()): framed from in front of the golfer and toward the hole, so
+# his celebration is seen. INF = none.
+var react_at := Vector3.INF
+var react_dir := Vector3.FORWARD
+
 # Flyover
 var fly_points: Array[Vector3] = []
 var fly_looks: Array[Vector3] = []
@@ -656,6 +662,11 @@ func _update_targets(dt: float) -> void:
 			if near < 6.0:
 				target_pos = ball + chase_dir * 2.8 + Vector3.UP * 1.2
 				target_look = ball + Vector3.UP * 0.35
+			if react_at != Vector3.INF:
+				follow_speed = 3.0
+				var rs := Vector3(-react_dir.z, 0.0, react_dir.x)
+				target_pos = react_at + react_dir * 3.5 + rs * 0.5 + Vector3.UP * 1.55
+				target_look = react_at + Vector3.UP * 1.2
 		Mode.REPLAY:
 			if not _rp_cams.is_empty():
 				_rp_age += dt

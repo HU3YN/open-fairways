@@ -30,6 +30,10 @@ uniform vec3 mid_col : source_color = vec3(0.8, 0.8, 0.7);
 uniform float mid_amount = 0.0;
 // Round 25: (arid, alpine, coast) for the skyline; x < 0 = work it out from ground_col.
 uniform vec3 course_kind = vec3(-1.0, 0.0, 0.0);
+// Round 91: the photographic sky of High (1) and Ultra (2) on the full
+// renderer. 0 (Balanced, laptop mode) leaves the sky exactly as it was.
+// It only changes the sky you see, never the cubemap that lights the scene.
+uniform int photo = 0;
 
 // A distant watershed beyond the course's two geometric hill rings.
 // Follow a circle through the noise field to avoid a seam at north.
@@ -110,6 +114,37 @@ vec3 mountains(vec3 ray, vec3 sky_col, vec3 sun) {
 	return sky_col;
 }
 
+// Round 91 (High, Ultra): how a real clear sky's light varies with the
+// angle to the sun. Air scatters blue light most strongly toward and away
+// from the sun, so the sky is deepest about 90 degrees from it; a bright
+// white aureole hugs the sun (haze and dust scatter forward); the sky goes
+// pale and milky in a thin band along the horizon, where you look through
+// the most air; and with a low sun the sky opposite it picks up a faint
+// rose band above a bluer horizon.
+vec3 photo_sky(vec3 d, vec3 col, vec3 sun, vec3 sun_col) {
+	float h = max(d.y, 0.0);
+	float mu = dot(d, sun);
+	float upper = smoothstep(0.03, 0.45, h);
+	float ray = (mu * mu);
+	col *= mix(1.0, 0.86 + 0.2 * ray, upper);
+	// High overhead the clear sky deepens to a richer blue than the blend
+	// from the horizon gives.
+	col = mix(col, zenith_col * 0.92, upper * upper * 0.3);
+	// The milky band low on the horizon.
+	float band = exp(-h * 26.0);
+	vec3 milk = mix(horizon_col, vec3(dot(horizon_col, vec3(0.333))), 0.35) * 1.07;
+	col = mix(col, milk, band * 0.45);
+	// Forward scattering: a wide soft glow and a tight bright aureole.
+	float fwd = max(mu, 0.0);
+	col += sun_col * (pow(fwd, 220.0) * 0.55 + pow(fwd, 2600.0) * 2.4);
+	// A low sun: rose band opposite it.
+	float low = 1.0 - smoothstep(0.06, 0.42, sun.y);
+	float away = max(-mu, 0.0);
+	float rose = exp(-abs(h - 0.06) * 14.0) * away * low;
+	col = mix(col, col * vec3(1.12, 0.93, 1.0), rose * 0.55);
+	return col;
+}
+
 void sky() {
 	vec3 d = normalize(EYEDIR);
 	float h = d.y;
@@ -148,10 +183,24 @@ void sky() {
 		vec3 ccol = mix(lit, shade, thick * 0.55);
 		col = mix(col, ccol, cm * 0.92);
 	}
+	if (photo > 0 && LIGHT0_ENABLED && !AT_CUBEMAP_PASS && h > -0.02) {
+		col = photo_sky(d, col, LIGHT0_DIRECTION, LIGHT0_COLOR);
+	}
 	// Sun disk (drawn last so clouds don't hide all of it, sunlight is strong).
 	if (LIGHT0_ENABLED && !AT_CUBEMAP_PASS) {
 		float disk = smoothstep(0.99985, 0.99995, sd);
-		col += LIGHT0_COLOR * disk * 40.0;
+		if (photo > 0) {
+			// A smaller, crisper disk (about the real sun's size) whose edge
+			// is a little darker and redder than its middle (limb darkening);
+			// the glow round it is photo_sky's aureole and the camera's bloom.
+			float r = clamp(acos(clamp(dot(d, LIGHT0_DIRECTION), -1.0, 1.0)) / 0.0082, 0.0, 1.0);
+			disk = 1.0 - smoothstep(0.82, 1.0, r);
+			float mu_l = sqrt(max(1.0 - r * r, 0.0));
+			vec3 limb = vec3(0.45, 0.38, 0.30) + vec3(0.55, 0.62, 0.70) * mu_l;
+			col += LIGHT0_COLOR * disk * limb * 70.0;
+		} else {
+			col += LIGHT0_COLOR * disk * 40.0;
+		}
 	}
 	// Keep the scene's ambient radiance unchanged.
 	if (!AT_CUBEMAP_PASS && h > 0.0 && h < 0.43) {

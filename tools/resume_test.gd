@@ -74,7 +74,10 @@ func _wait(sec: float) -> void:
 
 func _play_test(main: Node) -> void:
 	var game: Game = null
-	for i in 200000:
+	# Round 92: by the clock (ten minutes at most), not by a count of frames,
+	# which ran out before the third hole on a busy machine.
+	var t_play := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t_play < 600000:
 		await process_frame
 		game = main.get("game")
 		if game and game.hole_k >= 2 and game.state == Game.S.AIM:

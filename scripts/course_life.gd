@@ -225,6 +225,7 @@ class Group:
 	var off_dir := Vector2.ZERO
 	var off_len := 0.0
 	var arrive := Vector2.INF
+	var held := false            # round 92: waiting down their hole until out of view
 	# Round 88: a greenkeeper raking a bunker (mode "rake").
 	var spots: Array = []
 	var tool: Node3D = null
@@ -2155,7 +2156,8 @@ func _process(dt: float) -> void:
 			_update_group(g, dt)
 	for v in _vehicles:
 		if v == _marshal:
-			_update_marshal(v, dt)
+			if not _gallery_seen:
+				_update_marshal(v, dt)
 		else:
 			_update_vehicle(v, dt)
 	_update_people(dt)
@@ -2199,6 +2201,7 @@ func _slow_update() -> void:
 		if _near_group:
 			for m: Person in _near_group.members:
 				m.hidden = gal
+		_show_marshal()
 	_slow_day()
 	_leaf_timer -= 0.5
 	if _leaf_timer <= 0.0:
@@ -2215,10 +2218,11 @@ func _slow_update() -> void:
 		if fd is Vector2 and (fs is float or fs is int):
 			sfx.call("set_wind_field", fd, float(fs), Vector2(_cam_pos.x, _cam_pos.z))
 	var cp := _cam_pos
-	if _mower:
-		_sfx_level("mower", _falloff(cp.distance_to(_mower.xf.origin), 40.0, 420.0) * 0.9)
-	if _club_root:
-		_sfx_level("club", _falloff(cp.distance_to(_club_centre), 30.0, 240.0))
+	# Round 92: a hole without a mower or a clubhouse turns their sound
+	# down (it carried on from the hole before at the level it was left at:
+	# the clubhouse murmur from the first tee over the whole of the second).
+	_sfx_level("mower", _falloff(cp.distance_to(_mower.xf.origin), 40.0, 420.0) * 0.9 if _mower else 0.0)
+	_sfx_level("club", _falloff(cp.distance_to(_club_centre), 30.0, 240.0) if _club_root else 0.0)
 	var near_spr := 1e9
 	for s in _sprinklers:
 		near_spr = minf(near_spr, cp.distance_to((s["root"] as Node3D).global_position))
@@ -2328,6 +2332,13 @@ func _update_tee_group(g: Group) -> void:
 				g.stage = 0
 		5:
 			if g.t <= 0.0:
+				# Round 92: everyone back at their spot beside the tee first
+				# (the last to hit set off from the tee, along a way that
+				# was never looked at, through a tree).
+				for m: Person in g.members:
+					if m.p.distance_to(m.target) > 0.3:
+						g.t = 1.0
+						return
 				# Not past the player's ball or the golfer.
 				var b := _live_ball()
 				var gp := _golfer_xz()
@@ -2335,10 +2346,9 @@ func _update_tee_group(g: Group) -> void:
 				if (b != Vector3.INF and _seg_dist(Vector2(b.x, b.z), g.tee, far_end) < 15.0) or (gp != Vector2.INF and _seg_dist(gp, g.tee, far_end) < 12.0):
 					g.t = 3.0
 					return
-				var side := Vector2(-g.off_dir.y, g.off_dir.x)
 				for k in n:
 					var m: Person = g.members[k]
-					m.target = g.tee + g.off_dir * (g.off_len - k * 1.6) + side * (k - (n - 1) * 0.5) * 1.5
+					m.target = _walk_off_spot(g, g.off_dir, g.off_len, k)
 				g.t = 120.0
 				g.stage = 6
 		6:
@@ -2346,7 +2356,16 @@ func _update_tee_group(g: Group) -> void:
 			for m: Person in g.members:
 				if m.p.distance_to(m.target) > 0.3:
 					there = false
-			if there or g.t <= 0.0:
+			if (there and not g.held) or g.t <= 0.0:
+				# Round 92: not while the camera can see them (they vanished
+				# in plain view); they wait down there until it looks away,
+				# looked at again every two seconds.
+				for m: Person in g.members:
+					if _in_clear_view(m.p):
+						g.t = 2.0
+						g.held = true
+						return
+				g.held = false
 				for m: Person in g.members:
 					m.gone = true
 				g.t = rng.randf_range(25.0, 50.0)
@@ -2356,9 +2375,18 @@ func _update_tee_group(g: Group) -> void:
 				if not _arrival_clear(g):
 					g.t = 3.0
 					return
+				# Round 92: each of them out of sight too, not only the spot
+				# they come from (one stepped out from behind a tree in view).
+				var from: Array = []
+				for k in n:
+					var q := g.arrive + Vector2(rng.randf_range(-1.2, 1.2), rng.randf_range(-1.2, 1.2))
+					if _in_clear_view(q):
+						g.t = 3.0
+						return
+					from.append(q)
 				for k in n:
 					var m: Person = g.members[k]
-					m.p = g.arrive + Vector2(rng.randf_range(-1.2, 1.2), rng.randf_range(-1.2, 1.2))
+					m.p = from[k]
 					m.yaw = atan2(g.waits[k].x - m.p.x, g.waits[k].y - m.p.y)
 					m.target = g.waits[k]
 					m.face = g.tee - m.target
@@ -2518,7 +2546,9 @@ func _update_vehicle(v: Vehicle, dt: float) -> void:
 	var hf := _gy(p.x + d.x * 1.0, p.y + d.y * 1.0)
 	var hb := _gy(p.x - d.x * 1.0, p.y - d.y * 1.0)
 	var fwd := Vector3(d.x, (hf - hb) / 2.0, d.y).normalized()
-	var y := (hf + hb) * 0.5
+	# Round 92: over a crest or the top of a bank, no lower than the ground
+	# under its middle (it sank a third of a metre in, from the wheels' mean).
+	var y := maxf((hf + hb) * 0.5, _gy(p.x, p.y))
 	var basis := Basis.looking_at(-fwd, Vector3.UP)
 	v.xf = Transform3D(basis, Vector3(p.x, y + v.lift, p.y))
 	v.node.global_transform = v.xf
@@ -2738,6 +2768,8 @@ const BIRD_RANGE := [150.0, 220.0, 300.0]
 const RAKE_RANGE := [140.0, 220.0, 300.0]
 ## A ball (on its way down or rolling) this close sends the birds up.
 const FLUSH_R := 16.0
+## Round 92: a flock's path stays at least this high over the ground.
+const FLOCK_CLEAR := 30.0
 ## The bird mesh's wingspan at scale 1 (metres).
 const BIRD_SPAN := 0.42
 
@@ -2843,7 +2875,9 @@ static func _closest_s(line: PackedVector2Array, cum: PackedFloat32Array, p: Vec
 ## A walk from a to b that stays off water and out of tree trunks, and
 ## away from this hole's line of play and green.
 func _walk_ok(a: Vector2, b: Vector2) -> bool:
-	var n := maxi(int(a.distance_to(b) / 3.0), 1)
+	# Round 92: every 1.5 m (it was 3 m, which let a walk pass right through
+	# a trunk standing between two checks).
+	var n := maxi(int(ceil(a.distance_to(b) / 1.5)), 1)
 	for k in n + 1:
 		var q := a.lerp(b, float(k) / n)
 		if _near_kept_tree(q, 1.2):
@@ -2870,7 +2904,7 @@ func _plan_walk_off(g: Group) -> void:
 	for ang in [0.0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]:
 		var d := g.shot_dir.rotated(ang)
 		for ln in [75.0, 55.0, 40.0, 30.0]:
-			if _walk_ok(g.tee, g.tee + d * (ln + 3.0)):
+			if _walk_ok(g.tee, g.tee + d * (ln + 3.0)) and _walk_off_ok(g, d, ln):
 				g.off_dir = d
 				g.off_len = ln
 				break
@@ -2894,6 +2928,45 @@ func _plan_walk_off(g: Group) -> void:
 		g.off_len = 0.0
 
 
+## Where member k walks off to (down their hole, side by side).
+func _walk_off_spot(g: Group, d: Vector2, ln: float, k: int) -> Vector2:
+	var n := g.members.size()
+	var side := Vector2(-d.y, d.x)
+	return g.tee + d * (ln - k * 1.6) + side * (k - (n - 1) * 0.5) * 1.5
+
+
+## Round 92: each of them walks from where they wait, beside the tee, to
+## their own spot down the hole, not along the middle line alone (they
+## walked through trees a couple of metres off it).
+func _walk_off_ok(g: Group, d: Vector2, ln: float) -> bool:
+	for k in g.members.size():
+		if not _walk_ok(g.waits[k], _walk_off_spot(g, d, ln, k)):
+			return false
+	return true
+
+
+## Round 92: would the camera see someone standing at p (chest height)?
+## In its view, within 320 m and not behind trees or the ground. Used so
+## people never vanish or appear in plain sight.
+func _in_clear_view(p: Vector2) -> bool:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		return false
+	var p3 := Vector3(p.x, _gy(p.x, p.y) + 1.2, p.y)
+	if cam.global_position.distance_to(p3) > 320.0:
+		return false
+	# In the picture (the lens's own angle; a little margin round the edge).
+	var l := cam.global_transform.affine_inverse() * p3
+	if l.z > -1.0:
+		return false
+	var vs := get_viewport().get_visible_rect().size
+	var aspect := maxf(vs.x / vs.y if vs.y > 1.0 else 0.0, 16.0 / 9.0)   # at least as wide as 16:9
+	var ty := tan(deg_to_rad(cam.fov * 0.5)) * 1.08
+	if absf(l.y / -l.z) > ty or absf(l.x / -l.z) > ty * aspect:
+		return false
+	return not _blocked(cam.global_position, p3)
+
+
 ## Can the next group come up now? Not while the player's ball, the golfer
 ## or the camera is near their way to the tee.
 func _arrival_clear(g: Group) -> bool:
@@ -2904,7 +2977,7 @@ func _arrival_clear(g: Group) -> bool:
 	if gp != Vector2.INF and _seg_dist(gp, g.arrive, g.tee) < 15.0:
 		return false
 	var c2 := Vector2(_cam_pos.x, _cam_pos.z)
-	return c2.distance_to(g.arrive) > 30.0
+	return c2.distance_to(g.arrive) > 30.0 and not _in_clear_view(g.arrive)
 
 
 # --- the other groups' balls --------------------------------------------------
@@ -3170,11 +3243,24 @@ func _try_marshal() -> void:
 	v.s = _marshal_s
 	_marshal_basis = Basis.looking_at(-_path_fwd(v, v.s, 1.0), Vector3.UP)
 	_pose_marshal(v)
-	v.node.visible = true
-	for pr: Person in v.riders:
-		pr.hidden = false
 	_vehicles.append(v)
 	_marshal_ready = true
+	_show_marshal()
+
+
+## Round 92: no marshal's cart while a tournament gallery is out: it drove
+## and parked on the hole's cart path, through the spectators standing on it
+## (the tournament has its own marshals on foot with their QUIET signs).
+func _show_marshal() -> void:
+	var v := _marshal
+	if v == null or not _marshal_ready:
+		return
+	v.node.visible = not _gallery_seen
+	for pr: Person in v.riders:
+		pr.hidden = _gallery_seen
+	if _gallery_seen:
+		v.v = 0.0
+		v.moving = false
 
 
 ## Where the marshal parks to watch: down the path ahead of the ball, well
@@ -3242,7 +3328,8 @@ func _pose_marshal(v: Vehicle) -> void:
 	var hf := _gy(p.x + f2.x, p.y + f2.y)
 	var hb := _gy(p.x - f2.x, p.y - f2.y)
 	var fwd := Vector3(f2.x, (hf - hb) * 0.5, f2.y).normalized()
-	v.xf = Transform3D(Basis.looking_at(-fwd, Vector3.UP), Vector3(p.x, (hf + hb) * 0.5 + v.lift, p.y))
+	var y := maxf((hf + hb) * 0.5, _gy(p.x, p.y))    # round 92: as _update_vehicle
+	v.xf = Transform3D(Basis.looking_at(-fwd, Vector3.UP), Vector3(p.x, y + v.lift, p.y))
 	v.node.global_transform = v.xf
 
 
@@ -3383,6 +3470,13 @@ func _spawn_flock(cp: Vector3, f2: Vector2) -> void:
 	_flock_dir = Vector3(d2.x, rng.randf_range(-0.03, 0.05), d2.y).normalized()
 	_flock_side = Vector3(-d2.y, 0.0, d2.x)
 	_flock_len = half * 2.0
+	# Round 92: high enough over the whole crossing, not only over its middle
+	# (on the hills they flew through the ground and the trees on it).
+	var lift := 0.0
+	for k in 18:
+		var q := _flock_a + _flock_dir * (_flock_len * k / 17.0)
+		lift = maxf(lift, _gy(q.x, q.z) + FLOCK_CLEAR - q.y)
+	_flock_a.y += lift
 	_flock_t = 0.0
 	_flock_on = true
 	_flock_mmi.visible = true
@@ -3434,6 +3528,10 @@ func _place_ground_birds() -> void:
 			continue
 		if q.distance_to(b2) < 45.0 or q.distance_to(c2) < 40.0:
 			continue
+		# Round 92: not put down in plain view near the camera (they
+		# appeared out of nowhere 75 m in front of it).
+		if q.distance_to(c2) < 110.0 and _in_clear_view(q):
+			continue
 		spot = q
 		break
 	if spot == Vector2.INF:
@@ -3457,6 +3555,12 @@ func _flush_birds(from: Vector2) -> void:
 	var c2 := Vector2(_gb_c.x, _gb_c.z)
 	var away := (c2 - from)
 	away = away.normalized() if away.length() > 0.1 else Vector2.from_angle(rng.randf() * TAU)
+	# Round 92: away down the open fairway (up or down the hole), not
+	# straight off its side into the trees.
+	var ax := layout.route_dir(layout.route_project(c2).x)
+	if ax.dot(away) < 0.0:
+		ax = -ax
+	away = (ax * 0.8 + away * 0.2).normalized()
 	for i in _gbirds.size():
 		var g: Dictionary = _gbirds[i]
 		var d := away.rotated(rng.randf_range(-0.7, 0.7))
@@ -3497,7 +3601,21 @@ func _update_ground_birds(dt: float) -> void:
 		var v: Vector3 = g["v"]
 		var hz := Vector2(v.x, v.z)
 		hz = hz.normalized() * move_toward(hz.length(), 10.5, dt * 5.0)
-		v = Vector3(hz.x, move_toward(v.y, 1.1, dt * 1.4), hz.y)
+		# Round 92: climb harder for rising ground or a tree ahead (they
+		# flew into the hillside and through crowns). Trees are looked
+		# for a few times a second, the ground every frame.
+		var bp: Vector3 = g["p"]
+		var ahead := bp + Vector3(hz.x, 0.0, hz.y) * 1.6
+		var up := 1.1
+		if ahead.y < _gy(ahead.x, ahead.z) + 8.0:
+			up = 4.5
+		g["chk"] = float(g.get("chk", 0.0)) - dt
+		if float(g["chk"]) <= 0.0:
+			g["chk"] = 0.25
+			g["climb"] = _tree_ahead(ahead)
+		if g.get("climb", false):
+			up = 5.0
+		v = Vector3(hz.x, move_toward(v.y, up, dt * (6.0 if up > 1.1 else 1.4)), hz.y)
 		g["v"] = v
 		g["p"] = (g["p"] as Vector3) + v * dt
 		_gb_mm.set_instance_custom_data(i, Color(g["ph"], 1.0, 1.0, 0.0))
@@ -3506,6 +3624,17 @@ func _update_ground_birds(dt: float) -> void:
 		_gb_state = 0
 		_gb_mmi.visible = false
 		_gb_t = rng.randf_range(35.0, 80.0)
+
+
+## Round 92: a tree's crown at (or just below) p, for the birds flying off.
+func _tree_ahead(p: Vector3) -> bool:
+	for e in _trees_near(Vector2(p.x, p.z), 14.0):
+		if e.get("hidden", false):
+			continue
+		var top: float = float(e["y"]) + float(e["h"]) + 3.0
+		if p.y < top and Vector2(e["x"], e["z"]).distance_to(Vector2(p.x, p.z)) < float(e["r"]) + 3.0:
+			return true
+	return false
 
 
 # --- every frame and twice a second -----------------------------------------
