@@ -690,12 +690,15 @@ func _near_trunk(p: Vector2, r: float) -> bool:
 
 
 ## p moved out to at least clear from the edge of any trunk it is inside.
+const NO_TRUNKS := []   # round 99: one shared empty cell (no new array per look-up)
+
+
 func _round_trunks(p: Vector2, clear: float) -> Vector2:
 	var kx := floori(p.x / 4.0)
 	var kz := floori(p.y / 4.0)
 	for i in range(kx - 1, kx + 2):
 		for j in range(kz - 1, kz + 2):
-			for t in _trunk_cells.get(Vector2i(i, j), []):
+			for t in _trunk_cells.get(Vector2i(i, j), NO_TRUNKS):
 				var tt: Vector3 = t
 				var off := p - Vector2(tt.x, tt.y)
 				var need := tt.z + clear
@@ -1204,7 +1207,13 @@ func ao_moving_spots(cam: Vector2, reach: float) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	var r2 := reach * reach
 	for f in _followers:
-		var p := _line_pos(f["line"], f["u"], f["d"])
+		# Round 99: most of them stand still; their spot is kept until
+		# they move.
+		if f.get("ao_u", NAN) != f["u"] or f.get("ao_d", NAN) != f["d"]:
+			f["ao_u"] = f["u"]
+			f["ao_d"] = f["d"]
+			f["ao_p"] = _line_pos(f["line"], f["u"], f["d"])
+		var p: Vector2 = f["ao_p"]
 		if p.distance_squared_to(cam) < r2:
 			out.append(p)
 	for m in _marshals:
@@ -1665,10 +1674,14 @@ func _update_passer(f: Dictionary, dt: float) -> void:
 			f["u"] = -6.0 if from_start else umax + 6.0
 			f["target"] = umax + 6.0 if from_start else -6.0
 		else:
-			mm.set_instance_transform(f["index"], zero)
-			if f.has("item_mm"):
-				(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], zero)
+			# Round 99: hidden once while away (it was every frame).
+			if not f.get("away_hidden", false):
+				f["away_hidden"] = true
+				mm.set_instance_transform(f["index"], zero)
+				if f.has("item_mm"):
+					(f["item_mm"] as MultiMesh).set_instance_transform(f["item_i"], zero)
 			return
+	f["away_hidden"] = false
 	var du: float = float(f["target"]) - float(f["u"])
 	f["u"] = float(f["u"]) + signf(du) * minf(absf(du), float(f["speed"]) * dt * _move_k)
 	if absf(du) < 0.1:
