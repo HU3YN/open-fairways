@@ -268,3 +268,14 @@ Ultra rough colour, and Morning and Golden hour on every level. Midday on Balanc
 - Golden hour: the low sun lights flat ground weakly (at 12 degrees it delivers about a fifth of its strength), so in a real evening photo the open sky fills the shade and the camera exposes the land brighter. Ours kept the midday exposure and lowered the fill, so shade went near-black green (Balanced shade about RGB 5-13, 15-34, 0-9). Exposure is now x1.3 for Golden hour and the fill 1.7 (was 0.8); shade sits around RGB 16-30, 38-59, 5-17 and sunlit turf reads golden yellow-green.
 - Morning: the mist was a white wall over the far half of the course on Balanced, so the fog is x1.25 the course's (was x1.7). The sun is a touch warmer, the fill a little stronger and exposure x1.1.
 - Matched captures are in the round's notes (/tmp/r78_compare on the build machine). If you rework the golden-hour sky or turf, a slightly cooler tint in deep shade would be more photographic, but keep the rough's red above about 0.2 (sRGB) or ACES turns it teal again.
+
+## Round 88 (Claude)
+
+Course life on a playing day, all in code (`scripts/course_life.gd`), using the existing crowd people, life.glb carts and the rake prop; no asset was edited.
+
+- Birds are a procedural 40-odd-triangle silhouette (`CourseLife._bird_mesh()`, flapped by `shaders/life_birds.gdshader`): small dark birds on the parkland courses, pale gulls on the coast, bigger dark birds in the desert. They cross the sky in loose flocks and feed on the fairway ahead, flying off when a ball lands near them.
+- The greenkeeper raking the neighbouring hole's bunker uses `Props.rake()`; his arms hang at his sides because the crowd meshes have no hold-a-tool pose.
+
+Requests, if you want to take it further:
+- A tiny **bird** mesh set in life.glb (perched with wings folded, wings up, wings down; under 150 triangles each, beak along +Z, about 0.4 m span for a songbird and 1 m for a gull). The code would swap them in for the procedural silhouette with no other change.
+- A **hold a long tool** arm pose for one of the standing crowd meshes (both hands together at hip height, forward), for the greenkeeper's rake and a marshal's sign.

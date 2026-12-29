@@ -68,6 +68,7 @@ var volume_btns := {}                    # key -> VolumeButton
 var settings_open := false
 var rumble_btn: Button
 var rides_btn: Button     # round 67
+var highlights_btn: Button     # round 89
 var unplayable_btn: Button
 var prac_spot_btn: Button
 var prac_hole_btn: Button
@@ -116,6 +117,8 @@ var end_stats_panel: PanelContainer
 var play_ui: Control
 var intro_card: HoleIntroCard
 var shot_strip: ShotStrip
+var flight_trace: FlightTrace     # round 89: live ball speed, height and carry in the air
+var replay_caption: Label         # round 89: what a highlight replay is showing
 
 
 func _ready() -> void:
@@ -156,6 +159,7 @@ func _ready() -> void:
 	_build_toast()
 	_build_hint()
 	_build_shot_strip()
+	_build_flight_trace()
 	_build_intro_card()
 	_build_help()
 	_build_book()
@@ -647,12 +651,25 @@ func _build_hint() -> void:
 	replay_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	replay_badge.visible = false
 	play_ui.add_child(replay_badge)
+	# Round 89: under the tab, what a highlight is ("8 FT FROM 164 YDS").
+	replay_caption = label("", f_cond_semi, 24, TEXT)
+	replay_caption.add_theme_stylebox_override("normal", pill_style(Color(PANEL, 0.82), Color(0, 0, 0, 0), 16.0, 3.0))
+	replay_caption.anchor_left = 0.5
+	replay_caption.anchor_right = 0.5
+	replay_caption.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	replay_caption.offset_top = EDGE + 46
+	replay_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	replay_caption.visible = false
+	play_ui.add_child(replay_caption)
 
 
-func show_replay(on: bool) -> void:
+func show_replay(on: bool, caption := "") -> void:
 	if replay_badge:
 		replay_badge.visible = on
 		replay_badge.modulate.a = 1.0
+	if replay_caption:
+		replay_caption.text = caption.to_upper()
+		replay_caption.visible = on and caption != ""
 
 
 ## Round 31: the yardage book. While V is held during aim, a card lists
@@ -838,6 +855,8 @@ func _build_pause() -> void:
 	rumble_btn.custom_minimum_size = Vector2(420, 56)
 	rides_btn = button("Cart rides: on", "rides", settings_box)     # round 67: ride the cart between shots
 	rides_btn.custom_minimum_size = Vector2(420, 56)
+	highlights_btn = button("Replays: big shots", "highlights", settings_box)     # round 89: automatic highlight replays
+	highlights_btn.custom_minimum_size = Vector2(420, 56)
 	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	settings_box.add_child(hint)
@@ -878,6 +897,7 @@ func show_settings(on: bool, from_menu := false) -> void:
 		if on:
 			set_rumble_label(Game.load_rumble())
 			set_rides_label(Game.load_rides())
+			set_highlights_label(Game.load_highlights())
 	if on:
 		(volume_btns["master"] as Button).grab_focus()
 	elif not from_menu:
@@ -925,6 +945,11 @@ func set_practice(on: bool) -> void:
 func set_rides_label(on: bool) -> void:
 	if rides_btn:
 		rides_btn.text = "CART RIDES: ON" if on else "CART RIDES: OFF"
+
+
+func set_highlights_label(v: int) -> void:
+	if highlights_btn:
+		highlights_btn.text = "REPLAYS: " + String(Game.HIGHLIGHT_NAMES[clampi(v, 0, Game.HIGHLIGHT_NAMES.size() - 1)]).to_upper()
 
 
 func set_rumble_label(on: bool) -> void:
@@ -1091,6 +1116,11 @@ func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
 	_toast_anim()
 
 
+## Round 89: the toast fades out now (a replay is starting over it).
+func clear_toast() -> void:
+	toast_t = minf(toast_t, TOAST_OUT)
+
+
 func hint(text: String) -> void:
 	var k := text.find(HINT_SEP)
 	if k < 0:
@@ -1209,6 +1239,20 @@ func _build_shot_strip() -> void:
 	shot_strip.offset_top = -196
 	shot_strip.offset_bottom = -128
 	play_ui.add_child(shot_strip)
+
+
+## Round 89: the live trace card, bottom left (where the club card sits
+## while you aim; that card is faded out while the ball flies).
+func _build_flight_trace() -> void:
+	flight_trace = FlightTrace.new()
+	flight_trace.hud = self
+	flight_trace.anchor_top = 1.0
+	flight_trace.anchor_bottom = 1.0
+	flight_trace.offset_left = EDGE
+	flight_trace.offset_right = EDGE + FlightTrace.W
+	flight_trace.offset_top = -EDGE - FlightTrace.H
+	flight_trace.offset_bottom = -EDGE
+	play_ui.add_child(flight_trace)
 
 
 func _build_intro_card() -> void:

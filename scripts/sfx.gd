@@ -436,8 +436,9 @@ const LIFE_LAYERS := {
 const LIFE_BY_KIND := {"coast": ["wind", "waves"], "forest": ["wind", "leaves"], "desert": ["wind", "insects"]}
 ## Far-away layers course_life drives; Balanced gets none, High the first two.
 const LIFE_FAR := ["mower", "club", "sprinkler", "cart"]
-## One-shots: another group's club strike and their polite clapping.
-const LIFE_SHOTS := {"strike": "life_strike", "clap": "life_clap"}
+## One-shots: another group's club strike and their polite clapping, and
+## (round 88) birds flying up off the fairway.
+const LIFE_SHOTS := {"strike": "life_strike", "clap": "life_clap", "flap": "bird_flap"}
 
 var life_quality := 1
 var life_players := {}   # name -> AudioStreamPlayer

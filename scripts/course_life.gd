@@ -179,6 +179,12 @@ class Person:
 	var dodge_t := 0.0
 	var dodge_to := Vector2.INF   # where they stepped to (their target while it lasts)
 	var dodge_back := Vector2.ZERO
+	# Round 88: walked off down their hole (drawn nowhere until the next
+	# group arrives), keeps facing `face` while shuffling (raking), and the
+	# group they play in (for where their ball goes).
+	var gone := false
+	var fix_face := false
+	var group = null
 
 
 class Vehicle:
@@ -214,6 +220,15 @@ class Group:
 	var turn := 0
 	var offsets: Array = []      # sideways spread while walking
 	var green := Vector2.ZERO
+	# Round 88: the next-tee group walks off down their hole after teeing
+	# off (off_dir, off_len) and the next group arrives from `arrive`.
+	var off_dir := Vector2.ZERO
+	var off_len := 0.0
+	var arrive := Vector2.INF
+	# Round 88: a greenkeeper raking a bunker (mode "rake").
+	var spots: Array = []
+	var tool: Node3D = null
+	var rake_t := 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -250,13 +265,18 @@ func setup(p_world: HoleWorld, p_quality: int, p_sfx = null) -> void:
 	if kind == "coastal":
 		_build_lighthouse()
 	_build_town()
-	_build_people_meshes()
 	_build_small_life()
+	_build_raker()
+	_prepare_marshal()
+	_build_people_meshes()
+	_build_balls()
+	_build_birds()
 	if sfx and sfx.has_method("set_ambience"):
 		sfx.call("set_ambience", String(theme.get("ambience", "forest")), quality)
 	stats = {"people": _people.size(), "vehicles": _vehicles.size(), "groups": _groups.size(),
 		"sprinklers": _sprinklers.size(), "clubhouse": _club_root != null, "neighbour": not _fair.is_empty(),
-		"next_tee": _near_root != null, "ms_index": (t_index - t0) / 1000.0, "ms_total": (Time.get_ticks_usec() - t0) / 1000.0}
+		"next_tee": _near_root != null, "raker": not _rakers.is_empty(), "marshal": _marshal != null,
+		"balls": _balls.size(), "flock": _flock.size(), "ground_birds": _gbirds.size(), "ms_index": (t_index - t0) / 1000.0, "ms_total": (Time.get_ticks_usec() - t0) / 1000.0}
 	_update_people(0.0)
 
 
@@ -1055,6 +1075,8 @@ func _build_neighbour_hole() -> void:
 	sand.a = 1.0
 	var bpos := green + gr * 15.5 - end_dir * 4.0
 	_disc(bpos, 4.0, 0.0, sand, sand, 0.12, Vector2(1.5, 0.8), atan2(end_dir.y, end_dir.x))
+	_fair["bunker"] = bpos
+	_fair["bunker_dir"] = end_dir
 	# Tee box at the start.
 	var tee_dir := (line[2] - line[0]).normalized()
 	var tee := line[0] - tee_dir * 12.0
@@ -1119,6 +1141,7 @@ func _make_walk_group(gi: int) -> void:
 		var pos := _group_spot(g, here, k)
 		var pr := _new_person(pos, _dir_at(g, here))
 		pr.on_strike = _on_far_strike.bind(pr)
+		pr.group = g
 		g.members.append(pr)
 	g.stage = 0
 	g.t = rng.randf_range(2.0, 8.0) + gi * 20.0
@@ -1212,7 +1235,7 @@ func cart_blocked(p: Vector2, skip: Vehicle) -> String:
 		if Vector2(o.x, o.z).distance_squared_to(p) < 2.0 * 2.0:
 			return "cart"
 	for pr: Person in _people:
-		if pr.vehicle == null and not pr.hidden and pr.p.distance_squared_to(p) < 0.9 * 0.9:
+		if pr.vehicle == null and not pr.hidden and not pr.gone and pr.p.distance_squared_to(p) < 0.9 * 0.9:
 			return "person"
 	return ""
 
@@ -1226,7 +1249,7 @@ func honk(p: Vector2, fwd: Vector2) -> int:
 	var n := 0
 	var right := Vector2(-fwd.y, fwd.x)
 	for pr: Person in _people:
-		if pr.vehicle != null or pr.hidden or pr.seated:
+		if pr.vehicle != null or pr.hidden or pr.gone or pr.seated:
 			continue
 		var to := pr.p - p
 		var d := to.length()
@@ -1414,8 +1437,11 @@ func _build_next_tee() -> void:
 		g.waits.append(w)
 		var pr := _new_person(w, (best - w))
 		pr.on_strike = _on_near_strike.bind(pr)
+		pr.group = g
 		g.members.append(pr)
 	g.t = rng.randf_range(1.0, 5.0)
+	g.green = gc
+	_plan_walk_off(g)
 	_groups.append(g)
 	_near_group = g
 	# Their cart, parked beside the tee.
@@ -2128,9 +2154,13 @@ func _process(dt: float) -> void:
 		for g in _groups:
 			_update_group(g, dt)
 	for v in _vehicles:
-		_update_vehicle(v, dt)
+		if v == _marshal:
+			_update_marshal(v, dt)
+		else:
+			_update_vehicle(v, dt)
 	_update_people(dt)
 	_update_sprinklers(dt)
+	_update_day(dt, cam, cfwd)
 	if _bf_mm or not _animals.is_empty():
 		_update_small_life(dt, _cam_pos, cfwd)
 	_tick -= dt
@@ -2169,6 +2199,7 @@ func _slow_update() -> void:
 		if _near_group:
 			for m: Person in _near_group.members:
 				m.hidden = gal
+	_slow_day()
 	_leaf_timer -= 0.5
 	if _leaf_timer <= 0.0:
 		_leaf_timer = 2.0
@@ -2233,10 +2264,14 @@ func _on_near_strike(pr: Person) -> void:
 	if _gallery_seen:
 		return
 	_sfx_event("strike", Vector3(pr.p.x, _gy(pr.p.x, pr.p.y), pr.p.y), -16.0)
+	if pr.group != null:
+		_tee_ball(pr, pr.group)
 
 
 func _on_far_strike(pr: Person) -> void:
 	_sfx_event("strike", Vector3(pr.p.x, _gy(pr.p.x, pr.p.y), pr.p.y), -16.0)
+	if pr.group != null:
+		_fairway_ball(pr, pr.group)
 
 
 func _update_group(g: Group, dt: float) -> void:
@@ -2248,6 +2283,8 @@ func _update_group(g: Group, dt: float) -> void:
 			_update_walk_group(g)
 		"stroll":
 			_update_stroll(g)
+		"rake":
+			_update_rake(g, dt)
 
 
 ## Next tee: one at a time, a golfer walks onto the tee, swings and walks back.
@@ -2281,7 +2318,64 @@ func _update_tee_group(g: Group) -> void:
 				g.t = rng.randf_range(4.0, 9.0)
 				if g.turn % n == 0:
 					g.t = rng.randf_range(18.0, 35.0)
+					# Round 88: all have hit, so they walk off down their
+					# hole after their balls, and later the group behind
+					# them comes up to the tee.
+					if g.off_len > 0.0:
+						g.t = rng.randf_range(2.0, 4.0)
+						g.stage = 5
+						return
 				g.stage = 0
+		5:
+			if g.t <= 0.0:
+				# Not past the player's ball or the golfer.
+				var b := _live_ball()
+				var gp := _golfer_xz()
+				var far_end := g.tee + g.off_dir * g.off_len
+				if (b != Vector3.INF and _seg_dist(Vector2(b.x, b.z), g.tee, far_end) < 15.0) or (gp != Vector2.INF and _seg_dist(gp, g.tee, far_end) < 12.0):
+					g.t = 3.0
+					return
+				var side := Vector2(-g.off_dir.y, g.off_dir.x)
+				for k in n:
+					var m: Person = g.members[k]
+					m.target = g.tee + g.off_dir * (g.off_len - k * 1.6) + side * (k - (n - 1) * 0.5) * 1.5
+				g.t = 120.0
+				g.stage = 6
+		6:
+			var there := true
+			for m: Person in g.members:
+				if m.p.distance_to(m.target) > 0.3:
+					there = false
+			if there or g.t <= 0.0:
+				for m: Person in g.members:
+					m.gone = true
+				g.t = rng.randf_range(25.0, 50.0)
+				g.stage = 7
+		7:
+			if g.t <= 0.0:
+				if not _arrival_clear(g):
+					g.t = 3.0
+					return
+				for k in n:
+					var m: Person = g.members[k]
+					m.p = g.arrive + Vector2(rng.randf_range(-1.2, 1.2), rng.randf_range(-1.2, 1.2))
+					m.yaw = atan2(g.waits[k].x - m.p.x, g.waits[k].y - m.p.y)
+					m.target = g.waits[k]
+					m.face = g.tee - m.target
+					m.outfit = _outfit(FEMALE[m.variant])
+					m.gone = false
+				g.turn = 0
+				g.stage = 8
+		8:
+			var at_tee := true
+			for m: Person in g.members:
+				if m.p.distance_to(m.target) > 0.3:
+					at_tee = false
+			if at_tee:
+				g.t = rng.randf_range(5.0, 10.0)
+				g.stage = 0
+	if g.stage >= 5:
+		return
 	# The others watch whoever is on the tee.
 	for m: Person in g.members:
 		if m != pr and m.p.distance_to(m.target) < 0.2:
@@ -2485,7 +2579,7 @@ func _update_people(dt: float) -> void:
 				var dist := step.length()
 				var mv := minf(dist, pr.speed * dt * _move_k)
 				pr.p += step / dist * mv
-				var want := atan2(step.x, step.y)
+				var want := atan2(step.x, step.y) if not pr.fix_face else atan2(pr.face.x, pr.face.y)
 				pr.yaw = lerp_angle(pr.yaw, want, clampf(dt * 6.0, 0.0, 1.0))
 				# Round 79: stride to suit the speed (the shader's full stride
 				# covers 1.45 m/s at size 1), so the feet don't slide.
@@ -2504,7 +2598,7 @@ func _update_people(dt: float) -> void:
 				var sp: Array = swing_pose(state - 2.0)
 				if float(sp[1]) > 0.5:
 					club_xf = xf * club_transform(state - 2.0)
-		if pr.hidden:
+		if pr.hidden or pr.gone:
 			xf = Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(0, -500, 0))
 			club_xf = xf
 		var cu := pr.outfit
@@ -2530,6 +2624,8 @@ func ao_still_nodes() -> Array:
 			skip[v.node] = true
 	for a in _animals:
 		skip[a["node"]] = true
+	for n in _moving_nodes:
+		skip[n] = true
 	var out: Array = []
 	for c in get_children():
 		if c is Node3D and not (c is GeometryInstance3D and not (c is MeshInstance3D)) and not skip.has(c):
@@ -2551,7 +2647,7 @@ func ao_moving(cam: Vector2, reach: float) -> Array:
 			if mi:
 				out.append(["cart", mi, mi.mesh])
 	for pr: Person in _people:
-		if pr.vehicle == null and not pr.hidden and is_nan(pr.y) and pr.p.distance_squared_to(cam) < r2:
+		if pr.vehicle == null and not pr.hidden and not pr.gone and is_nan(pr.y) and pr.p.distance_squared_to(cam) < r2:
 			out.append(["person", pr.p])
 	return out
 
@@ -2617,3 +2713,825 @@ func debug_dump() -> Dictionary:
 	return {"trees": trees, "points": pts, "route": route, "cams": cams, "fair": fair, "path": path, "taken": taken,
 		"hw": layout.hw, "oob": layout.oob, "green": [layout.green_c.x, layout.green_c.y], "tee": [layout.tee_pos.x, layout.tee_pos.y],
 		"bbox": [layout.bbox.position.x, layout.bbox.position.y, layout.bbox.end.x, layout.bbox.end.y]}
+
+
+# ---------------------------------------------------------------------------
+# Round 88: a playing day. The other groups' balls in the air, the next-tee
+# group walking off after their drives while the group behind comes up, a
+# greenkeeper raking the neighbouring hole's bunker, the marshal's cart on
+# this hole's cart path (High and Ultra), birds crossing the sky and birds
+# on the fairway ahead that fly off when a ball lands near them.
+#
+# Cheap on Balanced: the balls and the birds are two or three small
+# MultiMeshes that are hidden (no draw) while nothing is in the air or on
+# the ground, the rake is drawn only near the camera, and only a handful of
+# transforms change per frame.
+# ---------------------------------------------------------------------------
+
+const LIFE_BALLS := [3, 4, 6]
+const FLOCK := [5, 7, 9]
+const GROUND_BIRDS := [3, 4, 6]
+## Seconds between flocks crossing the sky (Balanced, High, Ultra).
+const FLOCK_GAP := [[70.0, 140.0], [45.0, 100.0], [35.0, 80.0]]
+## How far away the birds on the ground and the greenkeeper's rake are drawn.
+const BIRD_RANGE := [150.0, 220.0, 300.0]
+const RAKE_RANGE := [140.0, 220.0, 300.0]
+## A ball (on its way down or rolling) this close sends the birds up.
+const FLUSH_R := 16.0
+## The bird mesh's wingspan at scale 1 (metres).
+const BIRD_SPAN := 0.42
+
+var _hide_xf := Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(0, -500, 0))
+var _px := 0.002                 # one pixel's size at 1 m from the camera (m)
+var _moving_nodes: Array = []    # left out of the ground shade's still list
+
+var _ball_mm: MultiMesh
+var _ball_mmi: MultiMeshInstance3D
+var _balls: Array = []
+var _balls_on := 0
+
+var _bird_mat: ShaderMaterial
+var _bird_scale := 1.0
+var _flock_mm: MultiMesh
+var _flock_mmi: MultiMeshInstance3D
+var _flock: Array = []           # [{"off": Vector3 (along, up, side), "ph": float}]
+var _flock_n := 0
+var _flock_on := false
+var _flock_t := 0.0
+var _flock_wait := 20.0
+var _flock_a := Vector3.ZERO
+var _flock_dir := Vector3.FORWARD
+var _flock_side := Vector3.RIGHT
+var _flock_len := 0.0
+var _flock_speed := 10.0
+var _gb_mm: MultiMesh
+var _gb_mmi: MultiMeshInstance3D
+var _gbirds: Array = []          # [{"p": Vector3, "v": Vector3, "yaw", "ph", "t"}]
+var _gb_state := 0               # 0 none, 1 feeding on the ground, 2 flying off
+var _gb_t := 4.0
+var _gb_c := Vector3.INF
+
+var _rakers: Array = []
+var _marshal: Vehicle = null
+var _marshal_ready := false
+var _marshal_tries := 0
+var _marshal_s := 0.0
+var _marshal_ball := Vector2.INF
+var _marshal_prev := Vector2.INF
+var _marshal_basis := Basis.IDENTITY
+
+
+# --- the player's game ------------------------------------------------------
+
+func _game() -> Node:
+	var g := world.get_parent() if world else null
+	if g != null and "ball_pos" in g and "state" in g:
+		return g
+	return null
+
+
+## The player's ball now (in the air too), or INF outside a game.
+func _live_ball() -> Vector3:
+	var g := _game()
+	if g == null:
+		return Vector3.INF
+	var b = g.get("ball")
+	if b != null and int(g.get("state")) == Game.S.FLIGHT:
+		return b.pos
+	return g.get("ball_pos")
+
+
+func _ball_flying() -> bool:
+	var g := _game()
+	return g != null and int(g.get("state")) == Game.S.FLIGHT
+
+
+func _golfer_xz() -> Vector2:
+	var g := _game()
+	if g == null:
+		return Vector2.INF
+	var gf = g.get("golfer")
+	if gf is Node3D and is_instance_valid(gf) and (gf as Node3D).is_inside_tree():
+		var o: Vector3 = (gf as Node3D).global_position
+		return Vector2(o.x, o.z)
+	return Vector2.INF
+
+
+static func _seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var l2 := ab.length_squared()
+	if l2 < 0.0001:
+		return p.distance_to(a)
+	return p.distance_to(a + ab * clampf((p - a).dot(ab) / l2, 0.0, 1.0))
+
+
+static func _closest_s(line: PackedVector2Array, cum: PackedFloat32Array, p: Vector2) -> float:
+	var best := 1e18
+	var bs := 0.0
+	for i in line.size() - 1:
+		var a := line[i]
+		var ab := line[i + 1] - a
+		var l2 := maxf(ab.length_squared(), 0.0001)
+		var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+		var d2 := p.distance_squared_to(a + ab * t)
+		if d2 < best:
+			best = d2
+			bs = cum[i] + sqrt(l2) * t
+	return bs
+
+
+## A walk from a to b that stays off water and out of tree trunks, and
+## away from this hole's line of play and green.
+func _walk_ok(a: Vector2, b: Vector2) -> bool:
+	var n := maxi(int(a.distance_to(b) / 3.0), 1)
+	for k in n + 1:
+		var q := a.lerp(b, float(k) / n)
+		if _near_kept_tree(q, 1.2):
+			return false
+		for e in _trees_near(q, 2.5):
+			if not e.get("hidden", false) and Vector2(e["x"], e["z"]).distance_to(q) < 1.1:
+				return false
+		var sf := terrain.surface_cell(q.x, q.y)
+		if sf == HoleLayout.Surf.WATER or sf == HoleLayout.Surf.SAND:
+			return false
+		if layout.has_sea and layout.sea_sdf(q) > -4.0:
+			return false
+		if layout.pond_count > 0 and layout.pond_sdf(q) < 2.0:
+			return false
+		if k > 0 and (layout.green_sdf(q) < 10.0 or layout.fairway_sdf(q) < 8.0 or _lat(q) < layout.hw + 8.0):
+			return false
+	return true
+
+
+# --- the next-tee group walks off and the next one arrives ------------------
+
+func _plan_walk_off(g: Group) -> void:
+	g.off_len = 0.0
+	for ang in [0.0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]:
+		var d := g.shot_dir.rotated(ang)
+		for ln in [75.0, 55.0, 40.0, 30.0]:
+			if _walk_ok(g.tee, g.tee + d * (ln + 3.0)):
+				g.off_dir = d
+				g.off_len = ln
+				break
+		if g.off_len > 0.0:
+			break
+	if g.off_len <= 0.0:
+		return
+	# The group behind comes from the side of the tee nearer this green
+	# (they have just played it), never across it.
+	var to_green := (g.green - g.tee).normalized()
+	g.arrive = Vector2.INF
+	for ang in [1.2, -1.2, 1.5, -1.5, 1.8, -1.8, 2.2, -2.2, 0.9, -0.9, 2.6, -2.6, PI]:
+		for dist in [24.0, 18.0, 30.0, 14.0]:
+			var q: Vector2 = g.tee + to_green.rotated(ang) * dist
+			if _walk_ok(q, g.waits[0]) and _walk_ok(q, g.waits[g.waits.size() - 1]):
+				g.arrive = q
+				break
+		if g.arrive != Vector2.INF:
+			break
+	if g.arrive == Vector2.INF:
+		g.off_len = 0.0
+
+
+## Can the next group come up now? Not while the player's ball, the golfer
+## or the camera is near their way to the tee.
+func _arrival_clear(g: Group) -> bool:
+	var b := _live_ball()
+	if b != Vector3.INF and _seg_dist(Vector2(b.x, b.z), g.arrive, g.tee) < 18.0:
+		return false
+	var gp := _golfer_xz()
+	if gp != Vector2.INF and _seg_dist(gp, g.arrive, g.tee) < 15.0:
+		return false
+	var c2 := Vector2(_cam_pos.x, _cam_pos.z)
+	return c2.distance_to(g.arrive) > 30.0
+
+
+# --- the other groups' balls --------------------------------------------------
+
+func _build_balls() -> void:
+	var n: int = LIFE_BALLS[quality]
+	_ball_mm = MultiMesh.new()
+	_ball_mm.transform_format = MultiMesh.TRANSFORM_3D
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 6
+	sm.rings = 3
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.97, 0.97, 0.95)
+	sm.material = m
+	_ball_mm.mesh = sm
+	_ball_mm.instance_count = n
+	for i in n:
+		_ball_mm.set_instance_transform(i, _hide_xf)
+		_balls.append({"on": false})
+	_ball_mmi = MultiMeshInstance3D.new()
+	_ball_mmi.name = "LifeBalls"
+	_ball_mmi.multimesh = _ball_mm
+	_ball_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var c := layout.bbox.get_center()
+	_ball_mmi.custom_aabb = AABB(Vector3(c.x - 900, -100, c.y - 900), Vector3(1800, 500, 1800))
+	_ball_mmi.visible = false
+	add_child(_ball_mmi)
+
+
+## A ball struck from `from` (x, z at height y0) to land at `land`, rising
+## `apex` metres; it bounces on a little after landing.
+func _launch_ball(from: Vector3, land: Vector2, apex: float) -> void:
+	var slot := -1
+	for i in _balls.size():
+		if not _balls[i]["on"]:
+			slot = i
+			break
+	if slot < 0:
+		return
+	var f2 := Vector2(from.x, from.z)
+	var carry := f2.distance_to(land)
+	if carry < 3.0:
+		return
+	var d := (land - f2) / carry
+	var roll := land + d * carry * rng.randf_range(0.04, 0.1)
+	_balls[slot] = {"on": true, "a": from, "b": Vector3(land.x, _gy(land.x, land.y) + 0.12, land.y),
+		"c": Vector3(roll.x, _gy(roll.x, roll.y) + 0.12, roll.y), "apex": apex, "t": 0.0,
+		"dur": clampf(carry / 36.0, 1.2, 6.5)}
+	_balls_on += 1
+	_ball_mmi.visible = true
+
+
+func _ball_start(pr: Person) -> Vector3:
+	var fw := Vector2(sin(pr.yaw), cos(pr.yaw))
+	var q := pr.p + fw * 0.45
+	return Vector3(q.x, _stand_y(q) + 0.08, q.y)
+
+
+## A drive from the next tee: out along their shot, never onto this hole.
+func _tee_ball(pr: Person, g: Group) -> void:
+	var from := _ball_start(pr)
+	var f2 := Vector2(from.x, from.z)
+	var dir := g.shot_dir.rotated(rng.randf_range(-0.07, 0.07))
+	for k: float in [1.0, 0.75, 0.55]:
+		var land := f2 + dir * rng.randf_range(175.0, 235.0) * k
+		if _lat(land) > layout.hw + 25.0 and layout.fairway_sdf(land) > 20.0 and layout.green_sdf(land) > 30.0:
+			_launch_ball(from, land, rng.randf_range(22.0, 32.0) * k)
+			return
+
+
+## A shot on the neighbouring hole: on to their next stop, or at the flag.
+func _fairway_ball(pr: Person, g: Group) -> void:
+	var total: float = g.cum[g.cum.size() - 1]
+	var nxt := g.stop_i + 1
+	if nxt >= g.stops.size():
+		return
+	var land: Vector2
+	var apex: float
+	if g.stops[nxt] > total:
+		land = g.green + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(1.5, 7.0)
+		apex = 14.0
+	else:
+		var s := g.stops[nxt] + rng.randf_range(-8.0, 6.0)
+		var d := _dir_at(g, s)
+		land = _at(g.line, g.cum, s) + Vector2(-d.y, d.x) * rng.randf_range(-7.0, 7.0)
+		apex = 26.0
+	var from := _ball_start(pr)
+	var carry := Vector2(from.x, from.z).distance_to(land)
+	_launch_ball(from, land, minf(apex, 6.0 + carry * 0.13))
+
+
+func _update_balls(dt: float) -> void:
+	if _balls_on == 0:
+		return
+	for i in _balls.size():
+		var b: Dictionary = _balls[i]
+		if not b["on"]:
+			continue
+		b["t"] = float(b["t"]) + dt
+		var t: float = b["t"]
+		var dur: float = b["dur"]
+		var p: Vector3
+		if t < dur:
+			var u := t / dur
+			# The top of a real ball flight comes late, then it drops steeply.
+			p = (b["a"] as Vector3).lerp(b["b"], u)
+			p.y += float(b["apex"]) * sin(PI * pow(u, 0.8))
+		else:
+			var r := (t - dur) / 1.8
+			if r >= 1.0:
+				b["on"] = false
+				_balls_on -= 1
+				_ball_mm.set_instance_transform(i, _hide_xf)
+				continue
+			p = (b["b"] as Vector3).lerp(b["c"], 1.0 - (1.0 - r) * (1.0 - r))
+			p.y += absf(sin(r * PI * 2.0)) * 0.6 * (1.0 - r)
+		# Never smaller than about two pixels across, so it can be followed.
+		var rad := maxf(0.0214, _cam_pos.distance_to(p) * _px)
+		_ball_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * rad), p))
+	if _balls_on <= 0:
+		_balls_on = 0
+		_ball_mmi.visible = false
+
+
+# --- the greenkeeper raking a bunker ------------------------------------------
+
+func _build_raker() -> void:
+	if _fair.is_empty() or not _fair.has("bunker"):
+		return
+	var c: Vector2 = _fair["bunker"]
+	var along: Vector2 = _fair["bunker_dir"]
+	var across := Vector2(-along.y, along.x)
+	var g := Group.new()
+	g.mode = "rake"
+	for k in [-3.4, -1.2, 1.1, 3.3]:
+		# Facing the nearer edge, so the steps back while raking stay in the sand.
+		var a := rng.randf_range(-0.9, 0.9)
+		var q: Vector2 = c + along * float(k) + across * a
+		g.spots.append([q, across * (1.0 if a >= 0.0 else -1.0)])
+	var first: Array = g.spots[0]
+	var pr := _new_person(first[0], first[1], false, true)
+	pr.speed = 0.9
+	g.members.append(pr)
+	var tool := Props.rake()
+	var parts: Array = tool.find_children("*", "GeometryInstance3D", true, false)
+	if tool is GeometryInstance3D:
+		parts.append(tool)
+	for gi in parts:
+		var gm := gi as GeometryInstance3D
+		gm.visibility_range_end = RAKE_RANGE[quality]
+		gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if quality == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(tool)
+	_moving_nodes.append(tool)
+	g.tool = tool
+	g.t = rng.randf_range(4.0, 10.0)
+	g.stage = 1
+	_groups.append(g)
+	_rakers.append(g)
+
+
+## Rakes in strokes at one spot, stepping back as the sand is smoothed,
+## then walks to the next spot.
+func _update_rake(g: Group, dt: float) -> void:
+	var pr: Person = g.members[0]
+	match g.stage:
+		0:
+			if pr.p.distance_to(pr.target) < 0.08:
+				var sp: Array = g.spots[g.turn % g.spots.size()]
+				pr.face = sp[1]
+				g.t = rng.randf_range(6.0, 11.0)
+				g.stage = 1
+		1:
+			g.rake_t += dt
+			if g.t <= 0.0:
+				# A step back, still raking toward himself.
+				pr.fix_face = true
+				pr.speed = 0.22
+				pr.target = pr.p - pr.face * 0.7
+				g.stage = 2
+		2:
+			g.rake_t += dt
+			if pr.p.distance_to(pr.target) < 0.05:
+				g.stop_i += 1
+				if g.stop_i % 2 == 0:
+					pr.fix_face = false
+					pr.speed = 0.9
+					g.turn += 1
+					var sp: Array = g.spots[g.turn % g.spots.size()]
+					pr.target = sp[0]
+					g.stage = 0
+				else:
+					g.t = rng.randf_range(5.0, 9.0)
+					g.stage = 1
+
+
+func _place_rakes() -> void:
+	for g: Group in _rakers:
+		var pr: Person = g.members[0]
+		var tool := g.tool
+		if pr.p.distance_to(Vector2(_cam_pos.x, _cam_pos.z)) > RAKE_RANGE[quality] + 10.0:
+			continue
+		var f := Vector3(sin(pr.yaw), 0.0, cos(pr.yaw))
+		var base := Vector3(pr.p.x, _stand_y(pr.p) + 0.04, pr.p.y)
+		var hands := base + Vector3(0, 0.98 * pr.size, 0) + f * 0.32
+		var head: Vector3
+		if g.stage == 0:
+			# Walking: the rake trails behind on the sand and grass.
+			head = base - f * 1.3
+		else:
+			head = base + f * (1.25 + 0.38 * sin(g.rake_t * 2.1))
+		head.y = _gy(head.x, head.z) + 0.15   # on top of the drawn sand (0.12 up)
+		var ax := (head - hands).normalized()
+		var bs := Basis.looking_at(-ax, Vector3.UP)
+		tool.global_transform = Transform3D(bs, head - ax * 0.8)
+
+
+# --- the marshal's cart -------------------------------------------------------
+
+func _prepare_marshal() -> void:
+	if quality < 1:
+		return
+	var v := Vehicle.new()
+	v.node = Node3D.new()
+	v.node.name = "MarshalCart"
+	v.node.add_child(_mesh_node("GolfCart"))
+	v.node.visible = false
+	add_child(v.node)
+	v.lift = 0.1
+	v.speed = 3.4
+	var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true, true)
+	pr.vehicle = v
+	pr.seat = CART_SEATS[0]
+	pr.hidden = true
+	v.riders.append(pr)
+	_marshal = v
+	_moving_nodes.append(v.node)
+
+
+## Once the cart path along this hole is laid (CourseFurniture builds a
+## frame after us), the marshal drives it.
+func _try_marshal() -> void:
+	_marshal_tries += 1
+	if _marshal_tries > 20:
+		_marshal = null
+		return
+	var fur: CourseFurniture = world.furniture
+	if fur == null or not is_instance_valid(fur) or not fur._built:
+		return
+	var line := fur.path_line
+	if line.size() < 8:
+		_marshal = null
+		return
+	var v := _marshal
+	v.line = _resample(line, 2.0)
+	v.cum = _cumulate(v.line)
+	var b := _live_ball()
+	var b2 := Vector2(b.x, b.z) if b != Vector3.INF else layout.tee_pos
+	_marshal_ball = b2
+	_plan_marshal(b2)
+	v.s = _marshal_s
+	_marshal_basis = Basis.looking_at(-_path_fwd(v, v.s, 1.0), Vector3.UP)
+	_pose_marshal(v)
+	v.node.visible = true
+	for pr: Person in v.riders:
+		pr.hidden = false
+	_vehicles.append(v)
+	_marshal_ready = true
+
+
+## Where the marshal parks to watch: down the path ahead of the ball, well
+## away from it, from its line to the flag and from the golfer's walk.
+func _plan_marshal(ball: Vector2) -> void:
+	var v := _marshal
+	var total: float = v.cum[v.cum.size() - 1]
+	var sb := _closest_s(v.line, v.cum, ball)
+	for c in [sb + 95.0, sb + 130.0, sb + 70.0, sb + 160.0, sb - 70.0, sb - 100.0, total - 6.0, 6.0]:
+		var s := clampf(c, 4.0, total - 4.0)
+		var q := _at(v.line, v.cum, s)
+		if q.distance_to(ball) < 45.0 or _seg_dist(q, ball, layout.pin) < 24.0:
+			continue
+		if _marshal_prev != Vector2.INF and _seg_dist(q, _marshal_prev, ball) < 14.0:
+			continue
+		if layout.green_sdf(q) < 10.0 or layout.tee_sdf(q) < 6.0:
+			continue
+		_marshal_s = s
+		return
+	_marshal_s = v.s
+
+
+func _path_fwd(v: Vehicle, s: float, dir: float) -> Vector3:
+	var a := _at(v.line, v.cum, s + dir * 1.2)
+	var b := _at(v.line, v.cum, s - dir * 1.2)
+	var d := a - b
+	if d.length() < 0.01:
+		d = (v.line[1] - v.line[0]) * dir
+	d = d.normalized()
+	var hf := _gy(a.x, a.y)
+	var hb := _gy(b.x, b.y)
+	return Vector3(d.x, (hf - hb) / maxf(a.distance_to(b), 0.1), d.y).normalized()
+
+
+func _update_marshal(v: Vehicle, dt: float) -> void:
+	var total: float = v.cum[v.cum.size() - 1]
+	var want := _marshal_s - v.s
+	var dir := 1.0 if want >= 0.0 else -1.0
+	var tb := Basis.looking_at(-_path_fwd(v, v.s, dir), Vector3.UP)
+	# Holds still while the player lines up and hits; turns round slowly
+	# before driving the other way.
+	var go := absf(want) > 0.6 and _move_k >= 1.0
+	var facing := (-_marshal_basis.z).dot(-tb.z)
+	if go:
+		_marshal_basis = _marshal_basis.slerp(tb, clampf(dt * 1.6, 0.0, 1.0)).orthonormalized()
+	var vt := 0.0
+	if go and facing > 0.85:
+		vt = dir * minf(v.speed, absf(want) * 0.5 + 0.5)
+		if _player_cart:
+			var ahead_p := _at(v.line, v.cum, v.s + dir * 3.5)
+			var po := _player_cart.xf.origin
+			if ahead_p.distance_to(Vector2(po.x, po.z)) < 3.4:
+				vt = 0.0
+	v.v = move_toward(v.v, vt, dt * 1.6)
+	v.s = clampf(v.s + v.v * dt, 0.0, total)
+	v.dir = dir
+	v.moving = absf(v.v) > 0.1
+	_pose_marshal(v)
+
+
+func _pose_marshal(v: Vehicle) -> void:
+	var p := _at(v.line, v.cum, v.s)
+	var f := -_marshal_basis.z
+	var f2 := Vector2(f.x, f.z).normalized()
+	var hf := _gy(p.x + f2.x, p.y + f2.y)
+	var hb := _gy(p.x - f2.x, p.y - f2.y)
+	var fwd := Vector3(f2.x, (hf - hb) * 0.5, f2.y).normalized()
+	v.xf = Transform3D(Basis.looking_at(-fwd, Vector3.UP), Vector3(p.x, (hf + hb) * 0.5 + v.lift, p.y))
+	v.node.global_transform = v.xf
+
+
+func _slow_marshal() -> void:
+	if _marshal == null:
+		return
+	if not _marshal_ready:
+		_try_marshal()
+		return
+	if _ball_flying():
+		return
+	var b := _live_ball()
+	if b == Vector3.INF:
+		return
+	var b2 := Vector2(b.x, b.z)
+	if b2.distance_to(_marshal_ball) > 3.0:
+		_marshal_prev = _marshal_ball
+		_marshal_ball = b2
+		_plan_marshal(b2)
+
+
+# --- birds --------------------------------------------------------------------
+
+## A small bird, beak along +Z, wings along X (BIRD_SPAN across). UV.x is
+## how far out along the wing a vertex is, which the shader flaps.
+func _bird_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nose := Vector3(0, 0.005, 0.13)
+	var tail := Vector3(0, 0.0, -0.1)
+	var l := Vector3(-0.028, 0, 0.0)
+	var r := Vector3(0.028, 0, 0.0)
+	var top := Vector3(0, 0.032, 0.02)
+	var bot := Vector3(0, -0.026, 0.01)
+	var tris := [[nose, l, top], [nose, top, r], [tail, top, l], [tail, r, top],
+		[nose, bot, l], [nose, r, bot], [tail, l, bot], [tail, bot, r],
+		[tail, Vector3(-0.045, 0.004, -0.19), Vector3(0.045, 0.004, -0.19)]]
+	for tri in tris:
+		for v in tri:
+			st.set_uv(Vector2.ZERO)
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v)
+	var half := BIRD_SPAN * 0.5
+	for sx in [-1.0, 1.0]:
+		var rf := Vector3(sx * 0.022, 0.012, 0.05)
+		var rb := Vector3(sx * 0.022, 0.012, -0.035)
+		var mf := Vector3(sx * half * 0.55, 0.012, 0.045)
+		var tip := Vector3(sx * half, 0.012, -0.045)
+		for tri in [[rf, mf, rb], [mf, tip, rb]]:
+			for v in tri:
+				st.set_uv(Vector2(absf(v.x) / half, 0))
+				st.set_normal(Vector3.UP)
+				st.add_vertex(v)
+	return st.commit()
+
+
+func _build_birds() -> void:
+	var col := Color(0.11, 0.1, 0.1)
+	var rate := 15.0
+	_bird_scale = 1.3
+	_flock_speed = 11.0
+	_flock_n = FLOCK[quality]
+	match kind:
+		"coastal":
+			# Gulls: big, pale, slow wingbeats.
+			col = Color(0.8, 0.8, 0.78)
+			rate = 6.5
+			_bird_scale = 2.4
+			_flock_speed = 8.5
+			_flock_n = maxi(FLOCK[quality] - 2, 3)
+		"desert":
+			col = Color(0.14, 0.12, 0.11)
+			rate = 9.0
+			_bird_scale = 1.7
+			_flock_speed = 9.5
+			_flock_n = maxi(FLOCK[quality] - 2, 3)
+	_bird_mat = ShaderMaterial.new()
+	_bird_mat.shader = load("res://shaders/life_birds.gdshader")
+	_bird_mat.set_shader_parameter("bird_col", Vector3(col.r, col.g, col.b))
+	_bird_mat.set_shader_parameter("flap_rate", rate)
+	var mesh := _bird_mesh()
+	var c := layout.bbox.get_center()
+	_flock_mm = MultiMesh.new()
+	_flock_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_flock_mm.use_custom_data = true
+	_flock_mm.mesh = mesh
+	_flock_mm.instance_count = FLOCK[quality]
+	for i in FLOCK[quality]:
+		_flock_mm.set_instance_transform(i, _hide_xf)
+		_flock.append({"off": Vector3(rng.randf_range(-9.0, 9.0), rng.randf_range(-3.0, 3.0), rng.randf_range(-7.0, 7.0)), "ph": rng.randf()})
+	_flock_mmi = MultiMeshInstance3D.new()
+	_flock_mmi.name = "Flock"
+	_flock_mmi.multimesh = _flock_mm
+	_flock_mmi.material_override = _bird_mat
+	_flock_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flock_mmi.custom_aabb = AABB(Vector3(c.x - 1200, -200, c.y - 1200), Vector3(2400, 800, 2400))
+	_flock_mmi.visible = false
+	add_child(_flock_mmi)
+	_flock_wait = rng.randf_range(8.0, 30.0)
+	# Birds on the fairway ahead: their own small MultiMesh with its own
+	# bounds, so it is culled when out of view and not drawn from afar.
+	_gb_mm = MultiMesh.new()
+	_gb_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_gb_mm.use_custom_data = true
+	_gb_mm.mesh = mesh
+	_gb_mm.instance_count = GROUND_BIRDS[quality]
+	for i in GROUND_BIRDS[quality]:
+		_gb_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(c.x, 0, c.y)))
+		_gbirds.append({"p": Vector3.ZERO, "v": Vector3.ZERO, "yaw": 0.0, "ph": rng.randf(), "t": 0.0})
+	_gb_mmi = MultiMeshInstance3D.new()
+	_gb_mmi.name = "GroundBirds"
+	_gb_mmi.multimesh = _gb_mm
+	_gb_mmi.material_override = _bird_mat
+	_gb_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_gb_mmi.visibility_range_end = BIRD_RANGE[quality]
+	_gb_mmi.visible = false
+	add_child(_gb_mmi)
+
+
+func _bird_xf(p: Vector3, fwd: Vector3, bank: float, min_px: float) -> Transform3D:
+	var s := _bird_scale
+	if min_px > 0.0:
+		s = maxf(s, _cam_pos.distance_to(p) * _px * min_px / BIRD_SPAN)
+	var f := fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3.FORWARD
+	var bs := Basis.looking_at(-f, Vector3.UP)
+	if bank != 0.0:
+		bs = bs * Basis(Vector3(0, 0, 1), bank)
+	return Transform3D(bs.scaled(Vector3.ONE * s), p)
+
+
+func _spawn_flock(cp: Vector3, f2: Vector2) -> void:
+	var side := Vector2(-f2.y, f2.x) * (1.0 if rng.randf() < 0.5 else -1.0)
+	var d2 := side.rotated(rng.randf_range(-0.55, 0.55))
+	var mid := Vector2(cp.x, cp.z) + f2 * rng.randf_range(60.0, 160.0)
+	var alt := maxf(_gy(mid.x, mid.y), cp.y) + rng.randf_range(24.0, 48.0)
+	var half := 170.0
+	_flock_a = Vector3(mid.x - d2.x * half, alt, mid.y - d2.y * half)
+	_flock_dir = Vector3(d2.x, rng.randf_range(-0.03, 0.05), d2.y).normalized()
+	_flock_side = Vector3(-d2.y, 0.0, d2.x)
+	_flock_len = half * 2.0
+	_flock_t = 0.0
+	_flock_on = true
+	_flock_mmi.visible = true
+
+
+func _update_flock(dt: float) -> void:
+	_flock_t += dt
+	var along := _flock_t * _flock_speed
+	if along > _flock_len + 20.0:
+		_flock_on = false
+		_flock_mmi.visible = false
+		var gap: Array = FLOCK_GAP[quality]
+		_flock_wait = rng.randf_range(gap[0], gap[1])
+		return
+	var gull := kind == "coastal"
+	for i in _flock.size():
+		if i >= _flock_n:
+			_flock_mm.set_instance_transform(i, _hide_xf)
+			continue
+		var b: Dictionary = _flock[i]
+		var off: Vector3 = b["off"]
+		var ph: float = b["ph"]
+		var wob := sin(_flock_t * 0.55 + ph * 6.0)
+		var p := _flock_a + _flock_dir * (along + off.x) + Vector3.UP * (off.y + wob * 1.3) + _flock_side * (off.z + sin(_flock_t * 0.37 + ph * 4.0) * 1.8)
+		# Small birds flap in bursts and glide between; gulls flap slowly
+		# and glide for longer.
+		var cyc := fmod(_flock_t * (0.32 if gull else 0.5) + ph, 1.0)
+		var flap := (0.8 if gull else 1.0) if cyc < (0.45 if gull else 0.62) else 0.06
+		_flock_mm.set_instance_custom_data(i, Color(ph, flap, 1.0, 0.0))
+		_flock_mm.set_instance_transform(i, _bird_xf(p, _flock_dir, wob * 0.12, 5.0))
+
+
+## Birds on the fairway somewhere ahead of the ball, feeding.
+func _place_ground_birds() -> void:
+	var b := _live_ball()
+	var b2 := Vector2(b.x, b.z) if b != Vector3.INF else layout.tee_pos
+	var c2 := Vector2(_cam_pos.x, _cam_pos.z)
+	var sb := layout.route_project(b2).x
+	var total: float = layout.route_cum[layout.route_cum.size() - 1]
+	var spot := Vector2.INF
+	for k in [100.0, 140.0, 70.0, 175.0, 50.0]:
+		var s: float = sb + k
+		if s > total - 25.0:
+			continue
+		var q := layout.route_point(s) + HoleLayout.right_of(layout.route_dir(s)) * rng.randf_range(-9.0, 9.0)
+		if layout.fairway_sdf(q) > -2.5 or layout.green_sdf(q) < 10.0 or layout.bunker_sdf(q) < 3.0:
+			continue
+		if layout.pond_count > 0 and layout.pond_sdf(q) < 4.0:
+			continue
+		if q.distance_to(b2) < 45.0 or q.distance_to(c2) < 40.0:
+			continue
+		spot = q
+		break
+	if spot == Vector2.INF:
+		_gb_t = 20.0
+		return
+	_gb_c = _g3(spot)
+	for i in _gbirds.size():
+		var g: Dictionary = _gbirds[i]
+		var q := spot + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.3, 2.6)
+		g["p"] = Vector3(q.x, _gy(q.x, q.y) + 0.035 * _bird_scale, q.y)
+		g["yaw"] = rng.randf() * TAU
+		g["t"] = 0.0
+		_gb_mm.set_instance_custom_data(i, Color(g["ph"], 0.0, 0.0, 1.0))
+		_gb_mm.set_instance_transform(i, _bird_xf(g["p"], Vector3(sin(g["yaw"]), 0, cos(g["yaw"])), 0.0, 0.0))
+	_gb_state = 1
+	_gb_mmi.visible = true
+
+
+## Up they go: away from whatever came close.
+func _flush_birds(from: Vector2) -> void:
+	var c2 := Vector2(_gb_c.x, _gb_c.z)
+	var away := (c2 - from)
+	away = away.normalized() if away.length() > 0.1 else Vector2.from_angle(rng.randf() * TAU)
+	for i in _gbirds.size():
+		var g: Dictionary = _gbirds[i]
+		var d := away.rotated(rng.randf_range(-0.7, 0.7))
+		g["v"] = Vector3(d.x * 3.0, rng.randf_range(2.6, 3.6), d.y * 3.0)
+		g["t"] = -rng.randf_range(0.0, 0.35)
+	_gb_state = 2
+	_gb_t = 0.0
+	_sfx_event("flap", _gb_c, -12.0)
+
+
+func _update_ground_birds(dt: float) -> void:
+	if _gb_state == 1:
+		var c2 := Vector2(_gb_c.x, _gb_c.z)
+		var b := _live_ball()
+		if b != Vector3.INF and b.distance_to(_gb_c) < FLUSH_R:
+			_flush_birds(Vector2(b.x, b.z))
+			return
+		var cam2 := Vector2(_cam_pos.x, _cam_pos.z)
+		if cam2.distance_to(c2) < 9.0:
+			_flush_birds(cam2)
+			return
+		var gp := _golfer_xz()
+		if gp != Vector2.INF and gp.distance_to(c2) < 14.0:
+			_flush_birds(gp)
+			return
+		if _player_cart:
+			var po := _player_cart.xf.origin
+			if Vector2(po.x, po.z).distance_to(c2) < 18.0:
+				_flush_birds(Vector2(po.x, po.z))
+		return
+	# Flying off: a steep start, then away and up, out of sight.
+	_gb_t += dt
+	for i in _gbirds.size():
+		var g: Dictionary = _gbirds[i]
+		g["t"] = float(g["t"]) + dt
+		if float(g["t"]) < 0.0:
+			continue
+		var v: Vector3 = g["v"]
+		var hz := Vector2(v.x, v.z)
+		hz = hz.normalized() * move_toward(hz.length(), 10.5, dt * 5.0)
+		v = Vector3(hz.x, move_toward(v.y, 1.1, dt * 1.4), hz.y)
+		g["v"] = v
+		g["p"] = (g["p"] as Vector3) + v * dt
+		_gb_mm.set_instance_custom_data(i, Color(g["ph"], 1.0, 1.0, 0.0))
+		_gb_mm.set_instance_transform(i, _bird_xf(g["p"], v, 0.0, 3.0))
+	if _gb_t > 12.0:
+		_gb_state = 0
+		_gb_mmi.visible = false
+		_gb_t = rng.randf_range(35.0, 80.0)
+
+
+# --- every frame and twice a second -----------------------------------------
+
+func _update_day(dt: float, cam: Camera3D, cfwd: Vector3) -> void:
+	if cam:
+		var vh := maxf(get_viewport().get_visible_rect().size.y, 1.0)
+		_px = 2.0 * tan(deg_to_rad(cam.fov * 0.5)) / vh
+	_update_balls(dt)
+	if not _rakers.is_empty():
+		_place_rakes()
+	if _flock_mm:
+		if _flock_on:
+			_update_flock(dt)
+		else:
+			_flock_wait -= dt
+			if _flock_wait <= 0.0:
+				var f2 := Vector2(cfwd.x, cfwd.z)
+				_spawn_flock(_cam_pos, f2.normalized() if f2.length() > 0.01 else Vector2(0, 1))
+	if _gb_mm and _gb_state != 0:
+		_update_ground_birds(dt)
+
+
+func _slow_day() -> void:
+	_slow_marshal()
+	if _gb_mm and _gb_state == 0:
+		_gb_t -= 0.5
+		if _gb_t <= 0.0 and not _ball_flying():
+			_place_ground_birds()
