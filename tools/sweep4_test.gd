@@ -22,6 +22,9 @@ extends SceneTree
 ##   chip and a putt: not inside a tree, the clubhouse or a cart, not under
 ##   water, and the ground doesn't hide where the ball finishes.
 ## SWEEP=caption: the replay captions name each score right.
+## SWEEP=restart: restart the hole while the ball is in the air: the shot
+##   trace card doesn't stay up over the reloaded hole.
+##   Run: SWEEP=restart godot --headless --path . --script tools/sweep4_test.gd -- --quick --course 2 --holes 1 --quality 0 --autoplay
 ## Prints SWEEP4 lines and "SWEEP4 TEST DONE, fails: N".
 
 var fails := 0
@@ -38,6 +41,9 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if OS.get_environment("SWEEP") == "restart":
+		_run_restart()
+		return
 	var gs := GDScript.new()
 	gs.source_code = "extends Node3D\nvar ball_pos := Vector3.ZERO\nvar state := 2\nvar ball = null\nvar golfer = null\nvar sfx = null\n"
 	gs.reload()
@@ -455,4 +461,39 @@ func _run_caption() -> void:
 	_check(Game.holed_caption(2, -2, false, 120.0) == "HOLED FROM 131 YDS FOR EAGLE", "a holed second on a par 4: '%s'" % Game.holed_caption(2, -2, false, 120.0))
 	_check(Game.holed_caption(4, 0, true, 9.5) == "31 FT PUTT FOR PAR", "a long par putt: '%s'" % Game.holed_caption(4, 0, true, 9.5))
 	_check(Game.holed_caption(5, 1, true, 10.0) == "33 FT PUTT", "a bogey putt says no score: '%s'" % Game.holed_caption(5, 1, true, 10.0))
+	_finish()
+
+
+# --- restart in the middle of a shot ---------------------------------------------
+
+func _run_restart() -> void:
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	var game: Game = null
+	var t0 := Time.get_ticks_msec()
+	var flying := false
+	while Time.get_ticks_msec() - t0 < 240000:
+		await process_frame
+		game = main.get("game")
+		if game and game.state == Game.S.FLIGHT and game.hud.flight_trace.visible and game.hud.flight_trace.shown:
+			flying = true
+			break
+	_check(flying, "the trace card is up with the tee shot in the air")
+	if not flying:
+		_finish()
+		return
+	game._set_paused(true)
+	game._on_menu("restart_hole")
+	var ft: FlightTrace = game.hud.flight_trace
+	var left_up := false
+	var loaded := false
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 120000:
+		await process_frame
+		if game.state == Game.S.LOADING:
+			continue
+		loaded = true
+		left_up = ft.visible or ft.running
+		break
+	_check(loaded and not left_up, "after the restart the trace card is gone (visible %s, running %s)" % [ft.visible, ft.running])
 	_finish()
