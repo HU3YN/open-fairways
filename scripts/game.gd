@@ -91,6 +91,10 @@ func _lie_words() -> Array:
 		line = "Buried in the sand: it comes out short and low"
 	elif lie_mod == "flier":
 		line = "A flier: little spin, it flies further and runs"
+	elif lie_mod == "divot":
+		line = "In an old divot: it comes out lower, with less spin"
+	elif lie_mod == "sitting":
+		line = "Sitting up on the grass: a good lie for the rough"
 	else:
 		match lie:
 			HoleLayout.Surf.TEE:
@@ -277,6 +281,9 @@ func _ready() -> void:
 	hud.set_rumble_label(rumble_on)
 	highlights = load_highlights()
 	hud.set_highlights_label(highlights)
+	putt_aids = load_putt_aids()
+	hud.set_putt_aids_label(putt_aids)
+	HoleWorld.read_grid = putt_aids >= 1
 	# Round 67: cart rides between shots (Settings, saved): free play and
 	# match play for one player; the computer player walks unless a test asks.
 	rides = (not autoplay or OS.has_environment("RIDES")) and load_rides() and champ == null and not practice and not roam and party_size <= 1
@@ -666,6 +673,10 @@ func _new_shot() -> void:
 	if _stance_wet and not autoplay and strokes > 0:
 		var unpl := lie != HoleLayout.Surf.GREEN and lie != HoleLayout.Surf.TEE
 		hud.toast("Feet in the water", "U takes an unplayable drop for one stroke" if unpl else "Play it from here", Hud.DIM, 3.0)
+	elif lie_mod != "" and not autoplay and strokes > 0 and hud.toast_t <= 0.0:
+		# Round 94: a lie worth knowing about gets a short card (unless the
+		# last shot's result is still on screen; the club card names it too).
+		hud.toast(ShotMaker.lie_mod_name(lie_mod), _lie_words()[1], Hud.DIM, 2.4)
 	var on_green := lie == HoleLayout.Surf.GREEN
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
 	if champ:
@@ -744,8 +755,12 @@ func _update_club_hud() -> void:
 	var note := ShotMaker.slope_words(lie_slope)
 	# Round 19: a flier or buried lie is named with the slope.
 	if lie_mod != "" and club != Clubs.PUTTER:
-		var lm := "FLIER LIE" if lie_mod == "flier" else "BURIED LIE"
+		var lm := ShotMaker.lie_mod_name(lie_mod)
 		note = lm if note == "" else lm + " · " + note
+	# Round 94: on the putter the card reads the putt instead: how far the
+	# hole sits above or below, how long it plays and how much it breaks.
+	if club == Clubs.PUTTER:
+		note = "\n".join(_putt_words()) if putt_aids >= 1 else ""
 	var carry_yd := ShotMaker.carry_yards(club, lie, lie_mod)
 	if shot_type != 0 and club != Clubs.PUTTER:
 		carry_yd = roundi(carry_yd * _shot_type_ratio())
@@ -1078,7 +1093,10 @@ func _update_preview() -> void:
 	hud.meter.putter = club == Clubs.PUTTER
 	if club == Clubs.PUTTER:
 		vis.set_arc(PackedVector3Array(), ball_pos, 1.0, false)
-		vis.set_putt_line(_putt_read(dist))
+		if putt_aids >= 2:
+			vis.set_putt_line(_putt_read(dist))
+		else:
+			vis.show_putt = false      # round 94: Putting aids set without the line
 		hud.minimap.show_land = false
 		return
 	vis.show_putt = false
@@ -1125,7 +1143,43 @@ func _update_plays_like(sp: Dictionary, dist: float) -> void:
 ## Round 18: the putt line follows the green (see ShotMaker.putt_read).
 func _putt_read(_dist: float) -> PackedVector3Array:
 	var pw := clampf(pin_power if pin_power >= 0.0 else 0.6, 0.05, 1.0)
-	return ShotMaker.putt_read(world, ball_pos, aim_dir, lie, putt_range, pw)
+	return ShotMaker.putt_read(world, ball_pos, aim_dir, lie, putt_range, pw, ShotMaker.PUTT_SHOW[swing_level])
+
+
+## Round 94: the putt read for the club card, worked out once for each
+## ball position and putt length (not every frame).
+var _pread_key := ""
+var _pread: Array = []
+
+
+func _putt_words() -> Array:
+	if world == null or layout == null:
+		return []
+	var key := "%.2f|%.2f|%d|%.2f|%.2f" % [ball_pos.x, ball_pos.z, lie, layout.pin.x, layout.pin.y]
+	if key != _pread_key:
+		_pread_key = key
+		_pread = ShotMaker.putt_words(ShotMaker.putt_info(world, ball_pos, layout.pin, lie))
+	return _pread
+
+
+## Round 94: the Putting aids setting (Settings, saved): 0 off (no grid,
+## no read, no line), 1 grid and read (no line), 2 full (as before).
+const PUTT_AID_NAMES := ["Off", "Grid and read", "Full"]
+var putt_aids := 2
+
+
+static func load_putt_aids() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return 2
+	return clampi(int(cfg.get_value("play", "putt_aids", 2)), 0, PUTT_AID_NAMES.size() - 1)
+
+
+static func save_putt_aids(v: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "putt_aids", v)
+	cfg.save(Championship.SETTINGS)
 
 
 # ---------------------------------------------------------------------------
@@ -3627,6 +3681,15 @@ func _on_menu(id: String) -> void:
 			highlights = (load_highlights() + 1) % HIGHLIGHT_NAMES.size()
 			save_highlights(highlights)
 			hud.set_highlights_label(highlights)
+		"putt_aids":
+			putt_aids = (load_putt_aids() + 1) % PUTT_AID_NAMES.size()
+			save_putt_aids(putt_aids)
+			hud.set_putt_aids_label(putt_aids)
+			HoleWorld.read_grid = putt_aids >= 1
+			if world != null and state != S.LOADING:
+				world.set_grid(state == S.AIM and club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
+				preview_dirty = true
+				_update_club_hud()
 		"rumble":
 			rumble_on = not rumble_on
 			save_rumble(rumble_on)
@@ -4462,6 +4525,10 @@ func _caddy_advice() -> String:
 	var lie_note := ""
 	if lie_mod == "flier":
 		lie_note = " from a flier lie"
+	elif lie_mod == "divot":
+		lie_note = " out of a divot"
+	elif lie_mod == "sitting":
+		lie_note = " sitting up in the rough"
 	elif lie == HoleLayout.Surf.ROUGH:
 		lie_note = " from the rough"
 	elif lie == HoleLayout.Surf.SAND:

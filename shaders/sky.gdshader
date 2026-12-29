@@ -11,7 +11,6 @@ uniform vec3 zenith_col : source_color = vec3(0.2, 0.42, 0.78);
 uniform vec3 horizon_col : source_color = vec3(0.7, 0.82, 0.92);
 uniform vec3 ground_col : source_color = vec3(0.32, 0.38, 0.40);
 uniform float cloud_cover = 0.4;
-uniform float exposure = 1.0;
 uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;
 // Colour of the sunlit side of the clouds and of their shaded underside.
 // (Linear colours, no sRGB hint.)
@@ -34,6 +33,11 @@ uniform vec3 course_kind = vec3(-1.0, 0.0, 0.0);
 // renderer. 0 (Balanced, laptop mode) leaves the sky exactly as it was.
 // It only changes the sky you see, never the cubemap that lights the scene.
 uniform int photo = 0;
+// Round 93 (Balanced, laptop mode; zero on High and Ultra, whose photo_sky
+// does this): a clear sky is deepest about 90 degrees from the sun and
+// paler toward it and opposite it. x = the gain with the angle, y = the
+// darkening; scaled by the existing horizon-to-zenith blend.
+uniform vec2 sun_angle_k = vec2(0.0, 0.0);
 
 // A distant watershed beyond the course's two geometric hill rings.
 // Follow a circle through the noise field to avoid a seam at north.
@@ -157,8 +161,16 @@ void sky() {
 	// Warm haze toward the sun.
 	float sd = 0.0;
 	if (LIGHT0_ENABLED) {
-		sd = max(dot(d, LIGHT0_DIRECTION), 0.0);
-		col += LIGHT0_COLOR * (pow(sd, 6.0) * 0.18 + pow(sd, 64.0) * 0.35);
+		float mu = dot(d, LIGHT0_DIRECTION);
+		sd = max(mu, 0.0);
+		// Round 93: sd^6 as three multiplies (the same value as pow(), without
+		// its log and exp), which pays for the angle term below.
+		float s2 = sd * sd;
+		col += LIGHT0_COLOR * (s2 * s2 * s2 * 0.18 + pow(sd, 64.0) * 0.35);
+		if (!AT_CUBEMAP_PASS) {
+			// Only the sky you see: the cubemap that lights the scene is unchanged.
+			col *= 1.0 + g * (sun_angle_k.x * mu * mu - sun_angle_k.y);
+		}
 		if (horizon_glow > 0.0) {
 			vec2 dh = normalize(d.xz + vec2(1e-5, 0.0));
 			vec2 lh = normalize(LIGHT0_DIRECTION.xz + vec2(1e-5, 0.0));
@@ -208,5 +220,6 @@ void sky() {
 		if (LIGHT0_ENABLED) { sun = LIGHT0_DIRECTION; }
 		col = mountains(d, col, sun);
 	}
-	COLOR = col * exposure;
+	// Round 93: exposure is never set (always 1.0): the multiply is gone.
+	COLOR = col;
 }
