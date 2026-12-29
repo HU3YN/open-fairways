@@ -17,6 +17,9 @@ uniform float fall_speed = 7.5;
 uniform vec3 box = vec3(34.0, 18.0, 34.0);
 uniform float streak_len = 0.7;
 uniform float streak_w = 0.007;
+// Round 101: where the streaks fade in from the lens (m); High and Ultra
+// keep them further off (a drop right by the lens is out of focus).
+uniform vec2 near_fade = vec2(0.8, 2.2);
 
 varying float v_alpha;
 
@@ -39,7 +42,7 @@ void vertex() {
 	float w = streak_w * (1.0 + dist * 0.06);
 	VERTEX = centre + dir * (UV.y - 0.5) * streak_len * (0.7 + 0.6 * COLOR.a) + side * UV.x * w;
 	// None right on the lens, and fade toward the edge of the box.
-	v_alpha = smoothstep(0.8, 2.2, dist) * (1.0 - smoothstep(box.x * 0.32, box.x * 0.5, dist));
+	v_alpha = smoothstep(near_fade.x, near_fade.y, dist) * (1.0 - smoothstep(box.x * 0.32, box.x * 0.5, dist));
 }
 
 void fragment() {

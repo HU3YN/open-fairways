@@ -44,6 +44,11 @@ uniform vec2 sun_angle_k = vec2(0.0, 0.0);
 // rolls underneath, horizon_col low down).
 uniform float overcast = 0.0;
 
+// Round 101: the photographic deck of High and Ultra (photo > 0) under an
+// overcast sky: 1 overcast, 2 light rain. 0 (Balanced, laptop mode, and
+// every other weather) leaves round 98's deck exactly as it was.
+uniform int deck_photo = 0;
+
 // A distant watershed beyond the course's two geometric hill rings.
 // Follow a circle through the noise field to avoid a seam at north.
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
@@ -154,6 +159,49 @@ vec3 photo_sky(vec3 d, vec3 col, vec3 sun, vec3 sun_col) {
 	return col;
 }
 
+// Round 101 (High, Ultra): an overcast deck as a camera sees it with the
+// land exposed. The linear-light deck of round 98 came out near white on
+// the full renderer, with its rolls washed away; here it is a mid to light
+// grey with structure: broad soft masses of thicker cloud (darker) and
+// thinner patches (lighter), torn a little at their edges, all on a layer
+// seen in perspective (bigger overhead, packed toward the horizon). As
+// under a real deck the sky is brightest high up and fades into the haze
+// low down. In light rain the deck is lower and darker, and grey veils of
+// rain hang under it in the distance. Only the sky you see (never the
+// cubemap that lights the scene).
+vec3 photo_deck(vec3 d, float h, vec3 col, float sd, vec3 sun_c) {
+	float hh = max(h, 0.0);
+	bool rain = deck_photo >= 2;
+	vec2 uv = d.xz / (hh + 0.07) * (rain ? 0.034 : 0.028);
+	float warp = textureLod(cloud_noise, uv * 0.43 + 0.17, 0.0).r;
+	float n1 = textureLod(cloud_noise, uv + warp * 0.3, 0.0).r;
+	float n2 = textureLod(cloud_noise, uv * 2.6 + 0.31 + warp * 0.12, 0.0).r;
+	float n3 = textureLod(cloud_noise, uv * 7.1 + 0.77, 0.0).r;
+	float dens = n1 * 0.58 + n2 * 0.3 + n3 * 0.12;
+	// The fine detail fades toward the horizon, where it would only shimmer.
+	dens = mix(n1 * 0.7 + 0.15, dens, smoothstep(0.02, 0.2, hh));
+	float thick = smoothstep(0.32, 0.72, dens);
+	vec3 lite = cloud_tint * (rain ? 0.6 : 0.7);
+	vec3 dark = cloud_shade * (rain ? 0.5 : 0.6);
+	vec3 deck = mix(lite, dark, thick);
+	// Brighter high overhead, where the deck is thinnest to the light.
+	deck *= 0.84 + 0.3 * smoothstep(0.05, 0.85, hh);
+	// The sun's place shows as a faint brighter patch through thin cloud.
+	deck += sun_c * (sd * sd * sd * sd * 0.035 + pow(sd, 32.0) * 0.06) * (1.0 - thick * 0.7);
+	if (rain) {
+		// Veils of rain: soft vertical streaks of grey under the deck, low
+		// round the horizon, coming and going round the sky.
+		float az = atan(d.z, d.x) * 0.159155;
+		float veil = textureLod(cloud_noise, vec2(az * 9.0, hh * 0.35 + 0.5), 0.0).r;
+		veil = smoothstep(0.45, 0.75, veil + 0.25 * (textureLod(cloud_noise, vec2(az * 3.0, 0.21), 0.0).r - 0.5));
+		float low = 1.0 - smoothstep(0.02, 0.2, hh);
+		deck = mix(deck, horizon_col * 0.78, veil * low * 0.5);
+	}
+	// Into the haze toward the horizon.
+	deck = mix(horizon_col, deck, smoothstep(0.0, rain ? 0.2 : 0.16, hh));
+	return mix(col, deck, smoothstep(-0.03, 0.05, h));
+}
+
 void sky() {
 	vec3 d = normalize(EYEDIR);
 	float h = d.y;
@@ -200,6 +248,9 @@ void sky() {
 			deck += LIGHT0_COLOR * (sd * sd * sd * 0.05 + pow(sd, 24.0) * 0.08);
 		}
 		col = mix(col, deck, overcast * smoothstep(-0.03, 0.05, h));
+		if (deck_photo > 0 && !AT_CUBEMAP_PASS) {
+			col = mix(col, photo_deck(d, h, col, sd, LIGHT0_ENABLED ? LIGHT0_COLOR : vec3(0.0)), overcast);
+		}
 	}
 	// Clouds on a flat layer high above.
 	if (h > 0.0 && (AT_CUBEMAP_PASS || !dome_clouds)) {

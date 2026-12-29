@@ -42,6 +42,11 @@ uniform sampler2D planar_tex : filter_linear, repeat_disable;
 // the depth buffer finds the banks, trees and flags above the water and
 // reflects what is already on screen. 0 = off (the sea, and Ultra).
 uniform int ssr_steps = 0;
+// Round 101: light rain on High and Ultra (atmosphere.gd sets it from the
+// weather_rain_fx global): 1 = raindrops ring the surface close to the
+// camera and roughen its reflections further off; 0 (every other weather,
+// Balanced, laptop mode) skips it.
+uniform float rain_rings = 0.0;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 
@@ -111,6 +116,30 @@ vec2 ring_slope(vec2 p) {
 	return dp / max(r, 0.001) * w * 0.7;
 }
 
+// Round 101: one layer of raindrop rings. The surface is cut into cells
+// (cell metres across); now and then a drop lands somewhere in each cell's
+// middle and a ring, a couple of centimetres wide, spreads from it and
+// fades before it reaches the cell's edge (so one cell is all a pixel
+// needs to look at). Returns the slope the rings give the surface there.
+vec2 rain_ring_layer(vec2 p, float cell, float seed) {
+	vec2 q = p / cell;
+	vec2 id = floor(q);
+	float r1 = hash12(id + seed);
+	float r2 = hash12(id + seed + 17.3);
+	float r3 = hash12(id + seed + 41.9);
+	vec2 c = id + 0.3 + 0.4 * vec2(r1, r2);
+	// Each cell gets a drop every 0.7 to 1.5 seconds, at its own moment.
+	float period = 0.7 + 0.8 * r3;
+	float ph = fract(TIME / period + r1 * 7.0);
+	float rad = 0.04 + ph * 0.28;
+	vec2 dp = q - c;
+	float r = length(dp);
+	float x = (r - rad) * cell;
+	// A crest and trough about 3 cm apart, fading as the ring grows.
+	float env = exp(-x * x * 2400.0) * (1.0 - ph) * (1.0 - ph);
+	return dp / max(r, 1e-4) * sin(x * 190.0) * env;
+}
+
 void fragment() {
 	float t = TIME * wave_speed;
 	vec2 wd = dot(wind_dir, wind_dir) > 0.0001 ? normalize(wind_dir) : vec2(0.8, 0.6);
@@ -126,6 +155,20 @@ void fragment() {
 	vec2 s = ((s1 + s2) * 0.5 + s3 * 0.6) * ripple_amount;
 	if (pond_rings > 0.0) {
 		s += ring_slope(wpos.xz) * pond_rings;
+	}
+	// Round 101: rain. Close up the drops' rings; once a pixel covers more
+	// ground than a ring is wide they fade out (they would only flicker as
+	// single pixels) and the reflections are a little rougher instead,
+	// which is how a rain-pocked pond reads from further off.
+	float rain_far = 0.0;
+	if (rain_rings > 0.0) {
+		float foot_r = length(fwidth(wpos.xz));
+		float near_r = 1.0 - smoothstep(0.012, 0.045, foot_r);
+		rain_far = rain_rings * (1.0 - near_r);
+		if (near_r > 0.0) {
+			vec2 rr = rain_ring_layer(wpos.xz, 0.55, 3.1) + rain_ring_layer(wpos.xz + 0.27, 0.55, 8.7);
+			s += rr * 0.55 * rain_rings * near_r;
+		}
 	}
 	NORMAL_MAP = vec3(clamp(s * 0.5 + 0.5, 0.0, 1.0), 1.0);
 	NORMAL_MAP_DEPTH = 0.6;
@@ -211,7 +254,7 @@ void fragment() {
 
 	ALBEDO = col;
 	EMISSION = glint;
-	ROUGHNESS = mix(0.105 + wind * 0.092, 0.72, foam);
+	ROUGHNESS = mix(0.105 + wind * 0.092 + 0.04 * rain_rings + 0.06 * rain_far, 0.72, foam);
 	METALLIC = 0.0;
 	SPECULAR = 0.32;
 	// Fresnel: looking across the water at a low angle it turns into a
