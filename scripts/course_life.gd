@@ -2155,7 +2155,8 @@ func _process(dt: float) -> void:
 			_update_group(g, dt)
 	for v in _vehicles:
 		if v == _marshal:
-			_update_marshal(v, dt)
+			if not _gallery_seen:
+				_update_marshal(v, dt)
 		else:
 			_update_vehicle(v, dt)
 	_update_people(dt)
@@ -2199,6 +2200,7 @@ func _slow_update() -> void:
 		if _near_group:
 			for m: Person in _near_group.members:
 				m.hidden = gal
+		_show_marshal()
 	_slow_day()
 	_leaf_timer -= 0.5
 	if _leaf_timer <= 0.0:
@@ -2215,10 +2217,11 @@ func _slow_update() -> void:
 		if fd is Vector2 and (fs is float or fs is int):
 			sfx.call("set_wind_field", fd, float(fs), Vector2(_cam_pos.x, _cam_pos.z))
 	var cp := _cam_pos
-	if _mower:
-		_sfx_level("mower", _falloff(cp.distance_to(_mower.xf.origin), 40.0, 420.0) * 0.9)
-	if _club_root:
-		_sfx_level("club", _falloff(cp.distance_to(_club_centre), 30.0, 240.0))
+	# Round 92: a hole without a mower or a clubhouse turns their sound
+	# down (it carried on from the hole before at the level it was left at:
+	# the clubhouse murmur from the first tee over the whole of the second).
+	_sfx_level("mower", _falloff(cp.distance_to(_mower.xf.origin), 40.0, 420.0) * 0.9 if _mower else 0.0)
+	_sfx_level("club", _falloff(cp.distance_to(_club_centre), 30.0, 240.0) if _club_root else 0.0)
 	var near_spr := 1e9
 	for s in _sprinklers:
 		near_spr = minf(near_spr, cp.distance_to((s["root"] as Node3D).global_position))
@@ -3170,11 +3173,24 @@ func _try_marshal() -> void:
 	v.s = _marshal_s
 	_marshal_basis = Basis.looking_at(-_path_fwd(v, v.s, 1.0), Vector3.UP)
 	_pose_marshal(v)
-	v.node.visible = true
-	for pr: Person in v.riders:
-		pr.hidden = false
 	_vehicles.append(v)
 	_marshal_ready = true
+	_show_marshal()
+
+
+## Round 92: no marshal's cart while a tournament gallery is out: it drove
+## and parked on the hole's cart path, through the spectators standing on it
+## (the tournament has its own marshals on foot with their QUIET signs).
+func _show_marshal() -> void:
+	var v := _marshal
+	if v == null or not _marshal_ready:
+		return
+	v.node.visible = not _gallery_seen
+	for pr: Person in v.riders:
+		pr.hidden = _gallery_seen
+	if _gallery_seen:
+		v.v = 0.0
+		v.moving = false
 
 
 ## Where the marshal parks to watch: down the path ahead of the ball, well
