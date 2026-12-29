@@ -234,6 +234,23 @@ func _run(main: Node) -> void:
 		var v2 := r.value
 		var c2 := _saved_value(r.id)
 		_check(v1 != v0 and c1 != c0 and reread and v2 == v0 and c2 == c0, "Settings %s: %s > %s > %s, saved %s > %s > %s, the same after a reload" % [r.caption, v0, v1, v2, c0, c1, c2])
+	# One push of the stick is one step, however many motion events it sends.
+	var cr: Hud.SettingRow = hud.volume_btns["crowd"]
+	cr.grab_focus()
+	await _frames(1)
+	var cv0 := Sfx.load_volume("crowd")
+	for val in [0.2, 0.45, 0.6, 0.8, 1.0, 0.7, 0.3, 0.0]:
+		var mo := InputEventJoypadMotion.new()
+		mo.axis = JOY_AXIS_LEFT_X
+		mo.axis_value = val
+		await _send(mo)
+	var cv1 := Sfx.load_volume("crowd")
+	for val in [0.0, 0.5, 0.0]:
+		var mo2 := InputEventJoypadMotion.new()
+		mo2.axis = JOY_AXIS_LEFT_X
+		mo2.axis_value = -val
+		await _send(mo2)
+	_check(cv1 == cv0 + 1 and Sfx.load_volume("crowd") == cv0 and cr.has_focus(), "one push of the stick is one step (%d > %d > %d)" % [cv0, cv1, Sfx.load_volume("crowd")])
 	# Enter (or A) moves a line on too.
 	var tr: Hud.SettingRow = hud.tips_btn
 	tr.grab_focus()

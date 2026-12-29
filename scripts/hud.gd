@@ -1500,6 +1500,26 @@ func show_pause(on: bool) -> void:
 		(pause_box.get_child(2) as Button).grab_focus()
 
 
+## Round 100: a stick sends a stream of motion events as it moves, and the
+## menus took each one past the dead zone as a press, so one push skipped
+## two or three lines. While a menu button has the focus only the event
+## that crosses half-way gets through; the game still reads the stick
+## itself (Input) as before.
+var _stick_held := {}
+
+
+func _input(e: InputEvent) -> void:
+	if not e is InputEventJoypadMotion:
+		return
+	var m := e as InputEventJoypadMotion
+	var k := Vector2i(m.device, m.axis)
+	var now := absf(m.axis_value) >= 0.5
+	var push: bool = now and not _stick_held.get(k, false)
+	_stick_held[k] = now
+	if not push and get_viewport().gui_get_focus_owner() is BaseButton:
+		get_viewport().set_input_as_handled()
+
+
 ## Round 100: up and down run through these in order and wrap round.
 static func wrap_focus(list: Array[Control]) -> void:
 	for i in list.size():
