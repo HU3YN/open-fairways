@@ -317,15 +317,35 @@ static func putt_info(world: HoleWorld, from: Vector3, pin: Vector2, lie: int) -
 	var putt_range := Clubs.PUTT_RANGES.size() - 1
 	var reach: float = Clubs.PUTT_RANGES[putt_range]
 	# First the flat-green strength: how far along the line it really goes.
-	var r1 := _putt_roll(world, from, dir, lie, putt_range, minf(dist / reach, 1.0), dist)
+	# Round 97: past the longest range the stroke is full power, which on
+	# the flat goes `reach`, not `dist`, so the length scales from that.
+	var p1 := minf(dist / reach, 1.0)
+	var r1 := _putt_roll(world, from, dir, lie, putt_range, p1, dist)
 	var along: float = r1["along"]
 	if along > 0.2:
-		out["plays"] = clampf(dist * dist / along, dist * 0.4, dist * 2.5)
+		out["plays"] = clampf(reach * p1 * dist / along, dist * 0.4, dist * 2.5)
+	# Round 97: a putt that plays longer than the putter's longest range
+	# (from the rough, or a long way up a slope) reads as "longer than
+	# that", not as a made-up length of several hundred feet.
+	var cap := maxf(reach, dist)
+	if float(out["plays"]) > cap:
+		out["plays"] = cap
+		out["plays_over"] = true
 	# Then at the strength that reaches the hole: the break on the way.
 	var p2 := minf(float(out["plays"]) / reach, 1.0)
 	var r2 := _putt_roll(world, from, dir, lie, putt_range, p2, dist)
-	out["brk"] = r2["side"]
+	# Round 97: a putt that falls away sideways never gets level with the
+	# hole; its break is capped at the read's limit (about 22 degrees of
+	# aim off) and shown as "more than", not as the distance it rolled away.
+	var lim := maxf(dist * BRK_LIMIT, 0.3)
+	out["brk"] = clampf(r2["side"], -lim, lim)
+	if absf(float(r2["side"])) > lim:
+		out["brk_over"] = true
 	return out
+
+
+## Round 97: the largest break the read shows, as a share of the distance.
+const BRK_LIMIT := 0.4
 
 
 ## One roll for putt_info: how far along `dir` it got, and how far to the
@@ -341,17 +361,22 @@ static func _putt_roll(world: HoleWorld, from: Vector3, dir: Vector2, lie: int, 
 	var side := 0.0
 	var passed := false
 	var along := 0.0
+	var side_at_far := 0.0
 	var t := 0.0
 	while b.is_moving() and t < 12.0:
 		b.step(1.0 / 30.0)
 		t += 1.0 / 30.0
 		var v := Vector2(b.pos.x - from.x, b.pos.z - from.z)
-		along = maxf(along, v.dot(dir))
+		if v.dot(dir) > along:
+			along = v.dot(dir)
+			side_at_far = v.dot(right)
 		if not passed and v.dot(dir) >= dist:
 			passed = true
 			side = v.dot(right)
 	if not passed:
-		side = Vector2(b.pos.x - from.x, b.pos.z - from.z).dot(right)
+		# Round 97: where it was furthest along the line (the hole's
+		# side of its path), not where it finished after falling away.
+		side = side_at_far
 	return {"along": along, "side": side}
 
 
@@ -367,12 +392,16 @@ static func putt_words(info: Dictionary) -> Array:
 		l1 = "%d IN %s" % [roundi(absf(rise_in)), "UPHILL" if rise_in > 0.0 else "DOWNHILL"]
 	else:
 		l1 = "%.1f FT %s" % [absf(rise_in) / 12.0, "UPHILL" if rise_in > 0.0 else "DOWNHILL"]
-	if absf(plays_ft - dist_ft) >= maxi(2, roundi(dist_ft * 0.1)) and dist_ft >= 3:
+	if info.get("plays_over", false):
+		l1 += " · PLAYS %d+ FT" % plays_ft
+	elif absf(plays_ft - dist_ft) >= maxi(2, roundi(dist_ft * 0.1)) and dist_ft >= 3:
 		l1 += " · PLAYS %d FT" % plays_ft
 	var brk_in := float(info["brk"]) * 39.37
 	var l2 := "STRAIGHT"
 	if absf(brk_in) >= 2.0:
 		var n := "%d IN" % roundi(absf(brk_in)) if absf(brk_in) < 24.0 else "%.1f FT" % (absf(brk_in) / 12.0)
+		if info.get("brk_over", false):
+			n = "%d+ FT" % floori(absf(brk_in) / 12.0) if absf(brk_in) >= 24.0 else "%d+ IN" % floori(absf(brk_in))
 		l2 = "BREAKS %s %s" % [n, "LEFT TO RIGHT" if brk_in > 0.0 else "RIGHT TO LEFT"]
 	return [l1, l2]
 

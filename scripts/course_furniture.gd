@@ -73,6 +73,14 @@ var _built := false
 ## tools/furniture_audit.gd. Off in the game.
 var record := false
 var placed: Array = []
+## Round 97: what the player's cart can't drive through: the upright props
+## (Vector3(x, z, radius) each: signs, the ball washer, bench, bin and divot
+## box, yardage posts) and the practice green with its collar.
+var solids: Array[Vector3] = []
+var solid_kinds: PackedStringArray = []
+var pg_center := Vector2.INF
+var _pg_ax := Vector2.RIGHT
+var _pg_az := Vector2.DOWN
 
 
 func setup(p_world: HoleWorld) -> void:
@@ -167,6 +175,28 @@ func _free(p: Vector2, r: float) -> bool:
 
 func _take(p: Vector2, r: float) -> void:
 	_taken.append(Vector3(p.x, p.y, r))
+
+
+func _solid(p: Vector2, r: float, kind: String) -> void:
+	solids.append(Vector3(p.x, p.y, r))
+	solid_kinds.append(kind)
+
+
+## Round 97: what of the furniture is in the way of the player's cart with
+## its front at p: "green" (the practice green or its collar), the kind of
+## prop ("bench", "sign", ...) or "". Only while the cart is driven.
+func cart_blocked(p: Vector2) -> String:
+	if pg_center != Vector2.INF:
+		var v := p - pg_center
+		var lx := v.dot(_pg_ax) / (PG_HALF.x * 1.12 + PG_COLLAR)
+		var lz := v.dot(_pg_az) / (PG_HALF.y * 1.12 + PG_COLLAR)
+		if lx * lx + lz * lz < 1.0:
+			return "green"
+	for i in solids.size():
+		var c := solids[i]
+		if Vector2(c.x, c.y).distance_squared_to(p) < (c.z + 0.5) * (c.z + 0.5):
+			return solid_kinds[i]
+	return ""
 
 
 ## Dry, gentle rough (or waste) with nothing else there.
@@ -463,6 +493,7 @@ func _build_tee_complex() -> void:
 		_place(sign, Transform3D(_face(fdir), _g3(sp) - Vector3(0, 0.04, 0)), pe)
 		_dress_sign(sign)
 		_take(sp, 0.6)
+		_solid(sp, 0.35, "sign")
 	# Ball washer, bench, bin, behind the sign; the divot box in front.
 	var items := [
 		["washer", s_sign - 2.3, 0.2],
@@ -495,6 +526,7 @@ func _build_tee_complex() -> void:
 		var xf := Transform3D(_face(to_tee), Vector3(q.x, yl - 0.02, q.y))
 		_place(n, xf, pe)
 		_take(q, 0.9 if it[0] == "bench" else 0.5)
+		_solid(q, 0.85 if it[0] == "bench" else 0.3, "bench" if it[0] == "bench" else ("ball washer" if it[0] == "washer" else "furniture"))
 	# The yardage plate in the turf just outside the blue markers.
 	var bp := layout.tee_pos + _d0 * 1.5 + out * (minf(3.6, hw - 0.9) + 0.75)
 	if layout.tee_sdf(bp) < -0.3:
@@ -726,6 +758,7 @@ func _yardage_post(yd: int, s: float) -> void:
 	if p == Vector2.INF:
 		return
 	_take(p, 0.4)
+	_solid(p, 0.25, "post")
 	var post := Props.yardage_marker(yd)
 	var back := -layout.route_dir(s)
 	_place(post, Transform3D(_face(back), _g3(p)), PROP_RANGE[quality])
@@ -1193,6 +1226,7 @@ func _cart_sign(line: PackedVector2Array, cum: PackedFloat32Array, at: float, te
 	var sign := Props.cart_sign()
 	_place(sign, Transform3D(_face(-dir), _g3(p) - Vector3(0, 0.03, 0)), PROP_RANGE[quality])
 	_take(p, 0.6)
+	_solid(p, 0.3, "sign")
 	var white := Color(0.96, 0.96, 0.93)
 	var l := Props.label3d(text, 56, 0.0011, white)
 	l.position = Vector3(-0.045, 0.6, 0.024)
@@ -2292,6 +2326,9 @@ func _build_practice_green() -> void:
 	_life.call("_clear_trees", best, PG_HALF.x + 4.0)
 	world.clear_grass_along(PackedVector2Array([best - ax * (PG_HALF.x - PG_HALF.y * 0.5), best + ax * (PG_HALF.x - PG_HALF.y * 0.5)]), PG_HALF.y + PG_COLLAR + 0.4)
 	_take(best, PG_HALF.x + PG_COLLAR + 1.0)
+	pg_center = best
+	_pg_ax = ax
+	_pg_az = az
 	# The turf: a green with gentle lobes (not a perfect oval) and a collar
 	# of longer grass round it; the mowing stripes are drawn by its shader.
 	var gc: Color = theme["green"]
@@ -2383,6 +2420,7 @@ func _build_practice_green() -> void:
 		l.visibility_range_end = 40.0
 		sign.add_child(l)
 		_take(sp2, 0.6)
+		_solid(sp2, 0.3, "sign")
 	stats["practice_green"] = "%d,%d" % [roundi(best.x), roundi(best.y)]
 	stats["practice_balls"] = nballs
 

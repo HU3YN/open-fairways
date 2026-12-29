@@ -1648,6 +1648,9 @@ func _on_ball_stopped() -> void:
 		BallPhysics.State.HOLED:
 			ball_pos = ball.pos
 			if practice:
+				# Round 97: he celebrates a holed practice ball too (a fist
+				# pump for a chip-in, a touch of the cap for a putt).
+				golfer.celebrate(holed_celebration(0, club == Clubs.PUTTER, shot_dist0, 2))
 				hud.toast("In the hole!", "Another from the same spot.", Hud.GOOD, 2.2)
 				sfx.play("clap_small", -10)
 				if challenge >= 0:
@@ -2280,6 +2283,11 @@ func _take_gimme() -> void:
 	var d := _dist_to_pin()
 	var pin3 := _v3(layout.pin)
 	strokes += 1
+	# Round 97: the gimme is the hole's last stroke, at its own length: the
+	# hole is not finished as if the long putt before it had dropped (no
+	# long-putt achievement or career long putt, cap or highlight for it).
+	shot_dist0 = d
+	shot_from = ball_pos
 	round_stats.shot_start(hole_k, layout.par, strokes, d, lie, false)
 	round_stats.shot_end(0.0, HoleLayout.Surf.GREEN, d, 0, true)
 	_hole_shots.append({"n": strokes, "club": "Gimme", "club_short": "PT",
@@ -2364,7 +2372,11 @@ func _replay_ready() -> bool:
 	return (_replay["p"] as PackedVector3Array).size() >= 2 and (state == S.AIM or state == S.HOLE_DONE)
 
 
+var _replays_started := 0      # round 97: replays begun so far
+
+
 func _start_replay() -> void:
+	_replays_started += 1
 	golfer.finish_walk()
 	_rp_back = state
 	_rp_t = -1.0
@@ -2983,13 +2995,18 @@ func _hole_finished(picked_up: bool) -> void:
 	# straight away, like a broadcast highlight (Space or R skips it).
 	if highlights >= 1 and not picked_up and _highlight_worthy(diff) and _replay_ready():
 		var cap := holed_caption(strokes, diff, club == Clubs.PUTTER, shot_dist0)
+		var seen := _replays_started
 		# Round 90: after the reaction shot, if there is one.
 		await get_tree().create_timer(HIGHLIGHT_DELAY + (REACT_HOLD if _react_cut_pending else 0.0)).timeout
-		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready():
+		# Round 97: not again if R already played it meanwhile (the wait is
+		# long enough for a short putt's replay since round 90).
+		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready() and _replays_started == seen:
 			_rp_auto = true
 			_rp_caption = cap
 			_start_replay()
 			return
+		if _replays_started != seen:
+			return      # the end of that replay brings the scorecard on
 	_scorecard_later()
 
 
@@ -4788,11 +4805,23 @@ func _spawn_cart() -> void:
 	cart = CartDrive.new(world, at, face)
 	cart.path_line = line
 	cart.more_paths = world.furniture.extra_paths if world.furniture else []
-	cart.extra_block = func(q: Vector2) -> String: return _life.cart_blocked(q, cart_v) if _life and is_instance_valid(_life) else ""
+	cart.extra_block = _cart_extra_block
 	cart_v = _life.player_cart(cart.xf()) if _life else null
 	_auto_best = 1e9
 	_auto_stuck = 0.0
 	_auto_back = 0.0
+
+
+## What of the course's life or furniture is in the cart's way at q (its
+## front), or "". Round 97: the practice green and the upright furniture
+## (benches, signs, posts) stop it as the greens and the clubhouse do.
+func _cart_extra_block(q: Vector2) -> String:
+	var e := ""
+	if _life and is_instance_valid(_life):
+		e = _life.cart_blocked(q, cart_v)
+	if e == "" and world and world.furniture:
+		e = world.furniture.cart_blocked(q)
+	return e
 
 
 func _enter_drive() -> void:
@@ -4914,8 +4943,10 @@ func _drive_hint(near: bool) -> String:
 			why = "Carts stay off the greens and out of the bunkers   ·   "
 		"water":
 			why = "Too wet for the cart   ·   "
-		"tree", "clubhouse", "cart", "person":
+		"tree", "clubhouse", "cart", "person", "bench", "sign", "ball washer", "post":
 			why = "Mind the %s   ·   " % cart.blocked_by
+		"furniture":
+			why = "Mind the tee furniture   ·   "
 		"slope":
 			why = "Too steep for the cart   ·   "
 		"edge":
@@ -4972,7 +5003,7 @@ func _engine_sound(dt: float) -> void:
 ## with a squeal at a green, a bunker, water, a slope or a person.
 func _cart_hit(what: String, speed: float) -> void:
 	var k := clampf(speed / CartDrive.TOP, 0.0, 1.0)
-	if what in ["tree", "clubhouse", "cart"]:
+	if what in ["tree", "clubhouse", "cart", "bench", "sign", "ball washer", "post", "furniture"]:
 		sfx.play("cart_bump", lerpf(-20.0, -10.0, k), randf_range(0.94, 1.06))
 	elif speed > 2.5:
 		sfx.play("cart_brake", lerpf(-22.0, -15.0, k), randf_range(0.95, 1.05))
