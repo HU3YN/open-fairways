@@ -673,6 +673,10 @@ func _new_shot() -> void:
 	if _stance_wet and not autoplay and strokes > 0:
 		var unpl := lie != HoleLayout.Surf.GREEN and lie != HoleLayout.Surf.TEE
 		hud.toast("Feet in the water", "U takes an unplayable drop for one stroke" if unpl else "Play it from here", Hud.DIM, 3.0)
+	elif lie_mod != "" and not autoplay and strokes > 0 and hud.toast_t <= 0.0:
+		# Round 94: a lie worth knowing about gets a short card (unless the
+		# last shot's result is still on screen; the club card names it too).
+		hud.toast(ShotMaker.lie_mod_name(lie_mod), _lie_words()[1], Hud.DIM, 2.4)
 	var on_green := lie == HoleLayout.Surf.GREEN
 	world.set_grid(on_green or club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(dist + 4.0, 8.0))
 	if champ:
