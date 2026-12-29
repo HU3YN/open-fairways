@@ -327,32 +327,32 @@ func _process(_dt: float) -> void:
 		return
 	var cp := cam.global_position
 	var c2 := Vector2(cp.x, cp.z)
-	var cands: Array = []   # [distance², Vector4(x, z, radius, strength)]
+	_near_d.clear()
+	_near_v.clear()
 	var g = game
 	if g and is_instance_valid(g):
 		var golfer: Node3D = g.get("golfer")
 		if golfer and golfer.is_visible_in_tree():
 			var gp := golfer.global_position
 			# A wide soft disc and a tighter one under the stance.
-			_cand(cands, c2, Vector2(gp.x, gp.z), 0.8, 0.34)
-			_cand(cands, c2, Vector2(gp.x, gp.z), 0.45, 0.4)
+			_cand(c2, Vector2(gp.x, gp.z), 0.8, 0.34)
+			_cand(c2, Vector2(gp.x, gp.z), 0.45, 0.4)
 		var cad: Node3D = g.get("caddy3d")
 		if cad and is_instance_valid(cad) and cad.is_visible_in_tree():
 			var kp := cad.global_position
-			_cand(cands, c2, Vector2(kp.x, kp.z), 0.7, 0.45)
+			_cand(c2, Vector2(kp.x, kp.z), 0.7, 0.45)
 	if life and is_instance_valid(life) and life.has_method("ao_moving"):
 		for it in life.call("ao_moving", c2, DYN_RANGE):
 			if it[0] == "cart":
-				_cart_cands(cands, c2, it[1], it[2])
+				_cart_cands(c2, it[1], it[2])
 			else:
-				_cand(cands, c2, it[1], 0.55, 0.42)
+				_cand(c2, it[1], 0.55, 0.42)
 	if gallery and is_instance_valid(gallery) and gallery.has_method("ao_moving_spots"):
 		for p in gallery.call("ao_moving_spots", c2, DYN_RANGE):
-			_cand(cands, c2, p, 0.5, 0.4)
-	cands.sort_custom(func(a, b): return a[0] < b[0])
-	var v: Array = []
-	for i in DYN:
-		v.append(cands[i][1] if i < cands.size() else Vector4.ZERO)
+			_cand(c2, p, 0.5, 0.4)
+	var v: Array = _near_v.duplicate()
+	while v.size() < DYN:
+		v.append(Vector4.ZERO)
 	if v == _last_dyn:
 		return
 	_last_dyn = v
@@ -360,15 +360,32 @@ func _process(_dt: float) -> void:
 	RenderingServer.global_shader_parameter_set("ground_ao_dyn_b", Projection(v[4], v[5], v[6], v[7]))
 
 
-func _cand(cands: Array, c2: Vector2, p: Vector2, r: float, s: float) -> void:
+## Round 99: the DYN nearest discs so far, nearest first (kept as they come
+## in, instead of collecting every disc and sorting them all each frame).
+var _near_d := PackedFloat64Array()
+var _near_v: Array = []
+
+
+func _cand(c2: Vector2, p: Vector2, r: float, s: float) -> void:
 	var d2 := c2.distance_squared_to(p)
-	if d2 < DYN_RANGE * DYN_RANGE:
-		# Rounded to a centimetre so a still scene sends nothing new.
-		cands.append([d2, Vector4(snappedf(p.x, 0.01), snappedf(p.y, 0.01), r, s)])
+	if d2 >= DYN_RANGE * DYN_RANGE:
+		return
+	var n := _near_d.size()
+	if n == DYN and d2 >= _near_d[n - 1]:
+		return
+	var i := n
+	while i > 0 and _near_d[i - 1] > d2:
+		i -= 1
+	_near_d.insert(i, d2)
+	# Rounded to a centimetre so a still scene sends nothing new.
+	_near_v.insert(i, Vector4(snappedf(p.x, 0.01), snappedf(p.y, 0.01), r, s))
+	if n + 1 > DYN:
+		_near_d.resize(DYN)
+		_near_v.resize(DYN)
 
 
 ## A cart is two discs along its length.
-func _cart_cands(cands: Array, c2: Vector2, node: Node3D, mesh: Mesh) -> void:
+func _cart_cands(c2: Vector2, node: Node3D, mesh: Mesh) -> void:
 	if mesh == null:
 		return
 	if not _cart_shape.has(mesh):
@@ -389,4 +406,4 @@ func _cart_cands(cands: Array, c2: Vector2, node: Node3D, mesh: Mesh) -> void:
 	var r: float = float(sh[3]) + 0.45
 	for k: float in [-1.0, 1.0]:
 		var q := ctr + ax * off * k
-		_cand(cands, c2, Vector2(q.x, q.z), r, 0.45)
+		_cand(c2, Vector2(q.x, q.z), r, 0.45)

@@ -185,10 +185,23 @@ class Person:
 	var gone := false
 	var fix_face := false
 	var group = null
+	# Round 99: what was last written to the MultiMeshes (unchanged
+	# instances are not written again), and the ground height at gy_at.
+	var drawn := false
+	var drawn_xf := Transform3D()
+	var drawn_cu := Color()
+	var drawn_club := Transform3D()
+	var gy_at := Vector2.INF
+	var gy := 0.0
 
 
 class Vehicle:
 	var node: Node3D
+	# Round 99: where it was last placed along its line (see _update_vehicle).
+	var drawn_s := NAN
+	var drawn_dir := 0.0
+	var drawn_lift := 0.0
+	var drawn_line := PackedVector2Array()
 	var line := PackedVector2Array()
 	var cum := PackedFloat32Array()
 	var s := 0.0
@@ -2568,6 +2581,14 @@ func _update_vehicle(v: Vehicle, dt: float) -> void:
 				v.v = 0.0
 			v.next_stop = v.s + v.dir * rng.randf_range(60.0, 180.0)
 	v.moving = v.v > 0.1
+	# Round 99: a parked or waiting cart is where it was: nothing to work
+	# out or move.
+	if v.s == v.drawn_s and v.dir == v.drawn_dir and v.lift == v.drawn_lift and v.line == v.drawn_line:
+		return
+	v.drawn_s = v.s
+	v.drawn_dir = v.dir
+	v.drawn_lift = v.lift
+	v.drawn_line = v.line
 	var p := _at(v.line, v.cum, v.s)
 	var ahead := _at(v.line, v.cum, v.s + v.dir * 1.2)
 	var behind := _at(v.line, v.cum, v.s - v.dir * 1.2)
@@ -2654,7 +2675,10 @@ func _update_people(dt: float) -> void:
 						fc = pr.glance_at - pr.p
 				var want2 := atan2(fc.x, fc.y)
 				pr.yaw = lerp_angle(pr.yaw, want2, clampf(dt * (5.0 if pr.glance_t > 0.0 else 3.0), 0.0, 1.0))
-			var gy := pr.y if not is_nan(pr.y) else _stand_y(pr.p) + 0.04
+			if is_nan(pr.y) and pr.gy_at != pr.p:
+				pr.gy_at = pr.p
+				pr.gy = _stand_y(pr.p) + 0.04
+			var gy := pr.y if not is_nan(pr.y) else pr.gy
 			xf = Transform3D(Basis(Vector3.UP, pr.yaw).scaled(Vector3.ONE * pr.size), Vector3(pr.p.x, gy, pr.p.y))
 			if pr.club >= 0 and state >= 2.0 and state < 3.0:
 				var sp: Array = swing_pose(state - 2.0)
@@ -2665,15 +2689,19 @@ func _update_people(dt: float) -> void:
 			club_xf = xf
 		var cu := pr.outfit
 		cu.a = state
-		if pr.seated:
-			_mm_seat.set_instance_transform(pr.index, xf)
-			_mm_seat.set_instance_custom_data(pr.index, cu)
-		else:
-			var mm: MultiMesh = _mm_stand[pr.variant]
+		# Round 99: only what changed is written (a still person was sent
+		# to the graphics card again every frame).
+		var mm: MultiMesh = _mm_seat if pr.seated else _mm_stand[pr.variant]
+		if not pr.drawn or xf != pr.drawn_xf:
+			pr.drawn_xf = xf
 			mm.set_instance_transform(pr.index, xf)
+		if not pr.drawn or cu != pr.drawn_cu:
+			pr.drawn_cu = cu
 			mm.set_instance_custom_data(pr.index, cu)
-		if pr.club >= 0:
+		if pr.club >= 0 and (not pr.drawn or club_xf != pr.drawn_club):
+			pr.drawn_club = club_xf
 			_mm_club.set_instance_transform(pr.club, club_xf)
+		pr.drawn = true
 
 
 ## Round 75: what stands still, for the ground's contact shade (GroundAO):

@@ -736,7 +736,10 @@ func _update_birds(dt: float) -> void:
 		var a: float = bd["angle"]
 		var c: Vector2 = bd["centre"]
 		var p := c + Vector2(cos(a), sin(a)) * r
-		var y := layout.outer_height(c) + float(bd["height"]) + sin(a * 2.0 + i) * 4.0
+		# Round 99: the ground under the circle's centre, looked up once.
+		if not bd.has("ground"):
+			bd["ground"] = layout.outer_height(c)
+		var y := float(bd["ground"]) + float(bd["height"]) + sin(a * 2.0 + i) * 4.0
 		var fwd := Vector3(-sin(a), 0.0, cos(a)) * float(bd["dir"])
 		var basis := Basis.looking_at(fwd, Vector3.UP)
 		# Lean into the turn.

@@ -171,23 +171,36 @@ func _process(dt: float) -> void:
 	var cam := camera.global_position
 	var zs := _zoom()
 	# Tracer: a fading ribbon, wider when far so it stays visible.
-	tracer_mesh.clear_surfaces()
+	var tp := PackedVector3Array()
 	if tracer_alpha > 0.01 and tracer_pts.size() >= 1:
-		var tp := tracer_pts
+		tp = tracer_pts
 		if _has_head and tp[-1].distance_squared_to(tracer_head) > 1e-6:
 			tp = tracer_pts.duplicate()
 			tp.append(tracer_head)
-		if tp.size() >= 2:
-			# Round 86: a broadcast tracer: warm gold along the flight,
-			# brightening to near white at the ball, a touch wider and
-			# stronger so it reads against a pale sky (same vertex count).
-			_ribbon(tracer_mesh, tp, cam, 0.0042 * zs, Color(1.0, 0.97, 0.88, 0.95 * tracer_alpha), true, false, Color(1.0, 0.72, 0.26, 0.9 * tracer_alpha))
-	arc_mesh.clear_surfaces()
-	if show_arc and arc_pts.size() >= 2:
-		_ribbon(arc_mesh, arc_pts, cam, 0.0028 * zs, Color(1, 1, 1, 0.75), false, true)
-	putt_mesh.clear_surfaces()
-	if show_putt and putt_pts.size() >= 2:
-		_ribbon(putt_mesh, putt_pts, cam, 0.0022 * zs, Color(1, 1, 1, 0.6), false, false)
+	# Round 86: a broadcast tracer: warm gold along the flight,
+	# brightening to near white at the ball, a touch wider and
+	# stronger so it reads against a pale sky (same vertex count).
+	_draw(0, tracer_mesh, tp, cam, 0.0042 * zs, Color(1.0, 0.97, 0.88, 0.95 * tracer_alpha), true, false, Color(1.0, 0.72, 0.26, 0.9 * tracer_alpha))
+	_draw(1, arc_mesh, arc_pts if show_arc else PackedVector3Array(), cam, 0.0028 * zs, Color(1, 1, 1, 0.75), false, true)
+	_draw(2, putt_mesh, putt_pts if show_putt else PackedVector3Array(), cam, 0.0022 * zs, Color(1, 1, 1, 0.6), false, false)
+
+
+## Round 99: what each line was last built from. A line is only built again
+## when its points, the camera, its width or its colour change (it used to
+## be built from scratch every frame, also while nothing moved).
+var _built: Array = [null, null, null]
+
+
+func _draw(k: int, m: ImmediateMesh, pts: PackedVector3Array, cam: Vector3, width: float, col: Color, taper_start: bool, dashed: bool, tail_col := Color(0, 0, 0, 0)) -> void:
+	var what: Variant = null
+	if pts.size() >= 2:
+		what = [pts, cam, width, col, tail_col]
+	if what == _built[k]:
+		return
+	_built[k] = what
+	m.clear_surfaces()
+	if what != null:
+		_ribbon(m, pts, cam, width, col, taper_start, dashed, tail_col)
 
 
 ## Round 77: how much narrower the lens is than the usual 52 degrees, so
@@ -235,7 +248,15 @@ func _ribbon(m: ImmediateMesh, pts: PackedVector3Array, cam: Vector3, width: flo
 			var f := float(i) / n
 			ca.a *= 1.0 - f * 0.5
 			cb.a *= 1.0 - f * 0.5
-		for v in [[a - sa, ca], [a + sa, ca], [b + sb, cb], [a - sa, ca], [b + sb, cb], [b - sb, cb]]:
-			m.surface_set_color(v[1])
-			m.surface_add_vertex(v[0])
+		# Two triangles (written out: no arrays made per segment).
+		m.surface_set_color(ca)
+		m.surface_add_vertex(a - sa)
+		m.surface_add_vertex(a + sa)
+		m.surface_set_color(cb)
+		m.surface_add_vertex(b + sb)
+		m.surface_set_color(ca)
+		m.surface_add_vertex(a - sa)
+		m.surface_set_color(cb)
+		m.surface_add_vertex(b + sb)
+		m.surface_add_vertex(b - sb)
 	m.surface_end()
