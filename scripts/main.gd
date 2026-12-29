@@ -20,6 +20,8 @@ extends Node3D
 ##   --field F            championship field: 0 = Amateur, 1 = Pro, 2 = Legend
 ##   --quality Q          graphics: 0 = Balanced, 1 = High, 2 = Ultra
 ##   --light L            time of day: 0 = Midday, 1 = Morning, 2 = Golden hour
+##   --weather W          0 = Clear, 1 = Scattered cloud, 2 = Overcast, 3 = Light rain, 4 = Random
+##                        (round 98; the computer player plays in clear weather unless asked)
 ##   --autoplay           the game plays itself
 ##   --shots DIR          save a screenshot every few seconds into DIR
 ##   --every S            seconds between those screenshots (default 3)
@@ -186,6 +188,7 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	game.setup(c, m, q, l)
 	game.party_size = party
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = not game.autoplay or opts.has("save-resume")
@@ -206,6 +209,7 @@ func start_practice(c: int, q: int, l: int = 0) -> void:
 	game.practice = true
 	game.setup(c, 0, q, l)
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = false
@@ -225,6 +229,7 @@ func start_roam(c: int, q: int, l: int = 0) -> void:
 	game.roam = true
 	game.setup(c, 0, q, l)
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = false
@@ -245,6 +250,7 @@ func start_challenge(c: int, q: int, l: int, kind: int) -> void:
 	game.challenge = clampi(kind, 0, Game.CHALLENGES.size() - 1)
 	game.setup(c, 0, q, l)
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = false
@@ -266,6 +272,7 @@ func start_match(c: int, m: int, q: int, l: int, rival: int) -> void:
 	game.match_level = clampi(rival, 0, Game.MATCH_RIVALS.size() - 1)
 	game.setup(c, m, q, l)
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = false
@@ -299,6 +306,7 @@ func resume_game(kind: String, q: int) -> void:
 		game.setup(int(d["course"]), int(d["mode"]), q, clampi(int(d.get("light", 0)), 0, StartMenu.LIGHT.size() - 1))
 	game.resume_state = d
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = not game.autoplay or opts.has("save-resume")
@@ -322,6 +330,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	game = Game.new()
 	game.setup_championship(Championship.new(ev, length, level), q, l)
 	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))   # round 98
 	game.hold_aim = opts.has("hold")
 	game.human_pace = opts.has("human")
 	game.save_progress = not game.autoplay or opts.has("save-resume")

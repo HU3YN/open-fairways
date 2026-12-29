@@ -520,6 +520,7 @@ const LIFE_LAYERS := {
 	"meadow": ["life_meadow", -24.0],
 	"crickets": ["life_crickets", -25.0],
 	"creek": ["life_creek", -21.0],
+	"rain": ["life_rain", -17.0],      # round 98 (tools/make_rain_sounds.py)
 }
 ## Layers each ambience kind always has (Balanced gets only the first).
 ## The creek is only heard near a creek (course_life sets its level).
@@ -561,8 +562,22 @@ var _field_pos := Vector2.ZERO
 static var _field_t0 := -1
 
 
+## Round 98: light rain on the course, 0 (none) to 1. Plays on every
+## graphics level (a sound costs the graphics nothing).
+var rain_level := 0.0
+
+
+func set_rain(level: float) -> void:
+	rain_level = clampf(level, 0.0, 1.0)
+	if rain_level > 0.0:
+		life_allowed["rain"] = true
+	life_target["rain"] = rain_level
+
+
 func _setup_life(kind: String) -> void:
 	life_allowed.clear()
+	if rain_level > 0.0:
+		life_allowed["rain"] = true
 	var own: Array = LIFE_BY_KIND.get(kind, ["wind"])
 	for i in own.size():
 		if i == 0 or life_quality >= 1:

@@ -10,6 +10,18 @@ extends Node3D
 ## sun on the water) are in atmosphere.gd, which this adds as a child.
 
 const LIGHTS := ["Midday", "Morning", "Golden hour"]
+## Round 98: the weather. Clear is the course's own sky, exactly as before
+## (the default). The menu adds Random, picked when the round starts.
+const WEATHERS := ["Clear", "Scattered cloud", "Overcast", "Light rain"]
+const WEATHER_CHOICES := ["Clear", "Scattered cloud", "Overcast", "Light rain", "Random"]
+const RANDOM_WEATHER := 4
+## How often Random picks each weather (fair days most often).
+const WEATHER_ODDS := [0.4, 0.3, 0.18, 0.12]
+## Round 98: what a wet course does to the ball (light rain only): the
+## greens roll a little slower (about a foot on the stimpmeter) and the
+## fairways are softer (less bounce and run). Small, as in real light rain.
+const WEATHER_GREEN := [1.0, 1.0, 1.0, 0.92]
+const WEATHER_FIRM := [1.0, 1.0, 1.0, 0.8]
 
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
@@ -17,6 +29,10 @@ var env: Environment
 var sky_mat: ShaderMaterial
 var atmosphere: Atmosphere
 var light := 0
+var weather := 0              # round 98: WEATHERS
+## Round 98: true while the last sky made is light rain (the course life
+## then leaves the sprinklers off).
+static var raining := false
 var quality := 1
 ## Round 91: the photographic look of High (1) and Ultra (2) on the full
 ## renderer; 0 on Balanced and in laptop mode, which keep their look.
@@ -25,10 +41,11 @@ var photo := 0
 var lit: Dictionary
 
 
-static func create(theme: Dictionary, quality: int, p_light: int = 0) -> WorldEnv:
+static func create(theme: Dictionary, quality: int, p_light: int = 0, p_weather: int = 0) -> WorldEnv:
 	var w := WorldEnv.new()
 	w.name = "WorldEnv"
 	w.light = clampi(p_light, 0, LIGHTS.size() - 1)
+	w.weather = clampi(p_weather, 0, WEATHERS.size() - 1)
 	w.quality = quality
 	w._build(theme, quality)
 	return w
@@ -106,6 +123,69 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 	return t
 
 
+## Round 98: the sun, sky, haze and cloud for the weather, on top of the
+## time of day. Clear returns the theme untouched. Every change is a value
+## of something that is drawn anyway (no new pass, light or texture), so
+## the grey days cost Balanced nothing.
+## Extra keys: "overcast" (0..1, the sky's cloud deck), "wet" (0..1, the
+## ground), "shadow_opacity", "shadow_soft" (how much softer), "cloud_ground"
+## (the cloud shadows drifting over the ground), "grey" (colour grade, 0..1).
+static func theme_for_weather(theme: Dictionary, p_weather: int) -> Dictionary:
+	var t := theme
+	if p_weather <= 0:
+		return t
+	t = theme.duplicate()
+	t["overcast"] = 0.0
+	t["wet"] = 0.0
+	t["shadow_opacity"] = 1.0
+	t["shadow_soft"] = 1.0
+	t["grey"] = 0.0
+	var clouds := float(theme["clouds"])
+	if p_weather == 1:
+		# Scattered cloud: big fair-weather clouds over a lot of the sky,
+		# their shadows sailing over the course; a little more sky light.
+		t["clouds"] = clampf(clouds + 0.14, 0.5, 0.58)
+		t["cloud_ground"] = 0.7
+		t["ambient"] = float(theme["ambient"]) * 1.05
+		return t
+	var rain := p_weather == 3
+	# Overcast (and light rain under it): the sun is behind a grey deck, so
+	# its light is weak and spread (soft, faint shadows); most of the light
+	# comes from the whole bright sky instead, cool and even; less contrast,
+	# less colour, and the distance greys out sooner.
+	var sun_col: Color = theme["sun_col"]
+	var grey := Color(0.80, 0.84, 0.90) if not rain else Color(0.74, 0.78, 0.84)
+	var hz: Color = theme["horizon"]
+	var zn: Color = theme["zenith"]
+	var fog: Color = theme["fog"]
+	t["overcast"] = 1.0
+	t["sun_col"] = sun_col.lerp(Color(0.9, 0.92, 0.96), 0.7)
+	t["sun_energy"] = float(theme["sun_energy"]) * (0.34 if not rain else 0.24)
+	t["ambient"] = float(theme["ambient"]) * (1.45 if not rain else 1.38)
+	t["horizon"] = hz.lerp(grey, 0.85)
+	t["zenith"] = zn.lerp(grey * 0.78, 0.9)
+	t["fog"] = fog.lerp(grey * (1.0 if not rain else 0.92), 0.75)
+	t["fog_density"] = float(theme["fog_density"]) * (1.9 if not rain else 2.7)
+	# The cloud deck's colours (sky shader) and the darker rolls drifting
+	# under it (the cloud dome): grey, a little brighter overhead.
+	t["clouds"] = 0.58 if not rain else 0.66
+	t["cloud_tint"] = (Color(0.86, 0.88, 0.91) if not rain else Color(0.72, 0.75, 0.79))
+	t["cloud_shade"] = (Color(0.58, 0.61, 0.66) if not rain else Color(0.46, 0.49, 0.54))
+	t["glow"] = float(theme.get("glow", 0.0)) * 0.15
+	t["mid_amount"] = 0.0
+	t["haze"] = 0.0
+	# Overcast photographs are exposed up (the land, not the bright sky).
+	t["exposure"] = float(theme.get("exposure", 1.0)) * (1.12 if not rain else 1.16)
+	t["shadow_opacity"] = 0.42 if not rain else 0.3
+	t["shadow_soft"] = 2.6
+	# Under a deck there are no sharp cloud shadows on the ground, only a
+	# faint drifting unevenness in the light.
+	t["cloud_ground"] = 0.14
+	t["grey"] = 1.0 if not rain else 1.2
+	t["wet"] = 1.0 if rain else 0.0
+	return t
+
+
 ## True when the full Ultra look is on (bounce light and volumetric haze);
 ## the colour choices for Balanced and High apply otherwise.
 static func ultra_look(p_quality: int) -> bool:
@@ -134,8 +214,12 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	Textures.ensure()
 	quality = p_quality
 	photo = photo_level(quality)
-	lit = theme_for_light(theme, light)
+	lit = theme_for_weather(theme_for_light(theme, light), weather)
 	var t := lit
+	# Round 98: the wet ground (terrain, grass and path shaders); 0 unless
+	# it is raining.
+	RenderingServer.global_shader_parameter_set("weather_wet", float(t.get("wet", 0.0)))
+	raining = weather == 3
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var z: Color = t["zenith"]
@@ -172,6 +256,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		ck = Vector3(0, 1, 0)
 	sky_mat.set_shader_parameter("course_kind", ck)
 	sky_mat.set_shader_parameter("photo", photo)
+	if weather > 0:
+		sky_mat.set_shader_parameter("overcast", float(t["overcast"]))
 	if photo == 0:
 		# Round 93 (Balanced, laptop mode): the sky you see deepens about 90
 		# degrees from the sun (High and Ultra's photo_sky does this its own way).
@@ -255,6 +341,18 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		_ultra_grade()
 	if photo > 0:
 		_photo_grade()
+	if weather >= 2:
+		# Round 98: a grey day reads flatter and less colourful.
+		var g := float(t["grey"])
+		env.adjustment_saturation *= 1.0 - 0.11 * g
+		env.glow_intensity *= 1.0 - 0.4 * minf(g, 1.0)
+		# No bright glow round a sun you can't see.
+		env.fog_sun_scatter *= 0.3
+		if not ultra_look(quality):
+			# The fill under a grey sky is neutral-cool, not the green-warm
+			# bounce of a sunny day (most of the light is the sky now).
+			env.ambient_light_color = Color(0.72, 0.76, 0.78)
+			env.ambient_light_sky_contribution = 0.62
 
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
@@ -282,6 +380,14 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 0.84
 	sun.light_angular_distance = 0.53 if full else 0.0
+	if weather >= 2:
+		# Round 98: the light comes through a cloud deck: soft, faint shadows
+		# (only the shadow filter's reach and its strength change, not its
+		# number of samples, so this costs nothing).
+		sun.shadow_opacity = float(t["shadow_opacity"])
+		sun.shadow_blur = 1.65 * float(t["shadow_soft"])
+		if full:
+			sun.light_angular_distance = 0.53 * float(t["shadow_soft"])
 	if float(t["sun_elev"]) < 15.0:
 		# A low sun grazes the ground: a touch more bias keeps the long
 		# shadows clean.

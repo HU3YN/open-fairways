@@ -307,3 +307,16 @@ Balanced and laptop mode (the lighter renderer) only; High and Ultra are unchang
 - Sky (`shaders/sky.gdshader`, `sun_angle_k`, set from `WorldEnv.BALANCED_SKY_ANGLE`): the sky you see deepens about 90 degrees from the sun and stays paler toward it; the lighting cubemap is untouched.
 - Golden hour (`WorldEnv._balanced_grade`): a little less saturation and a cooler fill in the shade.
 - Note for anyone tuning Balanced: this renderer applies the environment's contrast before tone mapping, so raising `adjustment_contrast` crushes the shade; it was left at 1.025.
+
+## Round 98 (Claude)
+
+Weather, all in code; no asset was edited. A Weather row on the start menu: Clear (the default, the course's own look, unchanged), Scattered cloud, Overcast, Light rain and Random.
+
+- Overcast and light rain only change values that are drawn anyway (`WorldEnv.theme_for_weather`): a weak cool sun, more sky light, faint soft shadows, a grey cloud deck in `shaders/sky.gdshader` (`overcast` uniform) with darker rolls on the cloud dome, less colour and a hazier distance.
+- Light rain adds thin rain streaks round the camera (`shaders/rain.gdshader`, one mesh, one draw) and wets the ground through the global shader value `weather_wet` (terrain, grass blades, cart paths: darker, with a soft sheen; sand darkest). Sprinklers stay off in the rain.
+- If you judge turf or path textures, check them on a wet day too: wet turf is about 15% darker, wet sand about 36%, wet paths about 36%, with lower roughness.
+
+Requests, if you want to take it further:
+- An **umbrella** for the caddie and some spectators (closed and open; open about 1.5 m across, handle along -Y, origin at the grip), so people can shelter in light rain.
+- **Rain jackets** as a colour/material variant of the spectators' and golfers' tops (a slightly shiny nylon look).
+- A small **puddle / standing-water** decal texture (albedo with alpha plus a roughness map, tiling 2 to 3 m) for low spots on paths and in bunkers.

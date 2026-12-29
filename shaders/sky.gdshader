@@ -38,6 +38,11 @@ uniform int photo = 0;
 // paler toward it and opposite it. x = the gain with the angle, y = the
 // darkening; scaled by the existing horizon-to-zenith blend.
 uniform vec2 sun_angle_k = vec2(0.0, 0.0);
+// Round 98: an overcast sky (overcast and light rain): 0 = the clear
+// sky exactly as before; 1 = a grey cloud deck over the whole sky that
+// hides the sun (its colours are cloud_tint above, cloud_shade in the
+// rolls underneath, horizon_col low down).
+uniform float overcast = 0.0;
 
 // A distant watershed beyond the course's two geometric hill rings.
 // Follow a circle through the noise field to avoid a seam at north.
@@ -166,7 +171,7 @@ void sky() {
 		// Round 93: sd^6 as three multiplies (the same value as pow(), without
 		// its log and exp), which pays for the angle term below.
 		float s2 = sd * sd;
-		col += LIGHT0_COLOR * (s2 * s2 * s2 * 0.18 + pow(sd, 64.0) * 0.35);
+		col += LIGHT0_COLOR * (s2 * s2 * s2 * 0.18 + pow(sd, 64.0) * 0.35) * (1.0 - overcast);
 		if (!AT_CUBEMAP_PASS) {
 			// Only the sky you see: the cubemap that lights the scene is unchanged.
 			col *= 1.0 + g * (sun_angle_k.x * mu * mu - sun_angle_k.y);
@@ -182,6 +187,20 @@ void sky() {
 	if (h < 0.0) {
 		col = mix(horizon_col * 0.95, ground_col, smoothstep(0.0, -0.25, h));
 	}
+	if (overcast > 0.0) {
+		// Round 98: the deck. Broad soft rolls of thicker and thinner cloud
+		// (no sharp edges), lighter overhead and a little lighter where the
+		// sun is behind it, opening to the paler band of light low down.
+		float hh = max(h, 0.0);
+		vec2 duv = d.xz / (hh + 0.1) * 0.045;
+		float n = textureLod(cloud_noise, duv, 0.0).r * 0.65 + textureLod(cloud_noise, duv * 3.3 + 0.41, 0.0).r * 0.35;
+		vec3 deck = mix(cloud_shade, cloud_tint, clamp(smoothstep(0.0, 0.7, hh) * 0.55 + (n - 0.3) * 0.9, 0.0, 1.0));
+		deck = mix(horizon_col, deck, smoothstep(0.0, 0.22, hh));
+		if (LIGHT0_ENABLED) {
+			deck += LIGHT0_COLOR * (sd * sd * sd * 0.05 + pow(sd, 24.0) * 0.08);
+		}
+		col = mix(col, deck, overcast * smoothstep(-0.03, 0.05, h));
+	}
 	// Clouds on a flat layer high above.
 	if (h > 0.0 && (AT_CUBEMAP_PASS || !dome_clouds)) {
 		vec2 uv = d.xz / (h + 0.08) * 0.11;
@@ -196,10 +215,15 @@ void sky() {
 		col = mix(col, ccol, cm * 0.92);
 	}
 	if (photo > 0 && LIGHT0_ENABLED && !AT_CUBEMAP_PASS && h > -0.02) {
-		col = photo_sky(d, col, LIGHT0_DIRECTION, LIGHT0_COLOR);
+		if (overcast > 0.0) {
+			// Round 98: no clear-sky scattering under a deck of cloud.
+			col = mix(photo_sky(d, col, LIGHT0_DIRECTION, LIGHT0_COLOR), col, overcast);
+		} else {
+			col = photo_sky(d, col, LIGHT0_DIRECTION, LIGHT0_COLOR);
+		}
 	}
 	// Sun disk (drawn last so clouds don't hide all of it, sunlight is strong).
-	if (LIGHT0_ENABLED && !AT_CUBEMAP_PASS) {
+	if (LIGHT0_ENABLED && !AT_CUBEMAP_PASS && overcast < 1.0) {
 		float disk = smoothstep(0.99985, 0.99995, sd);
 		if (photo > 0) {
 			// A smaller, crisper disk (about the real sun's size) whose edge
@@ -209,9 +233,9 @@ void sky() {
 			disk = 1.0 - smoothstep(0.82, 1.0, r);
 			float mu_l = sqrt(max(1.0 - r * r, 0.0));
 			vec3 limb = vec3(0.45, 0.38, 0.30) + vec3(0.55, 0.62, 0.70) * mu_l;
-			col += LIGHT0_COLOR * disk * limb * 70.0;
+			col += LIGHT0_COLOR * disk * limb * 70.0 * (1.0 - overcast);
 		} else {
-			col += LIGHT0_COLOR * disk * 40.0;
+			col += LIGHT0_COLOR * disk * 40.0 * (1.0 - overcast);
 		}
 	}
 	// Keep the scene's ambient radiance unchanged.

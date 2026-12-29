@@ -35,6 +35,7 @@ var champ_length := 0
 var champ_level := 1
 var swing := 1                # round 32: swing setting, see Game.SWING_LEVELS
 var wind := 1                 # round 36: free play wind, see Game.WIND_LEVELS
+var weather := 0              # round 98: WorldEnv.WEATHER_CHOICES (Random last)
 var tees := 0                 # round 46: which tees, see Game.TEE_LEVELS
 var rival := 1                # round 47: match play rival, see Game.MATCH_RIVALS
 var scoring := 0              # round 49: stroke play or Stableford (free play)
@@ -65,6 +66,7 @@ var world: HoleWorld
 var env: WorldEnv
 var built_course := -1
 var built_light := -1
+var built_weather := -1
 var rebuild_t := -1.0
 var fade: ColorRect
 var sfx: Sfx
@@ -73,6 +75,7 @@ var sfx: Sfx
 func _ready() -> void:
 	swing = Game.load_swing_level()
 	wind = Game.load_wind_level()
+	weather = Game.load_weather()
 	tees = Game.load_tee_level()
 	scoring = Game.load_scoring()
 	players = Game.load_players()
@@ -153,7 +156,7 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["WEATHER", "weather"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
@@ -352,6 +355,11 @@ func _refresh_resume() -> void:
 		play_btn.grab_focus()
 
 
+## Round 98: the weather shown behind the menu (Random shows clear).
+func _bg_weather() -> int:
+	return 0 if weather == WorldEnv.RANDOM_WEATHER else weather
+
+
 ## The course shown behind the menu.
 func _bg_course() -> int:
 	if menu_mode == 1:
@@ -518,6 +526,8 @@ func value_text(key: String) -> String:
 			return Game.SWING_LEVELS[swing]
 		"wind":
 			return Game.WIND_LEVELS[wind]
+		"weather":
+			return WorldEnv.WEATHER_CHOICES[weather]
 		"tees":
 			return ["Back (blue)", "Middle (white)", "Forward (red)"][tees]
 		"rival":
@@ -583,6 +593,12 @@ func change(key: String, step: int) -> void:
 			cfg.load(Championship.SETTINGS)
 			cfg.set_value("play", "swing", swing)
 			cfg.save(Championship.SETTINGS)
+		"weather":
+			var nw := WorldEnv.WEATHER_CHOICES.size()
+			weather = (weather + step + nw) % nw
+			Game.save_weather(weather)
+			# The scenery behind the menu shows the chosen weather (Random: clear).
+			rebuild_t = 0.7
 		"light":
 			light = (light + step + LIGHT.size()) % LIGHT.size()
 			# The scenery behind the menu shows the chosen time of day.
@@ -673,7 +689,8 @@ func _process(dt: float) -> void:
 
 func _build_background() -> void:
 	var bc := _bg_course()
-	if built_course == bc and built_light == light:
+	var bw := _bg_weather()
+	if built_course == bc and built_light == light and built_weather == bw:
 		return
 	fade.visible = true
 	var tw := create_tween()
@@ -686,12 +703,14 @@ func _build_background() -> void:
 		env.queue_free()
 	built_course = bc
 	built_light = light
+	built_weather = bw
 	var c := CourseCatalog.get_course(bc)
 	var lay := HoleLayout.new(bc, 0)
 	world = HoleWorld.create(lay, 0)
 	add_child(world)
-	env = WorldEnv.create(c["theme"], 0, light)
+	env = WorldEnv.create(c["theme"], 0, light, bw)
 	add_child(env)
+	sfx.set_rain(1.0 if bw == 3 else 0.0)
 	world.set_wind(Vector2(0.6, 0.8), 6.0)
 	sfx.set_daypart(light)   # round 96
 	sfx.set_ambience(c["theme"]["ambience"])

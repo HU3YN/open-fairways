@@ -1321,6 +1321,8 @@ func _make_mower() -> void:
 
 ## Sprinklers spraying on the far parts of the neighbouring hole.
 func _make_sprinklers() -> void:
+	if WorldEnv.raining:
+		return     # round 98: nobody waters the course in the rain
 	var line: PackedVector2Array = _fair["line"]
 	var cum: PackedFloat32Array = _fair["cum"]
 	var total: float = _fair["total"]
@@ -2189,6 +2191,9 @@ func _slow_update() -> void:
 	if _leaves:
 		var wd := Vector2.from_angle(-wind_yaw) * (0.3 + ws * 1.6)
 		_leaves.gravity = Vector3(wd.x, -0.9, wd.y)
+		# Round 98: leaves leave the crowns faster in a strong wind (as
+		# before in the courses' usual breeze, ws about 0.5).
+		_leaves.initial_velocity_max = 0.8 * clampf(0.6 + 0.8 * ws, 0.6, 1.8)
 	var gal := false
 	if world.get_parent():
 		for c in world.get_parent().get_children():

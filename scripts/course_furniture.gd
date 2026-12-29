@@ -1324,6 +1324,8 @@ uniform sampler2D art_albedo : source_color, filter_linear_mipmap_anisotropic, r
 uniform sampler2D art_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D art_rough : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float art_repeat = 1.2;   // metres per tile
+// Round 98: 1 in light rain, else 0 (the branch that reads it is skipped).
+global uniform float weather_wet;
 varying vec3 wpos;
 #include "res://shaders/ground_ao.gdshaderinc"
 
@@ -1365,6 +1367,13 @@ void fragment() {
 	c *= ground_ao(wpos.xz, length(wpos - CAMERA_POSITION_WORLD));
 	ALBEDO = c;
 	ROUGHNESS = rough;
+	if (weather_wet > 0.0) {
+		// Round 98: a wet path in the rain: darker, with a dull sheen that
+		// picks up the grey sky (most down the worn tyre lines).
+		ALBEDO = c * (1.0 - 0.36 * weather_wet);
+		ROUGHNESS = mix(rough, 0.55 + 0.12 * n, weather_wet * (0.7 + 0.3 * tyre * tyre_amt));
+		SPECULAR = mix(0.5, 0.35, weather_wet);
+	}
 }
 """
 
