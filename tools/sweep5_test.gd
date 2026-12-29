@@ -14,7 +14,9 @@ extends SceneTree
 ##   computer: the node, object and orphan counts, the sound players and the
 ##   tweens stay level from hole to hole (no leak), and a gimme after a long
 ##   missed putt is not taken for a long putt holed.
-##   Run: SWEEP=long godot --headless --path . --script tools/sweep5_test.gd -- --quick --course 1 --players 2 --autoplay --quality 0
+##   Run: SWEEP=long godot --headless --fixed-fps 30 --path . --script tools/sweep5_test.gd -- --quick --course 1 --players 2 --autoplay --quality 0
+##   (--fixed-fps 30 plays it faster than real time: about 4 minutes, not
+##   over an hour on a busy machine.)
 ## SWEEP=cart: Free roam's cart and round 95's furniture, every hole of
 ##   every course: the cart starts clear of the furniture and drives its
 ##   first 30 m of path without a prop in the way; driven straight at the
