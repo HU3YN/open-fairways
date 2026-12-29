@@ -649,6 +649,12 @@ func _new_shot() -> void:
 	_default_aim()
 	_refresh_slope()
 	_place_golfer()
+	# Round 90: on a putt of five feet or more he reads it first: a look at
+	# the hole and two practice strokes beside the ball, until the first input.
+	if club == Clubs.PUTTER and dist >= 1.5:
+		golfer.start_routine(dist)
+	else:
+		golfer.stop_routine()
 	preview_dirty = true
 	pin_power = -1.0
 	_update_club_hud()
@@ -816,7 +822,7 @@ func _process(dt: float) -> void:
 	_update_people_still()
 	# Round 79: the golfer's eyes follow his ball while it is in the air or rolling.
 	if state == S.FLIGHT and (golfer.phase == Golfer.Phase.FINISH or golfer.phase == Golfer.Phase.FOLLOW):
-		golfer.watch(ball.pos)
+		golfer.watch(ball.pos, ball.state == BallPhysics.State.FLYING)
 	if champ and state != S.ROUND_DONE:
 		# The crowd and the caddy watch the ball in flight, the golfer otherwise.
 		var focus := ball.pos if state == S.FLIGHT else golfer.global_position
@@ -893,6 +899,7 @@ func _aim_update(dt: float) -> void:
 		_refresh_slope()
 		if ShotMaker.slope_words(lie_slope) != was:
 			_update_club_hud()
+		golfer.stop_routine()   # round 90: the first input ends his routine
 		_place_golfer()
 	if Input.is_action_just_pressed("club_prev"):
 		_change_club(-1)
@@ -1016,6 +1023,8 @@ func _shot_type_ratio() -> float:
 
 
 func _change_club(step: int) -> void:
+	golfer.stop_routine()   # round 90
+	var was_club := club
 	if club == Clubs.PUTTER and lie == HoleLayout.Surf.GREEN:
 		putt_range = clampi(putt_range + step, 0, Clubs.PUTT_RANGES.size() - 1)
 	else:
@@ -1038,6 +1047,9 @@ func _change_club(step: int) -> void:
 	_update_club_hud()
 	_update_hint()
 	world.set_grid(club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
+	# Round 90: the caddie sees to the bag when the club changes.
+	if club != was_club and caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("react"):
+		caddy3d.call("react", "bag")
 	if club == Clubs.PUTTER and landing_view:
 		landing_view = false
 		cam.mode = CameraRig.Mode.AIM
@@ -1637,12 +1649,16 @@ func _on_ball_stopped() -> void:
 	_update_score_label()
 	# Round 79: in the water or out of bounds, the golfer's head drops; a
 	# putt that just slid by, his head tips back.
+	# Round 90: in the water or out of bounds the hands go to the hips too;
+	# a missed putt from inside about seven feet drops the head.
 	if (pending_result == "water" or pending_result == "oob") and golfer.phase == Golfer.Phase.FINISH:
-		golfer.react("bad")
+		golfer.react("water")
 	elif pending_result == "stopped" and club == Clubs.PUTTER and golfer.phase == Golfer.Phase.FINISH:
 		var dpin := _dist_to_pin()
 		if min_pin_d < 0.11 or (dpin < 0.45 and shot_dist0 > 2.0):
 			golfer.react("near_miss")
+		elif shot_dist0 < 2.1 and dpin > 0.2:
+			golfer.react("bad")
 	if champ:
 		_react(_shot_reaction())
 		_say(_booth_line())
@@ -2855,6 +2871,7 @@ func _hole_finished(picked_up: bool) -> void:
 			var pts := points_for(strokes, par)
 			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
 		hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
+		golfer.celebrate(holed_celebration(diff, club == Clubs.PUTTER, shot_dist0, strokes))
 		if strokes == 1:
 			_achieve("ace")
 		elif diff <= -2:
@@ -2965,6 +2982,20 @@ static func big_shot_caption(putt: bool, from_tee: bool, start_m: float, end_m: 
 
 
 ## Round 89: the caption on a holed shot's highlight.
+## Round 90: how the golfer celebrates a holed ball: "pump" for a birdie or
+## better or a chip-in, "cap" (a touch of the cap to the gallery) for a long
+## putt, "touch" (a quick one) for a putt of a few feet holed for par or
+## bogey, nothing for a tap-in or a double bogey.
+static func holed_celebration(diff: int, putt: bool, start_m: float, n: int) -> String:
+	if diff <= -1 or (not putt and n > 1):
+		return "pump"
+	if putt and start_m >= 6.0:
+		return "cap"
+	if putt and diff <= 1 and start_m >= 1.5:
+		return "touch"
+	return ""
+
+
 static func holed_caption(n: int, diff: int, putt: bool, start_m: float) -> String:
 	if n == 1:
 		return "HOLE IN ONE FROM %d YDS" % roundi(start_m * ShotMaker.YD)
