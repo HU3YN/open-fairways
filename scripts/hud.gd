@@ -110,6 +110,8 @@ const TIPS := [
 	"A shaped shot with a long club is harder to control: mistime a driver fade and it really slices.",
 	"Some balls in the rough sit up nicely; now and then one on the fairway finishes in an old divot.",
 	"Settings has Putting aids: the full read, the grid and read without the line, or nothing at all.",
+	"Controls, on the start menu or under H in a round, lists every key and button.",
+	"On a controller, A picks and B backs out of every menu.",
 ]
 var help_panel: PanelContainer
 var score_panel: PanelContainer

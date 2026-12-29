@@ -613,7 +613,7 @@ func _start_flyover() -> void:
 	cam.start_flyover(pts, looks, dur)
 	hud.intro_card.present(layout, world.terrain, holes[hole_k] + 1, champ != null, {"wind": wind_mph, "hold": dur + 1.5, "yards": _hole_yards})
 	_set_state(S.FLYOVER)
-	hud.hint("Press Space to skip")
+	hud.hint("Space to skip the flyover")
 	golfer.visible = true
 	vis.hide_aim()
 
@@ -2591,7 +2591,7 @@ func _end_replay() -> void:
 		cam.mode = CameraRig.Mode.HOLED
 		cam.ball = ball_pos
 		cam.snap()
-		hud.hint("Press Space to continue   ·   R to watch it again")
+		hud.hint("Space to continue   ·   R to watch it again")
 		# The shot tracker comes back, then the scorecard as usual.
 		_show_tracker(_hole_picked)
 		_scorecard_later()
@@ -3037,7 +3037,7 @@ func _hole_finished(picked_up: bool) -> void:
 		hud.toast("Picked up", match_line, Hud.DIM, 3.6)
 	_update_score_label()
 	_show_tracker(picked_up)
-	hud.hint("Press Space to continue   ·   R to watch the replay" if _replay_ready() else "Press Space to continue")
+	hud.hint("Space to continue   ·   R to watch the replay" if _replay_ready() else "Space to continue")
 	if champ:
 		_champ_after_hole()
 	# Round 23: keep the round so far, ready to carry on from the next hole.

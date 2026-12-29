@@ -148,7 +148,7 @@ func _build_ui() -> void:
 	_records = Records.load_all()
 	for k in ["play", "champ"]:
 		_saved[k] = SavedRound.load_round(k)
-	detail = hud.label("", hud.f_reg, 20, Hud.DIM)
+	detail = hud.label("", hud.f_reg, 21, Color(0.8, 0.83, 0.83))     # round 100: a touch larger and brighter, it sits on the scenery
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(740, 0)
 	v.add_child(detail)
