@@ -33,6 +33,10 @@ static func setup() -> void:
 	_action("roam_map", [_key(KEY_M), _pad(JOY_BUTTON_LEFT_STICK)])
 	_action("horn", [_key(KEY_B), _pad(JOY_BUTTON_LEFT_SHOULDER)])
 	_action("cart_auto", [_key(KEY_G), _pad(JOY_BUTTON_RIGHT_SHOULDER)])
+	# Round 100: A presses the focused menu button and B backs out, as on
+	# any console (Godot's own ui_accept and ui_cancel have no pad buttons).
+	_action("ui_accept", [_pad(JOY_BUTTON_A)])
+	_action("ui_cancel", [_pad(JOY_BUTTON_B)])
 	_action("ui_left2", [_key(KEY_A), _axis(JOY_AXIS_LEFT_X, -1.0)])
 	_action("ui_right2", [_key(KEY_D), _axis(JOY_AXIS_LEFT_X, 1.0)])
 	_action("ui_up2", [_key(KEY_W), _axis(JOY_AXIS_LEFT_Y, -1.0)])
