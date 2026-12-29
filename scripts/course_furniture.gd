@@ -68,6 +68,11 @@ var _life: Node = null
 var _gallery: Node = null
 var _mm := {}                 # "mesh|cell" -> [mesh, xforms, colors, range]
 var _built := false
+## Round 95: set before build() to have every placed thing listed in
+## `placed` ({"kind", "xf", "aabb"} in world space) for
+## tools/furniture_audit.gd. Off in the game.
+var record := false
+var placed: Array = []
 
 
 func setup(p_world: HoleWorld) -> void:
@@ -105,6 +110,8 @@ func build() -> void:
 	_build_stakes()
 	_build_cart_path()
 	_build_club_lot()
+	_build_practice_green()
+	_purge_stakes_on_paths()
 	_build_rakes()
 	_build_landmarks()
 	if quality >= 1:
@@ -181,10 +188,65 @@ func _spot_ok(p: Vector2, r: float, max_tilt := 0.9) -> bool:
 	return _free(p, r)
 
 
+## Round 95: no water (ponds, creeks, the sea) within r of p.
+func _dry(p: Vector2, r: float) -> bool:
+	if layout.pond_count > 0 and layout.pond_sdf(p) < r:
+		return false
+	if layout.has_sea and (layout.sea_sdf(p) > -r or terrain.height(p.x, p.y) < 0.8):
+		return false
+	return true
+
+
+## Round 95: distance from p to the nearest paved cart way (the path along
+## the hole, the cart park and the way to it), or a big number.
+func _path_dist(p: Vector2) -> float:
+	var best := 1e9
+	for line: PackedVector2Array in [path_line] + extra_paths:
+		for i in line.size() - 1:
+			var a := line[i]
+			var b := line[i + 1]
+			if absf(a.x - p.x) > 40.0 and absf(b.x - p.x) > 40.0:
+				continue
+			var ab := b - a
+			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+			best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+
+## Round 95: the stakes go in before the cart path is laid; take out any
+## the paving (1.25 m either side) ended up on or right beside.
+func _purge_stakes_on_paths() -> void:
+	var dropped := 0
+	for k in _mm.keys():
+		if not String(k).begins_with("stake|"):
+			continue
+		var e: Array = _mm[k]
+		var xs: Array = e[1]
+		var keep_x: Array = []
+		var keep_c := PackedColorArray()
+		for i in xs.size():
+			var o: Vector3 = (xs[i] as Transform3D).origin
+			if _path_dist(Vector2(o.x, o.z)) < 1.25 + 0.6:
+				dropped += 1
+				continue
+			keep_x.append(xs[i])
+			keep_c.append(e[2][i])
+		if keep_x.is_empty():
+			_mm.erase(k)
+		else:
+			e[1] = keep_x
+			e[2] = keep_c
+	if record and dropped > 0:
+		placed = placed.filter(func(r): return r["kind"] != "stake" or _path_dist(Vector2(r["xf"].origin.x, r["xf"].origin.z)) >= 1.25 + 0.6)
+	stats["stakes"] = int(stats.get("stakes", 0)) - dropped
+
+
 ## Add one copy of a mesh to the MultiMesh of its 64 m square.
 func _instance(key: String, mesh: Mesh, xf: Transform3D, col := Color.WHITE, view_end := 0.0) -> void:
 	var cell := Vector2i(floori(xf.origin.x / CELL), floori(xf.origin.z / CELL))
 	var k := "%s|%d|%d" % [key, cell.x, cell.y]
+	if record:
+		placed.append({"kind": key, "xf": xf, "aabb": mesh.get_aabb()})
 	if not _mm.has(k):
 		_mm[k] = [mesh, [], PackedColorArray(), view_end]
 	_mm[k][1].append(xf)
@@ -223,7 +285,10 @@ func _flush() -> void:
 ## A prop node placed and faded out by distance.
 func _place(n: Node3D, xf: Transform3D, view_end: float) -> Node3D:
 	n.transform = xf
+	var nm := String(n.name)       # before add_child renames a second one
 	add_child(n)
+	if record:
+		_record_node(n, xf, nm)
 	if view_end > 0.0:
 		for c in n.find_children("*", "GeometryInstance3D", true, false):
 			var gi := c as GeometryInstance3D
@@ -232,6 +297,26 @@ func _place(n: Node3D, xf: Transform3D, view_end: float) -> Node3D:
 				gi.visibility_range_end_margin = 6.0
 				gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	return n
+
+
+## Round 95: lists a placed prop's meshes (not its labels) for the audit.
+func _record_node(n: Node3D, xf: Transform3D, nm: String) -> void:
+	var box := AABB()
+	var first := true
+	for c in n.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var local := Transform3D.IDENTITY
+		var q: Node = mi
+		while q != n and q != null:
+			local = (q as Node3D).transform * local
+			q = q.get_parent()
+		var b := local * mi.mesh.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	if not first:
+		placed.append({"kind": nm, "xf": xf, "aabb": box})
 
 
 # ---------------------------------------------------------------------------
@@ -349,17 +434,19 @@ func _choose_side() -> float:
 func _build_tee_complex() -> void:
 	var main: Dictionary = tee_boxes[_main_box()]
 	var hw: float = main["half_w"]
-	# Marker pairs.
+	# Marker pairs. Round 95: one MultiMesh (a draw call or two) instead of
+	# a node per marker, faded out by distance like the other small things.
+	var marker_mesh := _tee_marker_mesh()
 	for t in tee_sets:
 		var half: float = maxf(float(t["half"]), 1.2)
 		var c: Vector2 = t["c"]
 		var tr: Vector2 = t["r"]
+		var col: Color = t["col"]
+		if col.get_luminance() > 0.85:
+			col = col.darkened(0.12)     # as Props.tee_marker: white tones down in the sun
 		for sd in [-1.0, 1.0]:
 			var p: Vector2 = c + tr * sd * half
-			var m := Props.tee_marker(t["col"])
-			m.position = _g3(p)
-			m.rotation.y = rng.randf() * TAU
-			add_child(m)
+			_instance("teemarker", marker_mesh, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), _g3(p)), col, SMALL_RANGE[quality])
 	# The furniture row beside the box, on the path side.
 	var out := _r0 * side
 	var lat := hw + 1.7
@@ -399,7 +486,13 @@ func _build_tee_complex() -> void:
 				n = Props.bin(club_col)
 			"divot":
 				n = Props.divot_box(club_col)
-		var xf := Transform3D(_face(to_tee), _g3(q) - Vector3(0, 0.02, 0))
+		# Round 95: at the lowest ground under the footprint, so no corner
+		# stands in the air on a slope (the high side goes a little in).
+		var half_l := 0.75 if it[0] == "bench" else 0.2
+		var yl := terrain.height(q.x, q.y)
+		for o: Vector2 in [_d0 * half_l + _r0 * 0.25, -_d0 * half_l + _r0 * 0.25, _d0 * half_l - _r0 * 0.25, -_d0 * half_l - _r0 * 0.25]:
+			yl = minf(yl, terrain.height(q.x + o.x, q.y + o.y))
+		var xf := Transform3D(_face(to_tee), Vector3(q.x, yl - 0.02, q.y))
 		_place(n, xf, pe)
 		_take(q, 0.9 if it[0] == "bench" else 0.5)
 	# The yardage plate in the turf just outside the blue markers.
@@ -408,6 +501,29 @@ func _build_tee_complex() -> void:
 		var plate := Props.ground_plate(TEE_COLS["blue"], str(layout.yards))
 		var n3 := terrain.normal(bp.x, bp.y)
 		_place(plate, Transform3D(_face_on(-_d0, n3), _g3(bp) - n3 * 0.004), SMALL_RANGE[quality])
+
+
+static var _marker_mesh: Mesh = null
+
+
+## The tee marker for a MultiMesh: Astra's model with the same matte enamel
+## as Props.tee_marker(), coloured per copy (sRGB instance colours).
+static func _tee_marker_mesh() -> Mesh:
+	if _marker_mesh != null:
+		return _marker_mesh
+	var m: Mesh = Props.instanced_mesh("TeeMarker", true).duplicate()
+	for i in m.get_surface_count():
+		var sm := m.surface_get_material(i) as StandardMaterial3D
+		if sm and sm.vertex_color_use_as_albedo:
+			var pm := StandardMaterial3D.new()
+			pm.albedo_color = Color.WHITE
+			pm.roughness = 0.76
+			pm.metallic_specular = 0.16
+			pm.vertex_color_use_as_albedo = true
+			pm.vertex_color_is_srgb = true
+			m.surface_set_material(i, pm)
+	_marker_mesh = m
+	return m
 
 
 ## A clear spot near p (trying a little further out), or Vector2.INF.
@@ -550,7 +666,7 @@ func _build_yardages() -> void:
 		var m := _fairway_mid(s)
 		if m != Vector3.INF and yd < 250:
 			var p := Vector2(m.x, m.y)
-			if layout.bunker_sdf(p) > 1.0:
+			if layout.bunker_sdf(p) > 1.0 and _dry(p, 1.0):
 				var n := terrain.normal(p.x, p.y)
 				var fwd := layout.route_dir(s)
 				var xf := Transform3D(_face_on(-fwd, n), _g3(p) - n * 0.004)
@@ -573,7 +689,7 @@ func _build_yardages() -> void:
 		var r := HoleLayout.right_of(layout.route_dir(s))
 		var p := Vector2(m.x, m.y) + r * (m.z * 0.32 * (1.0 if k % 2 == 0 else -1.0))
 		k += 1
-		if layout.fairway_sdf(p) > -1.0 or layout.bunker_sdf(p) < 1.0:
+		if layout.fairway_sdf(p) > -1.0 or layout.bunker_sdf(p) < 1.0 or not _dry(p, 1.0):
 			continue
 		var n := terrain.normal(p.x, p.y)
 		var xf := Transform3D(_face_on(-layout.route_dir(s), n), _g3(p) - n * 0.002)
@@ -587,15 +703,29 @@ func _build_yardages() -> void:
 
 
 ## The old-style short post with the number, at the right edge of the fairway.
+## Round 95: if the right edge is sand, water or trees there, it goes on
+## the left edge, or a step or two further out into the rough.
 func _yardage_post(yd: int, s: float) -> void:
 	var c := layout.route_point(s)
-	var rd := HoleLayout.right_of(layout.route_dir(s))
-	var off := 0.0
-	while off < 40.0 and layout.fairway_sdf(c + rd * off) < 1.2:
-		off += 0.5
-	var p := c + rd * off
-	if off >= 40.0 or terrain.surface_cell(p.x, p.y) != HoleLayout.Surf.ROUGH or _near_tree(p, 1.0):
+	var p := Vector2.INF
+	for sd in [1.0, -1.0]:
+		var rd: Vector2 = HoleLayout.right_of(layout.route_dir(s)) * sd
+		var off := 0.0
+		while off < 40.0 and layout.fairway_sdf(c + rd * off) < 1.2:
+			off += 0.5
+		if off >= 40.0:
+			continue
+		for k in 5:
+			var q: Vector2 = c + rd * (off + k * 0.8)
+			if terrain.surface_cell(q.x, q.y) == HoleLayout.Surf.ROUGH and not _near_tree(q, 1.0) \
+					and layout.bunker_sdf(q) > 1.0 and layout.tee_sdf(q) > 2.0 and _dry(q, 2.0) and terrain.normal(q.x, q.y).y > 0.85 and _free(q, 0.4):
+				p = q
+				break
+		if p != Vector2.INF:
+			break
+	if p == Vector2.INF:
 		return
+	_take(p, 0.4)
 	var post := Props.yardage_marker(yd)
 	var back := -layout.route_dir(s)
 	_place(post, Transform3D(_face(back), _g3(p)), PROP_RANGE[quality])
@@ -1055,9 +1185,10 @@ func _cart_sign(line: PackedVector2Array, cum: PackedFloat32Array, at: float, te
 	var hole_side := (layout.route_point(layout.route_project(line[i]).x) - line[i]).dot(r)
 	var out := -r if hole_side > 0.0 else r
 	var p := line[i] + out * 2.0
-	if not _spot_ok(p, 0.4, 0.8):
+	# Round 95: and not on another stretch of paving where the path bends.
+	if not _spot_ok(p, 0.4, 0.8) or _path_dist(p) < 1.25 + 0.5:
 		p = line[i] + out * 2.8
-		if not _spot_ok(p, 0.4, 0.8):
+		if not _spot_ok(p, 0.4, 0.8) or _path_dist(p) < 1.25 + 0.5:
 			return
 	var sign := Props.cart_sign()
 	_place(sign, Transform3D(_face(-dir), _g3(p) - Vector3(0, 0.03, 0)), PROP_RANGE[quality])
@@ -1243,12 +1374,21 @@ func _build_rakes() -> void:
 				q += dir * 0.25
 				steps += 1
 			var sf := terrain.surface_cell(q.x, q.y)
-			var ok := (sf == HoleLayout.Surf.ROUGH or sf == HoleLayout.Surf.FAIRWAY or sf == HoleLayout.Surf.FRINGE)
+			var ok := (sf == HoleLayout.Surf.ROUGH or sf == HoleLayout.Surf.FAIRWAY or sf == HoleLayout.Surf.FRINGE or sf == HoleLayout.Surf.WASTE or sf == HoleLayout.Surf.FIRST_CUT)
 			ok = ok and layout.green_sdf(q) > 2.0 and not _near_tree(q, 1.0) and _free(q, 0.8)
-			ok = ok and (layout.pond_count == 0 or layout.pond_sdf(q) > 2.0)
+			ok = ok and (layout.pond_count == 0 or layout.pond_sdf(q) > 2.0) and _path_dist(q) > 1.25 + 1.0
+			ok = ok and terrain.normal(q.x, q.y).y > 0.86 and absf(terrain.height(q.x + dir.x * 0.8, q.y + dir.y * 0.8) - terrain.height(q.x - dir.x * 0.8, q.y - dir.y * 0.8)) < 0.6
 			if ok:
 				p = q
 				break
+		if p == Vector2.INF and not inside:
+			# Round 95: no grass round it to lie on: in the sand instead.
+			for k in 12:
+				var q := c + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.0, 2.0)
+				if layout.bunker_sdf(q) < -1.0 and _free(q, 0.8) and _path_dist(q) > 2.25:
+					p = q
+					inside = true
+					break
 		if p == Vector2.INF:
 			continue
 		# Lie along the bunker's edge (tangent), head toward the sand a bit.
@@ -1264,7 +1404,7 @@ func _build_rakes() -> void:
 		var n := terrain.normal(p.x, p.y)
 		var x := n.cross(fwd).normalized()
 		var up := fwd.cross(x).normalized()
-		var base := Vector3(p.x, (ya + yb) * 0.5 - 0.01, p.y)
+		var base := Vector3(p.x, minf((ya + yb) * 0.5, terrain.height(p.x, p.y)) - 0.03, p.y)
 		_place(Props.rake(), Transform3D(Basis(x, up, fwd), base), PROP_RANGE[quality])
 		_take(p, 0.9)
 		count += 1
@@ -2089,3 +2229,298 @@ func _build_club_lot() -> void:
 	extra_paths.append(lot)
 	extra_paths.append(way)
 	stats["club_way_m"] = roundi(_cumulate(way)[way.size() - 1])
+
+
+# ---------------------------------------------------------------------------
+# Round 95: the practice putting green by the clubhouse
+# ---------------------------------------------------------------------------
+
+## Half size of the practice green (local x across the clubhouse's front,
+## local z out from it) and the collar round it, in metres.
+const PG_HALF := Vector2(8.0, 5.5)
+const PG_COLLAR := 0.9
+## Where to try it, in the clubhouse's own frame (+Z out of the front,
+## x mirrored so +x is away from the cart park).
+const PG_SPOTS := [Vector2(26.0, 30.0), Vector2(16.0, 40.0), Vector2(34.0, 12.0), Vector2(0.0, 42.0),
+		Vector2(30.0, 44.0), Vector2(40.0, 26.0), Vector2(-16.0, 42.0), Vector2(38.0, -4.0), Vector2(0.0, 56.0)]
+
+## A mown practice green on the lawn by the clubhouse with a few short
+## practice flags and balls on it and a small sign: two draw calls and a
+## sign. It sits on the lawn clear of the clubhouse, its terrace walk, the
+## cart park and the paths, the trees and the course, on gentle ground.
+func _build_practice_green() -> void:
+	if _life == null:
+		return
+	var club: Node3D = _life.get("_club_root")
+	if club == null:
+		return
+	var xf := club.transform
+	var sx: float = _life.get("park_side")
+	var away := -1.0 if sx > 0.0 else 1.0
+	var why := ""
+	var best := Vector2.INF
+	var best_local := Vector2.ZERO
+	var spots: Array = PG_SPOTS.duplicate()
+	var grid: Array = []
+	for gx in range(-56, 57, 8):
+		for gz in range(-24, 81, 8):
+			grid.append(Vector2(gx, gz))
+	grid.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.distance_to(Vector2(22, 30)) < b.distance_to(Vector2(22, 30)))
+	spots.append_array(grid)
+	for sp: Vector2 in spots:
+		var lp := Vector2(sp.x * away, sp.y)
+		why = _pg_local_clash(lp, sx)
+		if why != "":
+			continue
+		var w := xf * Vector3(lp.x, 0.0, lp.y)
+		why = _pg_ground_clash(Vector2(w.x, w.z), xf.basis)
+		if why == "":
+			best = Vector2(w.x, w.z)
+			best_local = lp
+			break
+	if best == Vector2.INF:
+		stats["practice_green_why"] = why
+		return
+	var ax3 := xf.basis.x
+	var az3 := xf.basis.z
+	var ax := Vector2(ax3.x, ax3.z).normalized()
+	var az := Vector2(az3.x, az3.z).normalized()
+	_life.call("_clear_trees", best, PG_HALF.x + 4.0)
+	world.clear_grass_along(PackedVector2Array([best - ax * (PG_HALF.x - PG_HALF.y * 0.5), best + ax * (PG_HALF.x - PG_HALF.y * 0.5)]), PG_HALF.y + PG_COLLAR + 0.4)
+	_take(best, PG_HALF.x + PG_COLLAR + 1.0)
+	# The turf: fine mowing stripes across, a collar of longer grass.
+	var gc: Color = theme["green"]
+	var fw: Color = theme.get("fairway", gc)
+	var collar := fw.lerp(gc, 0.4) * 1.04
+	collar.a = 1.0
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := 40
+	var rings := [0.0, 0.25, 0.5, 0.72, 0.9, 1.0]
+	var pts: Array = []
+	for ri in rings.size() + 1:
+		var ring: Array = []
+		for k in seg:
+			var a := TAU * k / seg
+			var e := Vector2(cos(a), sin(a))
+			var off: Vector2
+			if ri < rings.size():
+				off = ax * (e.x * PG_HALF.x * float(rings[ri])) + az * (e.y * PG_HALF.y * float(rings[ri]))
+			else:
+				off = ax * (e.x * (PG_HALF.x + PG_COLLAR)) + az * (e.y * (PG_HALF.y + PG_COLLAR))
+			var q := best + off
+			ring.append(Vector3(q.x, float(_life.call("_gy", q.x, q.y)) + 0.05, q.y))
+		pts.append(ring)
+	for ri in pts.size() - 1:
+		for k in seg:
+			var k2 := (k + 1) % seg
+			var c := collar
+			if ri < pts.size() - 2:
+				# Stripes run across the green, by the position along its length.
+				var mid: Vector3 = (pts[ri][k] + pts[ri + 1][k2]) * 0.5
+				var u := (Vector2(mid.x, mid.z) - best).dot(ax)
+				c = gc * (1.045 if int(floor(u / 1.6)) % 2 == 0 else 0.955)
+				c.a = 1.0
+			_pg_quad(st, pts[ri][k], pts[ri][k2], pts[ri + 1][k2], pts[ri + 1][k], c)
+	var gm := MeshInstance3D.new()
+	gm.name = "PracticeGreen"
+	gm.mesh = st.commit()
+	gm.material_override = _life.call("_turf_mat")
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(gm)
+	# Cups with short practice flags (club colours) and a few balls: one mesh.
+	var cols := [theme.get("flag", Color(0.85, 0.16, 0.14)), Color(0.96, 0.96, 0.92), Color(0.1, 0.22, 0.42), Color(0.98, 0.78, 0.14)]
+	var cup_at := [Vector2(-0.55, -0.35), Vector2(0.5, 0.4), Vector2(0.05, -0.05), Vector2(0.6, -0.45)]
+	var ps := SurfaceTool.new()
+	ps.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wind := -ax.rotated(rng.randf_range(-0.6, 0.6))
+	var nballs := 0
+	for i in cup_at.size():
+		var sp: Vector2 = cup_at[i]
+		var q := best + ax * (sp.x * PG_HALF.x) + az * (sp.y * PG_HALF.y)
+		var y: float = _life.call("_gy", q.x, q.y) + 0.052
+		_pg_cup(ps, Vector3(q.x, y, q.y))
+		_pg_flag(ps, Vector3(q.x, y, q.y), wind, cols[i])
+		_record_prop("PracticeFlag", Transform3D(Basis.IDENTITY, Vector3(q.x, y, q.y)), AABB(Vector3(-0.01, -0.01, -0.01), Vector3(0.02, 0.6, 0.02)))
+		# Two or three balls lying round each cup, a putt or two away.
+		for b in rng.randi_range(1, 3):
+			var bp := q + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.4, 2.6)
+			var bl := (bp - best)
+			if absf(bl.dot(ax)) > PG_HALF.x * 0.9 or absf(bl.dot(az)) > PG_HALF.y * 0.9:
+				continue
+			var by: float = _life.call("_gy", bp.x, bp.y) + 0.05 + 0.0213
+			_pg_ball(ps, Vector3(bp.x, by, bp.y))
+			nballs += 1
+	var pm := StandardMaterial3D.new()
+	pm.vertex_color_use_as_albedo = true
+	pm.vertex_color_is_srgb = true
+	pm.roughness = 0.5
+	pm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var fm := MeshInstance3D.new()
+	fm.name = "PracticeFlags"
+	fm.mesh = ps.commit()
+	fm.material_override = pm
+	fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fm.visibility_range_end = PROP_RANGE[quality]
+	fm.visibility_range_end_margin = 8.0
+	fm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(fm)
+	# A small sign at the corner nearest the clubhouse.
+	var sgn_l := best_local + Vector2(-signf(best_local.x) * (PG_HALF.x * 0.55) if absf(best_local.x) > 1.0 else -PG_HALF.x * 0.55, -(PG_HALF.y + PG_COLLAR + 1.2))
+	var sw := xf * Vector3(sgn_l.x, 0.0, sgn_l.y)
+	var sp2 := Vector2(sw.x, sw.z)
+	if _pg_ground_ok(sp2) and _path_dist(sp2) > 2.2:
+		var sign := Props.cart_sign()
+		var to_club := Vector2(xf.origin.x - sp2.x, xf.origin.z - sp2.y).normalized()
+		_place(sign, Transform3D(_face(to_club), Vector3(sp2.x, float(_life.call("_gy", sp2.x, sp2.y)) - 0.03, sp2.y)), PROP_RANGE[quality])
+		var l := Props.label3d("PRACTICE GREEN", 40, 0.0009, Color(0.96, 0.96, 0.93))
+		l.position = Vector3(0.0, 0.6, 0.024)
+		l.visibility_range_end = 40.0
+		sign.add_child(l)
+		_take(sp2, 0.6)
+	stats["practice_green"] = "%d,%d" % [roundi(best.x), roundi(best.y)]
+	stats["practice_balls"] = nballs
+
+
+## Why the practice green can't go at lp (clubhouse frame), or "".
+func _pg_local_clash(lp: Vector2, park_x: float) -> String:
+	var r := Rect2(lp - PG_HALF - Vector2.ONE * (PG_COLLAR + 1.5), (PG_HALF + Vector2.ONE * (PG_COLLAR + 1.5)) * 2.0)
+	if r.intersects(CourseLife.CLUB_FOOT.grow(3.0)):
+		return "clubhouse"
+	# The golfers strolling on the lawn in front (course_life.gd).
+	if r.intersects(Rect2(-14.0, 22.0, 27.0, 4.0)):
+		return "lawn walk"
+	if park_x != 0.0:
+		var n: int = CourseLife.PARKED[quality]
+		var park := Rect2(park_x - 3.5, 8.0 - (n - 1) * 1.6 - 3.0, 7.0, (n - 1) * 1.6 + 20.0)
+		if r.intersects(park):
+			return "cart park"
+	return ""
+
+
+## Why the practice green can't go at p (world), or "".
+func _pg_ground_clash(p: Vector2, b: Basis) -> String:
+	var ax := Vector2(b.x.x, b.x.z).normalized()
+	var az := Vector2(b.z.x, b.z.z).normalized()
+	var lo := 1e9
+	var hi := -1e9
+	for k in 17:
+		var q := p
+		if k > 0:
+			var a := TAU * (k - 1) / 16.0
+			q = p + ax * (cos(a) * (PG_HALF.x + PG_COLLAR + 1.0)) + az * (sin(a) * (PG_HALF.y + PG_COLLAR + 1.0))
+		if not _pg_ground_ok(q):
+			return "ground"
+		if _path_dist(q) < 1.25 + 1.0:
+			return "path"
+		if _near_tree(q, 1.0):
+			return "tree"
+		var h: float = _life.call("_gy", q.x, q.y)
+		lo = minf(lo, h)
+		hi = maxf(hi, h)
+	if hi - lo > 0.9:
+		return "slope %.1f m" % (hi - lo)
+	if not _free(p, PG_HALF.x + PG_COLLAR):
+		return "taken"
+	return ""
+
+
+## Dry, plain grass (rough or beyond the boundary), not part of the hole.
+func _pg_ground_ok(q: Vector2) -> bool:
+	var h: float = _life.call("_gy", q.x, q.y)
+	var s := layout.surface_at(q, h)
+	if not (s in [HoleLayout.Surf.ROUGH, HoleLayout.Surf.OOB, HoleLayout.Surf.FIRST_CUT, HoleLayout.Surf.WASTE]):
+		return false
+	if layout.green_sdf(q) < 15.0 or layout.fairway_sdf(q) < 6.0 or layout.tee_sdf(q) < 6.0 or layout.bunker_sdf(q) < 4.0:
+		return false
+	return _dry(q, 6.0)
+
+
+func _pg_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
+	# Clockwise triangles are front faces in Godot: wind them to face up.
+	var n := (d - b).cross(c - a).normalized()
+	var order := [a, b, c, a, c, d]
+	if n.y < 0.0:
+		n = -n
+		order = [a, c, b, a, d, c]
+	for v in order:
+		st.set_color(col)
+		st.set_normal(n)
+		st.add_vertex(v)
+
+
+## A practice cup: the dark hole with a white liner lip, lying on the turf.
+func _pg_cup(st: SurfaceTool, c: Vector3) -> void:
+	var seg := 12
+	var dark := Color(0.03, 0.03, 0.03)
+	var liner := Color(0.9, 0.9, 0.87)
+	for k in seg:
+		var a0 := TAU * k / seg
+		var a1 := TAU * (k + 1) / seg
+		var e0 := Vector3(cos(a0), 0.0, sin(a0))
+		var e1 := Vector3(cos(a1), 0.0, sin(a1))
+		for v in [c, c + e1 * 0.05, c + e0 * 0.05]:
+			st.set_color(dark)
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v + Vector3(0, 0.002, 0))
+		var q := [c + e0 * 0.05, c + e1 * 0.05, c + e1 * Props.CUP_RADIUS, c + e0 * Props.CUP_RADIUS]
+		for v in [q[0], q[1], q[2], q[0], q[2], q[3]]:
+			st.set_color(liner)
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v + Vector3(0, 0.002, 0))
+
+
+## A short practice flag: a thin pole, 0.55 m, with a little pennant
+## blowing toward `wind`.
+func _pg_flag(st: SurfaceTool, c: Vector3, wind: Vector2, col: Color) -> void:
+	var h := 0.55
+	var r := 0.006
+	var pole := Color(0.92, 0.92, 0.9)
+	for k in 4:
+		var a0 := TAU * k / 4.0
+		var a1 := TAU * (k + 1) / 4.0
+		var o0 := Vector3(cos(a0), 0.0, sin(a0)) * r
+		var o1 := Vector3(cos(a1), 0.0, sin(a1)) * r
+		var n := (o0 + o1).normalized()
+		for v in [c + o0, c + o1 + Vector3(0, h, 0), c + o1, c + o0, c + o0 + Vector3(0, h, 0), c + o1 + Vector3(0, h, 0)]:
+			st.set_color(pole)
+			st.set_normal(n)
+			st.add_vertex(v - Vector3(0, 0.03, 0))
+	var w3 := Vector3(wind.x, 0.0, wind.y).normalized()
+	var top := c + Vector3(0, h - 0.04, 0)
+	var tri := [top, top + Vector3(0, -0.11, 0), top + w3 * 0.17 + Vector3(0, -0.05, 0)]
+	var fn := w3.cross(Vector3.UP).normalized()
+	for v in tri:
+		st.set_color(col)
+		st.set_normal(fn)
+		st.add_vertex(v)
+
+
+## A golf ball (42.7 mm), a low-poly ball that reads as round from a few
+## metres away.
+func _pg_ball(st: SurfaceTool, c: Vector3) -> void:
+	var r := 0.0213
+	var white := Color(0.97, 0.97, 0.95)
+	var rows := 4
+	var cols := 6
+	for i in rows:
+		var t0 := PI * i / rows
+		var t1 := PI * (i + 1) / rows
+		for j in cols:
+			var p0 := TAU * j / cols
+			var p1 := TAU * (j + 1) / cols
+			var a := Vector3(sin(t0) * cos(p0), cos(t0), sin(t0) * sin(p0))
+			var b := Vector3(sin(t0) * cos(p1), cos(t0), sin(t0) * sin(p1))
+			var cc := Vector3(sin(t1) * cos(p1), cos(t1), sin(t1) * sin(p1))
+			var d := Vector3(sin(t1) * cos(p0), cos(t1), sin(t1) * sin(p0))
+			for v in [a, cc, b, a, d, cc]:
+				st.set_color(white)
+				st.set_normal(v)
+				st.add_vertex(c + v * r)
+
+
+## Round 95: lists something built in one piece (not a prop node) for the
+## audit.
+func _record_prop(kind: String, xf: Transform3D, box: AABB) -> void:
+	if record:
+		placed.append({"kind": kind, "xf": xf, "aabb": box})
