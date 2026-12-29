@@ -468,8 +468,16 @@ void fragment() {
 	// Colour comes from the cut and the cultivar. Keep the local course
 	// variation, but separate shaded long grass from the clipped surfaces.
 	float turf = aw[0] + aw[1] + aw[2] + aw[3];
-	vec3 dye = aw[0] * vec3(0.803, 0.792, 1.24)
-		+ aw[1] * vec3(0.651, 0.64, 1.261)
+	// Round 93: on the lighter renderer (Balanced, laptop mode) the greens
+	// and mown fairways were dyed toward blue, so they read mint and cyan
+	// in the sun. Real mown turf photographs olive to yellow-green, so the
+	// shift there leans that way (the same idea as High and Ultra's colour
+	// grade, folded into this constant: no extra work per pixel). The full
+	// renderer keeps its values.
+	vec3 green_dye = OUTPUT_IS_SRGB ? vec3(0.78, 0.735, 1.06) : vec3(0.803, 0.792, 1.24);
+	vec3 fair_dye = OUTPUT_IS_SRGB ? vec3(0.69, 0.61, 0.97) : vec3(0.651, 0.64, 1.261);
+	vec3 dye = aw[0] * green_dye
+		+ aw[1] * fair_dye
 		+ aw[2] * fringe_dye
 		+ aw[3] * rough_dye;
 	dye += aw[4] * vec3(1.08, 1.065, 1.01) + vec3(aw[5] + aw[6]);

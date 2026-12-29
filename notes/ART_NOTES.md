@@ -298,3 +298,12 @@ Course dressing, all in code (`scripts/course_furniture.gd`); no asset was edite
 Requests, if you want to take it further:
 - A **practice flag** prop in props.glb: a 0.5-0.6 m thin pole with a small pennant (about 17 x 11 cm), origin at the cup's lip, pole along +Y, pennant toward +X, a "Paint" surface for the pennant so the code can colour each copy. It would replace the procedural one.
 - A small **free-standing sign** (post and plate, plate about 40 x 25 cm, face +Z) distinct from the cart-path sign, for the practice green and similar notices.
+
+## Round 93 (Claude)
+
+Balanced and laptop mode (the lighter renderer) only; High and Ultra are unchanged. No new passes, textures or draws.
+
+- Turf colour (`shaders/terrain.gdshader`, the `green_dye` / `fair_dye` constants on the `OUTPUT_IS_SRGB` side, and `WorldEnv.TURF_DYE_LITE` for the rough): greens and mown fairways no longer lean blue, so they read olive to yellow-green in the sun instead of mint and teal; the rough is a little darker and less acid yellow-lime. If you judge turf or foliage textures, Balanced greens now sit closer to High and Ultra's graded greens.
+- Sky (`shaders/sky.gdshader`, `sun_angle_k`, set from `WorldEnv.BALANCED_SKY_ANGLE`): the sky you see deepens about 90 degrees from the sun and stays paler toward it; the lighting cubemap is untouched.
+- Golden hour (`WorldEnv._balanced_grade`): a little less saturation and a cooler fill in the shade.
+- Note for anyone tuning Balanced: this renderer applies the environment's contrast before tone mapping, so raising `adjustment_contrast` crushes the shade; it was left at 1.025.
