@@ -183,8 +183,14 @@ func set_focus(p: Vector3) -> void:
 ## Small gestures after a shot: "great", "birdie", "eagle", "holed" (fist
 ## pump), "good", "par", "tee_off" (claps), "miss", "water", "bogey" (head
 ## drops, hands on hips), "near_miss" (hands on head).
+## Round 90: "bag" (the club changed: his hand on the bag lifts a club and
+## slides it back in, and he glances down at it).
 func react(kind: String) -> void:
 	match kind:
+		"bag":
+			if _gesture != "" and _gesture != "bag":
+				return   # a cheer or a groan carries on
+			_gesture = "bag"
 		"great", "birdie", "eagle", "holed":
 			_gesture = "pump"
 		"good", "par", "tee_off":
@@ -204,13 +210,13 @@ func _process(dt: float) -> void:
 	_idle_t += dt
 	if _gesture != "":
 		_gesture_t += dt
-		if _gesture_t > 3.2:
+		if _gesture_t > (1.7 if _gesture == "bag" else 3.2):
 			_gesture = ""
 	_move_k = move_toward(_move_k, 0.0 if _still else 1.0, dt * 3.0)
 	if _walking and _move_k <= 0.0:
 		# Holding still mid-walk: set the bag down and face the golfer.
 		_walk_w = maxf(_walk_w - dt * 3.0, 0.0)
-		_yaw = lerp_angle(_yaw, _yaw_toward(_face_point, position), 1.0 - exp(-dt * 4.0))
+		_yaw = lerp_angle(_yaw, _face_yaw(dt), 1.0 - exp(-dt * 4.0))
 	elif _walking:
 		var to := _target - position
 		to.y = 0.0
@@ -241,8 +247,23 @@ func _process(dt: float) -> void:
 			_walking = false
 	else:
 		_walk_w = maxf(_walk_w - dt * 3.0, 0.0)
-		_yaw = lerp_angle(_yaw, _yaw_toward(_face_point, position), 1.0 - exp(-dt * 4.0))
+		_yaw = lerp_angle(_yaw, _face_yaw(dt), 1.0 - exp(-dt * (4.0 if _turn_k < 0.01 else 2.2)))
 	_apply()
+
+
+## Round 90: he faces the golfer, but while the ball is in the air (the
+## game points his eyes at it) he turns his body most of the way after it,
+## like a caddie watching the shot, then back to the golfer.
+var _turn_k := 0.0
+
+
+func _face_yaw(dt: float) -> float:
+	var base := _yaw_toward(_face_point, position)
+	var far := _look_set and Vector2(look_at_point.x - _face_point.x, look_at_point.z - _face_point.z).length() > 6.0
+	_turn_k = move_toward(_turn_k, 1.0 if far else 0.0, dt * 1.5)
+	if _turn_k <= 0.0:
+		return base
+	return lerp_angle(base, _yaw_toward(look_at_point, position), 0.7 * smoothstep(0.0, 1.0, _turn_k))
 
 
 func _yaw_toward(p: Vector3, from: Vector3) -> float:
@@ -385,10 +406,19 @@ func _apply() -> void:
 		fist_r = lerpf(fist_r, 0.9, w)
 	# Gesture blend: in over 0.25 s, out over the last 0.6 s.
 	var gw := 0.0
-	if _gesture != "":
+	if _gesture == "bag":
+		gw = smoothstep(0.0, 0.3, _gesture_t) * (1.0 - smoothstep(1.15, 1.65, _gesture_t)) * (1.0 - w)
+	elif _gesture != "":
 		gw = smoothstep(0.0, 0.25, _gesture_t) * (1.0 - smoothstep(2.6, 3.2, _gesture_t)) * (1.0 - w)
 	if gw > 0.0:
 		match _gesture:
+			"bag":
+				# Lift a club a hand's width out of the bag and slide it home.
+				var lift := sin(PI * clampf((_gesture_t - 0.2) / 0.9, 0.0, 1.0))
+				wr_r = wr_r.lerp(Vector3(-0.44, 0.99 + 0.16 * lift, 0.09), gw)
+				el_r = el_r.lerp(Vector3(-0.36, 1.2, -0.04), gw)
+				fist_r = lerpf(fist_r, 0.85, gw)
+				head_pitch = lerpf(0.0, 0.3, gw)
 			"pump":
 				# Two quick fist pumps with the right hand.
 				var pump := absf(sin(clampf(_gesture_t - 0.2, 0.0, 1.6) * PI * 1.9))
