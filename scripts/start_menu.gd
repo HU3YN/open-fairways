@@ -693,6 +693,7 @@ func _build_background() -> void:
 	env = WorldEnv.create(c["theme"], 0, light)
 	add_child(env)
 	world.set_wind(Vector2(0.6, 0.8), 6.0)
+	sfx.set_daypart(light)   # round 96
 	sfx.set_ambience(c["theme"]["ambience"])
 	cam.terrain = world.terrain
 	var g := lay.green_c

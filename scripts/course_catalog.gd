@@ -218,7 +218,7 @@ static func _ironwood() -> Dictionary:
 			"zenith": Color(0.16, 0.38, 0.82), "horizon": Color(0.70, 0.82, 0.94),
 			"sun_elev": 40.0, "sun_az": 200.0, "sun_energy": 2.3, "sun_col": Color(1.0, 0.96, 0.90),
 			"fog": Color(0.72, 0.81, 0.90), "fog_density": 0.0006, "clouds": 0.3,
-			"wind_min": 2.0, "wind_max": 12.0, "ambience": "forest", "flag": Color(0.95, 0.62, 0.12),
+			"wind_min": 2.0, "wind_max": 12.0, "ambience": "ridge", "flag": Color(0.95, 0.62, 0.12),
 		},
 		"holes": [
 			{"n": "Trailhead", "p": 4, "y": 445, "d": 0.15, "w": "", "s": "", "e": -4.0},

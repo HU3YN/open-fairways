@@ -238,6 +238,7 @@ func _ready() -> void:
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	sfx.set_daypart(light)   # round 96: dawn chorus, midday insects, evening crickets
 	sfx.set_ambience(theme["ambience"])
 	if champ:
 		bcast = BroadcastHud.new()
@@ -249,6 +250,7 @@ func _ready() -> void:
 		(hud.pause_box.get_child(4) as Button).text = "RESTART EVENT"
 		hud.mulligan_btn.visible = false
 		_sfx_call("set_crowd_ambience", [0.7])
+		sfx.far_cheers = true   # round 96: galleries on other holes roar now and then
 	else:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
 		hud.build_caddie_note()
@@ -784,6 +786,7 @@ func _process(dt: float) -> void:
 	if paused or state == S.LOADING:
 		return
 	state_t += dt
+	sfx.set_duck(_duck_db())
 	match state:
 		S.FLYOVER:
 			if cam.flyover_done() or (autoplay and not human_pace):
@@ -3726,6 +3729,21 @@ func _auto_shot() -> void:
 # ===========================================================================
 # Championship mode
 # ===========================================================================
+
+## Round 96: how far the course's sounds are turned down (dB) right now:
+## a little while you line up, more through the swing, and a putt stays
+## hushed until it stops rolling.
+func _duck_db() -> float:
+	var putt := club == Clubs.PUTTER
+	match state:
+		S.AIM:
+			return -5.0 if putt else -2.0
+		S.BACKSWING, S.RETURN, S.SWING:
+			return -10.0 if putt else -8.0
+		S.FLIGHT:
+			return -6.0 if putt else 0.0
+	return 0.0
+
 
 ## Calls an optional Sfx method (crowd sounds are added by another script).
 func _sfx_call(m: String, args: Array) -> void:
