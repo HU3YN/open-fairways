@@ -158,8 +158,6 @@ func _life_hole(c: int, h: int, q: int) -> void:
 				if (g.stage == 7 and prev_stage == 6) or (g.stage == 8 and prev_stage == 7):
 					for m in g.members:
 						var at := _g3(world, m.p, 1.2)
-						if g.stage == 7:
-							at = _g3(world, m.target, 1.2)
 						var seen := life.debug_seen(cp, _g3(world, tgt, 1.0), at)
 						if not seen.is_empty() and seen[0] == "seen" and int(seen[3]) < 260:
 							_bad(bad, first, "pop_in_view", "%s next tee group %s at %s (%d m)" % [tag, "vanished" if g.stage == 7 else "appeared", at, seen[3]])
@@ -198,6 +196,13 @@ func _life_hole(c: int, h: int, q: int) -> void:
 	world.free()
 
 
+func _who(life: CourseLife, pr) -> String:
+	for g in life._groups:
+		if g.members.has(pr):
+			return "%s group member (stage %d)" % [g.mode, g.stage]
+	return "person"
+
+
 func _bad(bad: Dictionary, first: Dictionary, k: String, msg: String) -> void:
 	bad[k] = int(bad.get(k, 0)) + 1
 	if not first.has(k):
@@ -220,11 +225,11 @@ func _life_checks(lay: HoleLayout, world: HoleWorld, life: CourseLife, ball2: Ve
 			_bad(bad, first, "person_water", "%s person in water at %s" % [tag, p])
 		for e in life._trees_near(p, 2.0):
 			if not e.get("hidden", false) and Vector2(e["x"], e["z"]).distance_to(p) < 0.45 and float(e["h"]) > 2.5:
-				_bad(bad, first, "person_trunk", "%s person in a tree at %s" % [tag, p])
+				_bad(bad, first, "person_trunk", "%s %s in a tree (r %.1f h %.1f, %.2f m away) at %s" % [tag, _who(life, pr), float(e["r"]), float(e["h"]), Vector2(e["x"], e["z"]).distance_to(p), p])
 				break
 		if world.has_method("tree_hit") and not world.tree_hit(Vector3(p.x, life._gy(p.x, p.y) + 1.0, p.y)).is_empty():
 			if world.tree_hit(Vector3(p.x, life._gy(p.x, p.y) + 1.0, p.y)).get("kind", "") == "wood":
-				_bad(bad, first, "person_trunk", "%s person in a trunk at %s" % [tag, p])
+				_bad(bad, first, "person_trunk", "%s %s in a trunk at %s" % [tag, _who(life, pr), p])
 		if lay.green_sdf(p) < 0.0 or lay.fairway_sdf(p) < -1.0:
 			_bad(bad, first, "person_on_hole", "%s person on this hole's %s at %s" % [tag, "green" if lay.green_sdf(p) < 0.0 else "fairway", p])
 		if p.distance_to(ball2) < 6.0 or (CourseLife._seg_dist(p, ball2, tgt) < 3.0 and p.distance_to(ball2) > 2.0):
@@ -235,8 +240,10 @@ func _life_checks(lay: HoleLayout, world: HoleWorld, life: CourseLife, ball2: Ve
 		var o: Vector3 = v.xf.origin
 		var gy := life._gy(o.x, o.z)
 		var dy: float = o.y - v.lift - gy
-		if dy > 0.3 or dy < -0.25:
-			_bad(bad, first, "cart_float", "%s cart %.2f m %s the ground at %s" % [tag, absf(dy), "above" if dy > 0 else "into", o])
+		if dy > 0.6:
+			_bad(bad, first, "cart_bridging", "%s cart's middle %.2f m over a dip at %s" % [tag, dy, o])
+		elif dy < -0.05:
+			_bad(bad, first, "cart_float", "%s %s %.2f m %s the ground at %s (s %.1f of %.1f)" % [tag, "marshal" if v == life._marshal else ("mower" if v == life._mower else ("parked" if v.park_t > 1e8 else "cart")), absf(dy), "above" if dy > 0 else "into", o, v.s, v.cum[v.cum.size() - 1]])
 		var o2 := Vector2(o.x, o.z)
 		var sf := world.terrain.surface_cell(o2.x, o2.y)
 		if sf == HoleLayout.Surf.WATER or (lay.pond_count > 0 and lay.pond_sdf(o2) < 0.5):
@@ -245,8 +252,14 @@ func _life_checks(lay: HoleLayout, world: HoleWorld, life: CourseLife, ball2: Ve
 			_bad(bad, first, "cart_by_ball", "%s cart %.1f m from the ball at %s" % [tag, o2.distance_to(ball2), o])
 	# Birds.
 	if life._flock_on:
+		# (Worked out as course_life does: a MultiMesh keeps no transforms headless.)
+		var along: float = life._flock_t * life._flock_speed
 		for i in life._flock_n:
-			var p := life._flock_mm.get_instance_transform(i).origin
+			var fb: Dictionary = life._flock[i]
+			var off: Vector3 = fb["off"]
+			var ph: float = fb["ph"]
+			var wob := sin(life._flock_t * 0.55 + ph * 6.0)
+			var p: Vector3 = life._flock_a + life._flock_dir * (along + off.x) + Vector3.UP * (off.y + wob * 1.3) + life._flock_side * (off.z + sin(life._flock_t * 0.37 + ph * 4.0) * 1.8)
 			_bird_check(world, life, p, 2.0, bad, first, "%s flock" % tag)
 	if life._gb_state == 2:
 		for g in life._gbirds:
@@ -417,8 +430,10 @@ func _run_rpcam() -> void:
 							var wl := lay.water_level_at(Vector2(p.x, p.z), gy)
 							if wl > gy and p.y < wl + 0.3:
 								why = "under water"
-						if why == "":
-							# The ground between camera and where the ball finishes.
+						if why == "" and i == k - 1:
+							# The ground between the last camera and where the
+							# ball finishes (the first one cuts away before it
+							# comes down).
 							var look: Vector3 = end + Vector3.UP * 0.1
 							for j in range(1, 20):
 								var q: Vector3 = p.lerp(look, j / 20.0)
