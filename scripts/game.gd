@@ -2462,6 +2462,7 @@ func _end_replay() -> void:
 	cam.shot_start = _rp_shot_start
 	if _rp_back == S.HOLE_DONE:
 		_set_state(S.HOLE_DONE)
+		cam.react_at = Vector3.INF
 		cam.mode = CameraRig.Mode.HOLED
 		cam.ball = ball_pos
 		cam.snap()
@@ -2856,6 +2857,8 @@ func _hole_finished(picked_up: bool) -> void:
 	round_stats.hole_done(hole_k, layout.par, strokes)
 	_set_state(S.HOLE_DONE)
 	var match_line := _match_hole(picked_up) if match_level >= 0 else ""
+	cam.react_at = Vector3.INF
+	_react_cut_pending = false
 	cam.mode = CameraRig.Mode.HOLED
 	cam.ball = ball_pos
 	var par := layout.par
@@ -2871,7 +2874,14 @@ func _hole_finished(picked_up: bool) -> void:
 			var pts := points_for(strokes, par)
 			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
 		hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
-		golfer.celebrate(holed_celebration(diff, club == Clubs.PUTTER, shot_dist0, strokes))
+		var cele := holed_celebration(diff, club == Clubs.PUTTER, shot_dist0, strokes)
+		golfer.celebrate(cele)
+		# Round 90: from far off the camera is behind the ball and can't see
+		# him, so cut to him for the celebration, as the broadcast does.
+		if cele != "" and not autoplay and golfer.visible and golfer.phase == Golfer.Phase.FINISH \
+				and Vector2(shot_from.x - ball_pos.x, shot_from.z - ball_pos.z).length() >= 6.0:
+			_react_cut_pending = true
+			_reaction_shot()
 		if strokes == 1:
 			_achieve("ace")
 		elif diff <= -2:
@@ -2914,7 +2924,8 @@ func _hole_finished(picked_up: bool) -> void:
 	# straight away, like a broadcast highlight (Space or R skips it).
 	if highlights >= 1 and not picked_up and _highlight_worthy(diff) and _replay_ready():
 		var cap := holed_caption(strokes, diff, club == Clubs.PUTTER, shot_dist0)
-		await get_tree().create_timer(HIGHLIGHT_DELAY).timeout
+		# Round 90: after the reaction shot, if there is one.
+		await get_tree().create_timer(HIGHLIGHT_DELAY + (REACT_HOLD if _react_cut_pending else 0.0)).timeout
 		if state == S.HOLE_DONE and hole_done_k == hole_k and _replay_ready():
 			_rp_auto = true
 			_rp_caption = cap
@@ -2930,6 +2941,28 @@ func _scorecard_later() -> void:
 	if state == S.HOLE_DONE and hole_done_k == k:
 		hud.intro_card.dismiss()
 		_open_scorecard(true)
+
+
+## Round 90: the cut to the golfer's celebration after a ball holed from
+## six metres or more: once the ball has dropped, the camera cuts to him from
+## in front, toward the hole, and holds while he celebrates (a highlight
+## replay waits for it).
+const REACT_CUT := 1.0
+const REACT_HOLD := 2.4
+var _react_cut_pending := false
+
+
+func _reaction_shot() -> void:
+	var k := hole_k
+	await get_tree().create_timer(REACT_CUT).timeout
+	if state != S.HOLE_DONE or hole_done_k != k or cam.mode != CameraRig.Mode.HOLED or not golfer.visible:
+		return
+	var b := golfer.global_transform.basis
+	var dir := b.z + b.x      # in front of him, toward the hole
+	dir.y = 0.0
+	cam.react_dir = dir.normalized() if dir.length() > 0.01 else Vector3.FORWARD
+	cam.react_at = golfer.global_position
+	cam.snap()
 
 
 ## Round 33: holes worth an automatic highlight replay.
