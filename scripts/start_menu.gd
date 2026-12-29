@@ -46,6 +46,12 @@ var detail: Label
 var crowns_panel: PanelContainer
 var crowns_view: CrownsCard
 var quit_btn: Button
+var controls_btn: Button        # round 100
+var help_dim: ColorRect         # round 100: behind the controls card
+var info_panel: PanelContainer  # round 100: records, the round in progress or first-round tips
+var info_title: Label
+var help_open := false
+var _tips_text := ""
 var settings_btn: Button        # round 54: sound and rumble before a round
 var hud: Hud           # only used for fonts and button styling
 var ui: CanvasLayer
@@ -139,13 +145,7 @@ func _build_ui() -> void:
 	v.add_child(course_tag)
 	course_info = hud.label("", hud.f_cond_semi, 23, Hud.ACCENT)
 	v.add_child(course_info)
-	records_label = hud.label("", hud.f_med, 20, Hud.DIM)
-	records_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	records_label.custom_minimum_size = Vector2(740, 0)
-	v.add_child(records_label)
 	_records = Records.load_all()
-	resume_label = hud.label("", hud.f_cond_semi, 23, Hud.GOOD)
-	v.add_child(resume_label)
 	for k in ["play", "champ"]:
 		_saved[k] = SavedRound.load_round(k)
 	detail = hud.label("", hud.f_reg, 20, Hud.DIM)
@@ -156,12 +156,13 @@ func _build_ui() -> void:
 	gap2.custom_minimum_size = Vector2(0, 8)
 	v.add_child(gap2)
 
-	for spec in [["PLAY", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["LIGHT", "light"], ["WEATHER", "weather"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
+	for spec in [["MODE", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["TIME OF DAY", "light"], ["WEATHER", "weather"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
 		r.key = spec[1]
 		r.caption = spec[0]
-		r.custom_minimum_size = Vector2(580, 36)     # rounds 46, 49, 50: 36 (was 54) so ten rows fit with records and a saved round showing
+		r.custom_minimum_size = Vector2(640, 38)     # rounds 46, 49, 50: 36 (was 54); round 100: 38, the records moved to their own card
+		r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN     # the arrows stay put from page to page
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
@@ -176,14 +177,18 @@ func _build_ui() -> void:
 	hb.add_theme_constant_override("separation", 14)
 	v.add_child(hb)
 	play_btn = hud.button("Play", "play", hb, true)
-	play_btn.custom_minimum_size = Vector2(280, 62)
+	play_btn.custom_minimum_size = Vector2(260, 62)
 	resume_btn = hud.button("Resume", "resume", hb)
-	resume_btn.custom_minimum_size = Vector2(180, 62)
+	resume_btn.custom_minimum_size = Vector2(170, 62)
 	settings_btn = hud.button("Settings", "settings", hb)
-	settings_btn.custom_minimum_size = Vector2(180, 62)
+	settings_btn.custom_minimum_size = Vector2(170, 62)
+	controls_btn = hud.button("Controls", "controls", hb)     # round 100: the controls card from the menu
+	controls_btn.custom_minimum_size = Vector2(170, 62)
 	quit_btn = hud.button("Quit", "quit", hb)
-	quit_btn.custom_minimum_size = Vector2(140, 62)
+	quit_btn.custom_minimum_size = Vector2(130, 62)
 	hud.menu_action.connect(_on_action)
+
+	_build_info_card()
 
 	# The Four Crowns card (championship page only), bottom right.
 	crowns_panel = hud.panel(Hud.PANEL, 8, 22, true)
@@ -212,8 +217,15 @@ func _build_ui() -> void:
 	help_bar.offset_bottom = -40
 	help_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(help_bar)
-	var help := hud.label("UP / DOWN  CHOOSE   ·   LEFT / RIGHT  CHANGE   ·   ENTER  PLAY   ·   F11  FULLSCREEN", hud.f_cond_semi, 20, Color(Hud.TEXT, 0.75))
+	var help := hud.label("UP / DOWN  CHOOSE   ·   LEFT / RIGHT  CHANGE   ·   ENTER OR A  SELECT   ·   H  CONTROLS   ·   F11  FULLSCREEN", hud.f_cond_semi, 20, Color(Hud.TEXT, 0.75))
 	help_bar.add_child(help)
+
+	# Round 100: the controls card opens over a dimmed menu.
+	help_dim = ColorRect.new()
+	help_dim.color = Color(0.02, 0.03, 0.03, 0.8)
+	help_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	help_dim.visible = false
+	ui.add_child(help_dim)
 
 	fade = ColorRect.new()
 	fade.color = Color(0.035, 0.045, 0.05)
@@ -221,6 +233,60 @@ func _build_ui() -> void:
 	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(fade)
 	play_btn.grab_focus()
+
+
+## Round 100: a card at the top right with your records on this course,
+## your career and the round in progress, or, before your first round, a
+## few things to know. It took these lines out of the left-hand column,
+## which no longer runs into the key bar with eleven rows showing.
+func _build_info_card() -> void:
+	info_panel = hud.panel(Hud.PANEL, 8, 22, true)
+	info_panel.anchor_left = 1.0
+	info_panel.anchor_right = 1.0
+	info_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	info_panel.offset_right = -80
+	info_panel.offset_top = 96
+	ui.add_child(info_panel)
+	var iv := VBoxContainer.new()
+	iv.add_theme_constant_override("separation", 6)
+	info_panel.add_child(iv)
+	info_title = hud.label("", hud.f_cond, 30, Hud.TEXT)
+	iv.add_child(info_title)
+	records_label = hud.label("", hud.f_med, 20, Hud.DIM)
+	records_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	records_label.custom_minimum_size = Vector2(500, 0)
+	iv.add_child(records_label)
+	resume_label = hud.label("", hud.f_cond_semi, 22, Hud.GOOD)
+	resume_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	resume_label.custom_minimum_size = Vector2(500, 0)
+	iv.add_child(resume_label)
+
+
+## What the card shows on this page.
+func _refresh_info() -> void:
+	if info_panel == null:
+		return
+	var page_has := menu_mode in [0, 1, 2, 3]
+	var recs := records_label.visible and records_label.text != "" and records_label.text != _tips_text
+	var res := resume_label.visible and resume_label.text != ""
+	if not page_has:
+		info_panel.visible = false
+		return
+	if not recs and not res and Records.career_line(_records) == "" and menu_mode != 1:
+		# No rounds yet: what to know for the first one.
+		info_title.text = "YOUR FIRST ROUND"
+		var tips: Array = []
+		for i in 3:
+			tips.append("%d   %s" % [i + 1, Hud.FIRST_ROUND[i]])
+		_tips_text = "\n".join(tips) + "\nControls shows every key and button."
+		records_label.text = _tips_text
+		records_label.visible = true
+		info_panel.visible = true
+		return
+	info_title.text = "YOUR RECORDS" if recs else "ROUND IN PROGRESS"
+	if menu_mode == 1 and recs:
+		info_title.text = "YOUR CAREER"
+	info_panel.visible = recs or res
 
 
 ## Round 63: a box for each player's name, under the PLAYERS row, shown on the
@@ -338,6 +404,16 @@ func _update_focus() -> void:
 	resume_btn.focus_neighbor_bottom = resume_btn.get_path_to(vis[0])
 	settings_btn.focus_neighbor_top = settings_btn.get_path_to(vis[-1])
 	settings_btn.focus_neighbor_bottom = settings_btn.get_path_to(vis[0])
+	controls_btn.focus_neighbor_top = controls_btn.get_path_to(vis[-1])
+	controls_btn.focus_neighbor_bottom = controls_btn.get_path_to(vis[0])
+	# Left and right run along the buttons and wrap round.
+	var btns: Array[Control] = []
+	for b in [play_btn, resume_btn, settings_btn, controls_btn, quit_btn]:
+		if b.visible:
+			btns.append(b)
+	for i in btns.size():
+		btns[i].focus_neighbor_left = btns[i].get_path_to(btns[i - 1])
+		btns[i].focus_neighbor_right = btns[i].get_path_to(btns[(i + 1) % btns.size()])
 	quit_btn.focus_neighbor_bottom = quit_btn.get_path_to(vis[0])
 	crowns_panel.visible = menu_mode == 1
 	_refresh_resume()
@@ -353,6 +429,7 @@ func _refresh_resume() -> void:
 		resume_label.text = ("In progress: " + SavedRound.summary(d)).to_upper()
 	if not resume_btn.visible and resume_btn.has_focus():
 		play_btn.grab_focus()
+	_refresh_info()
 
 
 ## Round 98: the weather shown behind the menu (Random shows clear).
@@ -368,6 +445,11 @@ func _bg_course() -> int:
 
 
 func _refresh() -> void:
+	_refresh_page()
+	_refresh_info()
+
+
+func _refresh_page() -> void:
 	if menu_mode == 1:
 		_refresh_championship()
 		return
@@ -649,35 +731,66 @@ func _on_action(id: String) -> void:
 		sfx.play("ui_select", -4)
 		hud.show_settings(false, true)
 		settings_btn.grab_focus()
-	elif id == "rides":
-		var ron := not Game.load_rides()
-		Game.save_rides(ron)
-		hud.set_rides_label(ron)
-		sfx.play("ui_select", -4)
-	elif id == "highlights":
-		var hv := (Game.load_highlights() + 1) % Game.HIGHLIGHT_NAMES.size()
-		Game.save_highlights(hv)
-		hud.set_highlights_label(hv)
-		sfx.play("ui_select", -4)
-	elif id == "putt_aids":
-		var pa := (Game.load_putt_aids() + 1) % Game.PUTT_AID_NAMES.size()
-		Game.save_putt_aids(pa)
-		hud.set_putt_aids_label(pa)
-		sfx.play("ui_select", -4)
-	elif id == "rumble":
-		var on := not Game.load_rumble()
-		Game.save_rumble(on)
-		hud.set_rumble_label(on)
+	elif id == "controls":
+		_show_help(true)
+	elif hud.apply_setting(id) >= 0:
+		# Round 100: a Settings line (cart rides, replays, putting aids,
+		# caddie tips, window, rumble); left and right step it either way.
 		sfx.play("ui_select", -4)
 	elif id.begins_with("vol:"):
 		sfx.change_volume(id, hud)
 
 
 ## Round 54: Esc (or B / Back on a pad) leaves the Settings page.
+## Round 100: and closes the controls card; on the menu itself it moves to
+## Quit (press it to leave). H or X opens the controls card, F11 switches
+## between fullscreen and a window.
 func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("fullscreen"):
+		hud.toggle_fullscreen()
+		get_viewport().set_input_as_handled()
+		return
 	if hud.settings_open and (e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause")):
 		_on_action("settings_back")
 		get_viewport().set_input_as_handled()
+		return
+	if hud.settings_open or help_open:
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return     # typing a name: H and X are letters
+	if e.is_action_pressed("help"):
+		_show_help(true)
+		get_viewport().set_input_as_handled()
+	elif e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause"):
+		quit_btn.grab_focus()
+		sfx.play("ui_move", -6)
+		get_viewport().set_input_as_handled()
+
+
+## While the controls card is up it takes every key and button: Esc, B,
+## H, X, Enter, A or a click closes it.
+func _input(e: InputEvent) -> void:
+	if not help_open:
+		return
+	var close := e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause") or e.is_action_pressed("help") or e.is_action_pressed("ui_accept")
+	if e is InputEventMouseButton and (e as InputEventMouseButton).pressed:
+		close = true
+	if close:
+		_show_help(false)
+	if e is InputEventKey or e is InputEventJoypadButton or e is InputEventMouseButton or e is InputEventJoypadMotion:
+		get_viewport().set_input_as_handled()
+
+
+func _show_help(on: bool) -> void:
+	if on == help_open:
+		return
+	help_open = on
+	sfx.play("ui_select", -4)
+	hud.layer = 20 if on else 5      # above the menu (10)
+	help_dim.visible = on
+	hud.show_help(on)
+	if not on:
+		controls_btn.grab_focus()
 
 
 func _process(dt: float) -> void:
@@ -757,6 +870,12 @@ class MenuRow extends Button:
 			accept_event()
 		elif e.is_action_pressed("ui_accept"):
 			menu.change(key, 1)
+			accept_event()
+		elif e.is_action_pressed("ui_up2") or e.is_action_pressed("ui_down2"):
+			# Round 100: W and S move between the rows too, like the arrows.
+			var n := get_node_or_null(focus_neighbor_top if e.is_action_pressed("ui_up2") else focus_neighbor_bottom) as Control
+			if n:
+				n.grab_focus()
 			accept_event()
 
 	func _draw() -> void:

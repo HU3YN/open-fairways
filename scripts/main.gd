@@ -56,6 +56,7 @@ var render_sum := {}   # game state name -> [frames, draw calls, primitives, obj
 
 func _ready() -> void:
 	InputSetup.setup()
+	Hud.apply_saved_window()     # round 100: fullscreen or a window, once chosen
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_parse_args()
 	# On a laptop chip, switch to the lighter renderer (restarts once).

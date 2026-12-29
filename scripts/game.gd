@@ -839,7 +839,7 @@ func _process(dt: float) -> void:
 				else:
 					_after_result()
 		S.HOLE_DONE:
-			if not autoplay and Input.is_action_just_pressed("replay") and _replay_ready():
+			if not autoplay and _replay_pressed() and _replay_ready():
 				_start_replay()
 			elif state_t > HOLE_DONE_WAIT or (state_t > 0.8 and _take_press() >= 0) or (autoplay and state_t > 1.5):
 				if roam:
@@ -975,7 +975,7 @@ func _aim_update(dt: float) -> void:
 		_take_unplayable()
 		return
 		hud.hint("Gimmes are for putts inside 2 feet in free play")
-	if Input.is_action_just_pressed("replay"):
+	if _replay_pressed():
 		if _replay_ready():
 			_start_replay()
 			return
@@ -2513,7 +2513,7 @@ func _replay_update(dt: float) -> void:
 	var ts: PackedFloat32Array = _replay["t"]
 	var fly: PackedByteArray = _replay["fly"]
 	var end_t := ts[-1]
-	if Input.is_action_just_pressed("replay") and _rp_t > 0.3:
+	if _replay_pressed() and _rp_t > 0.3:
 		_end_replay()
 		return
 	if _rp_auto and _rp_t > 0.3 and _take_press() >= 0:
@@ -3576,8 +3576,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			load_hole()
 			return
 	if event.is_action_pressed("fullscreen"):
-		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		hud.toggle_fullscreen()     # round 100: remembered, and shown in Settings
 		return
 	if state == S.LOADING or state == S.ROUND_DONE:
 		return
@@ -3592,7 +3591,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_help(false)
 		_open_map()
 		return
-	if event.is_action_pressed("pause") or (paused and hud.settings_open and event.is_action_pressed("ui_cancel")):
+	# Round 100: B (or Esc) on a pad backs out of the pause menu too.
+	if event.is_action_pressed("pause") or (paused and event.is_action_pressed("ui_cancel")):
 		if paused and hud.settings_open:
 			hud.show_settings(false)
 			get_viewport().set_input_as_handled()
@@ -3666,8 +3666,19 @@ func _photo_done() -> void:
 	hud.show_pause(true)
 
 
+## Round 100: B also backs out of the pause menu; the press that closes it
+## doesn't start a replay as well.
+var _unpaused_frame := -10
+
+
+func _replay_pressed() -> bool:
+	return Input.is_action_just_pressed("replay") and Engine.get_process_frames() > _unpaused_frame + 1
+
+
 func _set_paused(on: bool) -> void:
 	_block_input(0.3)
+	if paused and not on:
+		_unpaused_frame = Engine.get_process_frames()
 	paused = on
 	get_tree().paused = on
 	hud.show_pause(on)
@@ -3680,7 +3691,7 @@ func _on_menu(id: String) -> void:
 		_change_volume(id)
 		return
 	sfx.play("ui_select", -6)
-	match id:
+	match Hud.split_step(id)[0]:
 		"resume":
 			_set_paused(false)
 		"prac_spot":
@@ -3740,33 +3751,35 @@ func _on_menu(id: String) -> void:
 		"settings_back":
 			hud.show_settings(false)
 		"rides":
-			var on := not load_rides()
-			save_rides(on)
-			hud.set_rides_label(on)
+			var on := hud.apply_setting(id) == 1
 			if champ == null and not practice and not roam and party_size <= 1 and not autoplay:
 				rides = on
 				if rides and cart == null and world != null and state != S.LOADING:
 					_spawn_cart()
 					_park_cart_by_ball()
 		"highlights":
-			highlights = (load_highlights() + 1) % HIGHLIGHT_NAMES.size()
-			save_highlights(highlights)
-			hud.set_highlights_label(highlights)
+			highlights = hud.apply_setting(id)
 		"putt_aids":
-			putt_aids = (load_putt_aids() + 1) % PUTT_AID_NAMES.size()
-			save_putt_aids(putt_aids)
-			hud.set_putt_aids_label(putt_aids)
+			putt_aids = hud.apply_setting(id)
 			HoleWorld.read_grid = putt_aids >= 1
 			if world != null and state != S.LOADING:
 				world.set_grid(state == S.AIM and club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
 				preview_dirty = true
 				_update_club_hud()
 		"rumble":
-			rumble_on = not rumble_on
-			save_rumble(rumble_on)
-			hud.set_rumble_label(rumble_on)
+			rumble_on = hud.apply_setting(id) == 1
 			if rumble_on:
 				_rumble(0.4, 0.2, 0.15, true)
+		"tips":
+			# Round 100: the caddie's tips from Settings, as T does in free play.
+			var ton := hud.apply_setting(id) == 1
+			if champ == null:
+				caddie_tips = ton
+				if not ton:
+					_caddy_token += 1
+					_show_caddy("")
+		"window":
+			hud.apply_setting(id)
 		"menu":
 			_set_paused(false)
 			exit_to_menu.emit()
@@ -4535,10 +4548,22 @@ var caddie_tips := true
 
 
 func _load_tips() -> bool:
+	return load_tips_setting()
+
+
+## Round 100: also on the Settings page.
+static func load_tips_setting() -> bool:
 	var cfg := ConfigFile.new()
 	if cfg.load(Championship.SETTINGS) != OK:
 		return true
 	return bool(cfg.get_value("play", "tips", true))
+
+
+static func save_tips_setting(on: bool) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "tips", on)
+	cfg.save(Championship.SETTINGS)
 
 
 func _toggle_tips() -> void:
