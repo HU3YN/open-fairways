@@ -121,6 +121,26 @@ func _unit() -> void:
 	sfx.set_daypart(1)
 	_check(sfx.day_layer == "chorus" and float(sfx.life_target.get("crickets", 0.0)) == 0.0, "changing the time of day swaps the layer while playing (%s)" % sfx.day_layer)
 
+	# --- The creek holes know where their creek is ---------------------------
+	var creeks := []
+	var dry_ok := true
+	for ci in CourseCatalog.course_count():
+		var holes: Array = CourseCatalog.get_course(ci)["holes"]
+		for hi in holes.size():
+			var is_creek: bool = holes[hi].get("w", "") == "creek"
+			if not is_creek and hi > 3:
+				continue
+			var cl := CourseLife.new()
+			cl.layout = HoleLayout.new(ci, hi)
+			cl._find_creek()
+			if is_creek:
+				creeks.append("%d/%d: %d pts" % [ci, hi + 1, cl._creek_pts.size()])
+				dry_ok = dry_ok and cl._creek_pts.size() >= 3
+			else:
+				dry_ok = dry_ok and cl._creek_pts.is_empty()
+			cl.free()
+	_check(dry_ok and creeks.size() >= 6, "creek holes find their creek and other holes none (%s)" % ", ".join(creeks))
+
 	# --- The day layer actually plays, and stops with the ambience ---------
 	sfx.stop_ambience()
 	sfx.set_daypart(2)

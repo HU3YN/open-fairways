@@ -869,6 +869,8 @@ var far_players: Array[AudioStreamPlayer3D] = []
 var next_far := 0
 var far_timer: Timer
 var _last_plane := -1e9
+var _plane_tween: Tween
+var _plane_player: AudioStreamPlayer3D
 
 
 func _setup_far() -> void:
@@ -958,9 +960,14 @@ func play_far(n: String) -> void:
 	if far_players.is_empty():
 		for i in 2:
 			far_players.append(_far_player("Nature"))
+	# Take a free player if there is one, so a crossing jet is not cut off.
+	if far_players[next_far].playing and not far_players[(next_far + 1) % far_players.size()].playing:
+		next_far = (next_far + 1) % far_players.size()
 	var p := far_players[next_far]
 	next_far = (next_far + 1) % far_players.size()
 	p.stop()
+	if p == _plane_player and _plane_tween and _plane_tween.is_valid():
+		_plane_tween.kill()     # a jet still crossing on this player stops moving it
 	p.bus = e[1]
 	p.stream = far_streams[n]
 	p.volume_db = float(e[2]) + randf_range(-2.0, 1.0)
@@ -972,8 +979,9 @@ func play_far(n: String) -> void:
 		_last_plane = Time.get_ticks_msec() * 0.001
 		var side := dir.cross(Vector3.UP)
 		p.global_position = c + side * -900.0 + Vector3.UP * 1000.0
-		var tw := create_tween()
-		tw.tween_property(p, "global_position", c + side * 900.0 + Vector3.UP * 1000.0, p.stream.get_length())
+		_plane_player = p
+		_plane_tween = create_tween()
+		_plane_tween.tween_property(p, "global_position", c + side * 900.0 + Vector3.UP * 1000.0, p.stream.get_length())
 	else:
 		p.global_position = c + dir * randf_range(250.0, 500.0) + Vector3.UP * 10.0
 	p.play()
