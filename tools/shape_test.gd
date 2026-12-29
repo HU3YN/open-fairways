@@ -33,6 +33,7 @@ func _init() -> void:
 	_spin_on_green()
 	_lie_odds()
 	_putt_reads()
+	_settings()
 	print("shape_test: %d fails" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -267,3 +268,24 @@ func _putt_miss(w: HoleWorld, from: Vector3, dir: Vector2, pw: float, pr: int, p
 	# Closest pass and where it stopped both count: a good read rolls over
 	# the hole and stops near it.
 	return best + 0.25 * Vector2(b.pos.x - pin.x, b.pos.z - pin.y).length()
+
+
+## The Putting aids setting saves and loads, and the putt line's share
+## follows the swing setting (Easy shows the most, Tour the least).
+func _settings() -> void:
+	var keep := Game.load_putt_aids()
+	var cfg := ConfigFile.new()
+	var had := cfg.load(Championship.SETTINGS) == OK and cfg.has_section_key("play", "putt_aids")
+	Game.save_putt_aids(1)
+	_check(Game.load_putt_aids() == 1, "Putting aids saves and loads")
+	Game.save_putt_aids(keep)
+	_check(Game.load_putt_aids() == keep, "Putting aids restored")
+	if not had:
+		# Leave the settings file as it was.
+		var c2 := ConfigFile.new()
+		if c2.load(Championship.SETTINGS) == OK:
+			c2.erase_section_key("play", "putt_aids")
+			c2.save(Championship.SETTINGS)
+	_check(ShotMaker.PUTT_SHOW[0] > ShotMaker.PUTT_SHOW[1] and ShotMaker.PUTT_SHOW[1] > ShotMaker.PUTT_SHOW[2], "the putt line is longest on Easy and shortest on Tour")
+	var w := ShotMaker.putt_words({"rise": 0.1, "plays": 6.0, "brk": -0.3, "dist": 5.0})
+	_check(w[0] == "4 IN UPHILL · PLAYS 20 FT" and w[1] == "BREAKS 12 IN RIGHT TO LEFT", "putt words read %s / %s" % [w[0], w[1]])
