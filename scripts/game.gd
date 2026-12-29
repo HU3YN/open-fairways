@@ -394,6 +394,11 @@ func load_hole() -> void:
 	hud.show_replay(false)
 	_rp_t = -1.0
 	_rp_auto = false
+	_hl_pending = ""
+	# Round 92: nor the shot-trace card of a ball still in the air (or in a
+	# replay) when the hole was restarted: it stayed up, its numbers frozen,
+	# through the next hole's flyover until the first aim.
+	hud.flight_trace.hide_now()
 	hud.show_play(false)
 	hud.set_focus(Hud.Focus.INTRO, 0.0, true)
 	hud.toast_t = 0.0
@@ -2968,7 +2973,9 @@ static func big_shot_caption(putt: bool, from_tee: bool, start_m: float, end_m: 
 static func holed_caption(n: int, diff: int, putt: bool, start_m: float) -> String:
 	if n == 1:
 		return "HOLE IN ONE FROM %d YDS" % roundi(start_m * ShotMaker.YD)
-	var for_what := " FOR EAGLE" if diff <= -2 else (" FOR BIRDIE" if diff == -1 else (" FOR PAR" if diff == 0 else ""))
+	# Round 92: three under par (a holed second on a par 5) is an
+	# albatross; it was captioned as an eagle.
+	var for_what := " FOR ALBATROSS" if diff <= -3 else (" FOR EAGLE" if diff == -2 else (" FOR BIRDIE" if diff == -1 else (" FOR PAR" if diff == 0 else "")))
 	if putt:
 		return "%d FT PUTT%s" % [roundi(start_m * 3.281), for_what]
 	return "HOLED FROM %d YDS%s" % [roundi(start_m * ShotMaker.YD), for_what]
