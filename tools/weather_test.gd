@@ -195,8 +195,14 @@ func _photo_test() -> void:
 			var photo := e.photo > 0
 			var name: String = WorldEnv.WEATHERS[w]
 			var want := 1.0 if photo and w == 3 else 0.0
-			_check(e.rain_fx == want and float(RenderingServer.global_shader_parameter_get("weather_rain_fx")) == want,
+			# (The headless renderer keeps no global shader values: it reads null.)
+			var gv = RenderingServer.global_shader_parameter_get("weather_rain_fx")
+			_check(e.rain_fx == want and (gv == null or float(gv) == want),
 				"%s, quality %d: rain details %s" % [name, q, "on" if want > 0.0 else "off"])
+			# (This test runs before the scene tree starts, so the sky's
+			# node_added hook hasn't seen the hole: hand it over as the game's
+			# tree does.)
+			e.atmosphere._attach_world(world)
 			var rings := 0.0
 			for m in world.water_mats:
 				var v = m.get_shader_parameter("rain_rings")
