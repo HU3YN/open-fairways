@@ -1320,6 +1320,8 @@ func _make_mower() -> void:
 
 ## Sprinklers spraying on the far parts of the neighbouring hole.
 func _make_sprinklers() -> void:
+	if WorldEnv.raining:
+		return     # round 98: nobody waters the course in the rain
 	var line: PackedVector2Array = _fair["line"]
 	var cum: PackedFloat32Array = _fair["cum"]
 	var total: float = _fair["total"]

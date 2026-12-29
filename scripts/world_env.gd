@@ -30,6 +30,9 @@ var sky_mat: ShaderMaterial
 var atmosphere: Atmosphere
 var light := 0
 var weather := 0              # round 98: WEATHERS
+## Round 98: true while the last sky made is light rain (the course life
+## then leaves the sprinklers off).
+static var raining := false
 var quality := 1
 ## Round 91: the photographic look of High (1) and Ultra (2) on the full
 ## renderer; 0 on Balanced and in laptop mode, which keep their look.
@@ -216,6 +219,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	# Round 98: the wet ground (terrain, grass and path shaders); 0 unless
 	# it is raining.
 	RenderingServer.global_shader_parameter_set("weather_wet", float(t.get("wet", 0.0)))
+	raining = weather == 3
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var z: Color = t["zenith"]
