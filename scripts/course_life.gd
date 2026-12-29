@@ -272,6 +272,7 @@ func setup(p_world: HoleWorld, p_quality: int, p_sfx = null) -> void:
 	_build_people_meshes()
 	_build_balls()
 	_build_birds()
+	_find_creek()
 	if sfx and sfx.has_method("set_ambience"):
 		sfx.call("set_ambience", String(theme.get("ambience", "forest")), quality)
 	stats = {"people": _people.size(), "vehicles": _vehicles.size(), "groups": _groups.size(),
@@ -2232,9 +2233,34 @@ func _slow_update() -> void:
 		if v.moving and v != _mower:
 			near_cart = minf(near_cart, cp.distance_to(v.xf.origin))
 	_sfx_level("cart", _falloff(near_cart, 10.0, 140.0))
+	# Round 96: a creek babbles as you come near it.
+	if not _creek_pts.is_empty():
+		var near_ck := 1e9
+		for q in _creek_pts:
+			near_ck = minf(near_ck, Vector2(cp.x, cp.z).distance_to(q))
+		_sfx_level("creek", _falloff(near_ck, 18.0, 170.0))
 	if layout.has_sea:
 		var to_shore := -layout.sea_sdf(Vector2(cp.x, cp.z))
 		_sfx_level("waves", clampf(_falloff(to_shore, 20.0, 400.0), 0.18, 1.0))
+
+
+## Round 96: points along the hole's creek (its three long, narrow pond
+## ellipses), for the babbling water's level. Ponds stay silent.
+var _creek_pts := PackedVector2Array()
+
+
+func _find_creek() -> void:
+	_creek_pts.clear()
+	if layout.spec.get("w", "") != "creek":
+		return
+	for i in layout.pond_e.size():
+		var e: Vector4 = layout.pond_e[i]
+		if e.z < 28.0 or e.w > 7.0:
+			continue
+		var along := Vector2.from_angle(layout.pond_a[i]) * e.z * 0.7
+		var c := Vector2(e.x, e.y)
+		for k in [-1.0, 0.0, 1.0]:
+			_creek_pts.append(c + along * k)
 
 
 static func _falloff(d: float, near: float, far: float) -> float:
@@ -2256,12 +2282,13 @@ func _sfx_event(n: String, at: Vector3, loud_db: float) -> void:
 	# Round 72: sound takes its time over distance (343 m/s), so a strike
 	# seen across the course is heard a beat later, as on a broadcast.
 	var lag := d / 343.0
+	# Round 96: heard from where it happened.
 	if lag < 0.05 or not is_inside_tree():
-		sfx.call("life_event", n, db)
+		sfx.call("life_event", n, db, at)
 	else:
 		get_tree().create_timer(lag, false).timeout.connect(func() -> void:
 			if is_instance_valid(sfx):
-				sfx.call("life_event", n, db))
+				sfx.call("life_event", n, db, at))
 
 
 func _on_near_strike(pr: Person) -> void:
