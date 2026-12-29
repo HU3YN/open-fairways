@@ -18,6 +18,9 @@ var sky_mat: ShaderMaterial
 var atmosphere: Atmosphere
 var light := 0
 var quality := 1
+## Round 91: the photographic look of High (1) and Ultra (2) on the full
+## renderer; 0 on Balanced and in laptop mode, which keep their look.
+var photo := 0
 ## The theme after the time of day was applied.
 var lit: Dictionary
 
@@ -122,6 +125,7 @@ func sun_dir() -> Vector3:
 func _build(theme: Dictionary, p_quality: int) -> void:
 	Textures.ensure()
 	quality = p_quality
+	photo = photo_level(quality)
 	lit = theme_for_light(theme, light)
 	var t := lit
 	sky_mat = ShaderMaterial.new()
@@ -159,6 +163,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	elif t.get("peaks", false):
 		ck = Vector3(0, 1, 0)
 	sky_mat.set_shader_parameter("course_kind", ck)
+	sky_mat.set_shader_parameter("photo", photo)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -234,6 +239,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	_build_haze(t)
 	if quality >= 2 and not Perf.laptop:
 		_ultra_grade()
+	if photo > 0:
+		_photo_grade()
 
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
@@ -322,6 +329,87 @@ func _ultra_grade() -> void:
 
 
 const ULTRA := {"contrast": 1.03, "saturation": 0.97, "fog": 0.6, "vol_fog": 0.45, "aerial": 0.62, "ambient": 0.88}
+
+
+## Round 91: 1 (High) or 2 (Ultra) when the photographic look is on, which
+## needs the full renderer; 0 on Balanced and in laptop mode.
+static func photo_level(p_quality: int) -> int:
+	if p_quality < 1 or Perf.laptop or RenderingServer.get_current_rendering_method() != "forward_plus":
+		return 0
+	return mini(p_quality, 2)
+
+
+## Round 91: High and Ultra grade the picture like a photo, for each time of
+## day, with a small colour lookup table applied in the existing tone
+## mapping pass (no extra pass): see _grade.
+func _photo_grade() -> void:
+	env.adjustment_color_correction = grade_lut(light)
+	# A wider, fainter bloom round the sun and its glints, as a camera lens
+	# spreads very bright light (one more of the glow's small downsampled
+	# levels, 1/32 of the screen; no new full-screen pass).
+	env.set_glow_level(4, 0.3)
+
+
+static var _luts := {}
+const LUT_N := 32
+
+
+## The lookup table for a time of day (made once, then shared).
+static func grade_lut(p_light: int) -> ImageTexture3D:
+	if _luts.has(p_light):
+		return _luts[p_light]
+	var n := LUT_N
+	var imgs: Array[Image] = []
+	var data := PackedByteArray()
+	data.resize(n * n * 3)
+	for b in n:
+		var i := 0
+		for g in n:
+			for r in n:
+				# The tone mapping pass reads the table at the colour itself, so
+				# each texel holds the grade of the colour at its centre.
+				var c := _grade(Color((r + 0.5) / n, (g + 0.5) / n, (b + 0.5) / n), p_light)
+				data[i] = clampi(roundi(c.r * 255.0), 0, 255)
+				data[i + 1] = clampi(roundi(c.g * 255.0), 0, 255)
+				data[i + 2] = clampi(roundi(c.b * 255.0), 0, 255)
+				i += 3
+		imgs.append(Image.create_from_data(n, n, false, Image.FORMAT_RGB8, data))
+	var tex := ImageTexture3D.new()
+	tex.create(Image.FORMAT_RGB8, n, n, n, false, imgs)
+	_luts[p_light] = tex
+	return tex
+
+
+## The grade, on display (sRGB) colours. A camera and its film don't see
+## colour the way a game renderer does:
+## * vivid pure greens (lit turf) turn a little toward yellow-olive and
+##   lose some of their excess saturation, as real grass photographs;
+## * shadows and highlights take slightly different tints (split toning):
+##   midday nearly neutral, a cool morning with pale warm highlights,
+##   golden hour warm highlights over cooler shade;
+## * the deepest shadows open a touch (lens flare and air in a photo).
+static func _grade(c: Color, p_light: int) -> Color:
+	var shadow_t: Vector3 = [Vector3(0.985, 1.0, 1.02), Vector3(0.965, 0.995, 1.045), Vector3(0.95, 0.985, 1.04)][p_light]
+	var high_t: Vector3 = [Vector3(1.015, 1.0, 0.98), Vector3(1.025, 1.0, 0.975), Vector3(1.05, 1.0, 0.92)][p_light]
+	var lift: float = [0.008, 0.016, 0.012][p_light]
+	var green_turn: float = [0.012, 0.008, 0.018][p_light]
+	var green_sat: float = [0.9, 0.92, 0.94][p_light]
+	var h := c.h
+	var s := c.s
+	var v := c.v
+	# Greens: hue about 0.2-0.45 (yellow-green to green).
+	var gw := smoothstep(0.17, 0.25, h) * (1.0 - smoothstep(0.42, 0.5, h)) * smoothstep(0.25, 0.6, s)
+	if gw > 0.0:
+		h -= green_turn * gw
+		s *= lerpf(1.0, green_sat, gw)
+		c = Color.from_hsv(h, s, v)
+	var luma := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+	var hw := smoothstep(0.35, 0.95, luma)
+	var sw := 1.0 - smoothstep(0.05, 0.5, luma)
+	var tint := Vector3.ONE.lerp(shadow_t, sw).lerp(high_t, hw)
+	var o := Vector3(c.r * tint.x, c.g * tint.y, c.b * tint.z)
+	o = o * (1.0 - lift) + Vector3.ONE * lift
+	return Color(clampf(o.x, 0.0, 1.0), clampf(o.y, 0.0, 1.0), clampf(o.z, 0.0, 1.0))
 
 
 static func _vec(c: Color) -> Vector3:

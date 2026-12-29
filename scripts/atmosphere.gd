@@ -89,6 +89,11 @@ func _attach_world(w: HoleWorld) -> void:
 			m.set_shader_parameter("sun_dir", _sun_dir)
 	if w.foliage_mat:
 		w.foliage_mat.set_shader_parameter("sun_light", _sun_light)
+	# Round 91: dew on the turf and blades in the morning (High, Ultra).
+	var dew := 1.0 if wenv and wenv.photo > 0 and wenv.light == 1 else 0.0
+	for m in [w.terrain_mat, w.grass_mat]:
+		if m:
+			m.set_shader_parameter("dew", dew)
 
 
 # ---------------------------------------------------------------------------
