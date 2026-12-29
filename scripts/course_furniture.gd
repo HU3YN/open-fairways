@@ -1481,6 +1481,10 @@ func _build_wear() -> void:
 
 
 func _wear(quad: Mesh, p: Vector2, along: Vector2, mark: bool, ve: float) -> void:
+	# Round 95: the ground grid's cells can say fairway at a bunker's or a
+	# pond's edge; the shapes themselves decide.
+	if layout.bunker_sdf(p) < 0.4 or not _dry(p, 0.4) or layout.green_sdf(p) < 0.0:
+		return
 	var n := terrain.normal(p.x, p.y)
 	var dir := along.rotated(rng.randf_range(-0.35, 0.35))
 	var b := _face_on(dir, n)
