@@ -115,6 +115,14 @@ static func ultra_look(p_quality: int) -> bool:
 ## Round 70: the ground shader's colour shift for the first cut and the
 ## rough (round 78: on every level, Ultra included).
 const TURF_DYE := {"fringe": Vector3(0.66, 0.72, 0.94), "rough": Vector3(0.78, 0.74, 0.92)}
+## Round 93: the lighter renderer's rough (Balanced, laptop mode) a little
+## darker and less acid yellow-lime in the sun.
+const TURF_DYE_LITE := {"fringe": Vector3(0.66, 0.72, 0.94), "rough": Vector3(0.745, 0.71, 0.95)}
+
+
+## The ground dye for the renderer in use.
+static func turf_dye() -> Dictionary:
+	return TURF_DYE_LITE if RenderingServer.get_current_rendering_method() == "gl_compatibility" else TURF_DYE
 
 
 ## Unit vector pointing toward the sun.
@@ -164,6 +172,10 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		ck = Vector3(0, 1, 0)
 	sky_mat.set_shader_parameter("course_kind", ck)
 	sky_mat.set_shader_parameter("photo", photo)
+	if photo == 0:
+		# Round 93 (Balanced, laptop mode): the sky you see deepens about 90
+		# degrees from the sun (High and Ultra's photo_sky does this its own way).
+		sky_mat.set_shader_parameter("sun_angle_k", BALANCED_SKY_ANGLE)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -236,6 +248,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	if light == 2:
 		env.adjustment_saturation = 1.01
 		env.glow_intensity = 0.18
+	if photo == 0 and not ultra_look(quality):
+		_balanced_grade(t)
 	_build_haze(t)
 	if quality >= 2 and not Perf.laptop:
 		_ultra_grade()
@@ -326,6 +340,24 @@ func _ultra_grade() -> void:
 	env.fog_aerial_perspective = ULTRA["aerial"]
 	env.ambient_light_energy *= ULTRA["ambient"]
 	env.sky.radiance_size = Sky.RADIANCE_SIZE_512
+
+
+## Round 93: Balanced and laptop mode (the lighter renderer). Only values
+## of passes that already run: the tone mapping pass's saturation and the
+## ambient fill's colour. Golden hour: less saturation (the low orange sun
+## on the yellow-green rough clipped to a game-like acid yellow) and a
+## cooler fill in the shade (same strength), so lit turf glows warm against
+## cooler shadows as in an evening photo. (This renderer applies the
+## contrast before tone mapping, so raising it crushed the shade: left as
+## it was.)
+func _balanced_grade(t: Dictionary) -> void:
+	if light == 2:
+		env.adjustment_saturation = 0.95
+		env.ambient_light_color = Color(0.64, 0.70, 0.70).lerp(t["sun_col"], 0.12)
+
+
+## Round 93: Balanced's sky term (gain with the angle to the sun, darkening).
+const BALANCED_SKY_ANGLE := Vector2(0.26, 0.18)
 
 
 const ULTRA := {"contrast": 1.03, "saturation": 0.97, "fog": 0.6, "vol_fog": 0.45, "aerial": 0.62, "ambient": 0.88}

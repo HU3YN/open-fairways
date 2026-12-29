@@ -157,8 +157,9 @@ func _build_ground() -> void:
 	# low the filmic curve crushed it), so the rough and first cut keep a
 	# lighter, only slightly cool tint. Round 78: Ultra too; its bounce
 	# light didn't save it (the rough there read dark teal, hue ~148).
-	terrain_mat.set_shader_parameter("fringe_dye", WorldEnv.TURF_DYE["fringe"])
-	terrain_mat.set_shader_parameter("rough_dye", WorldEnv.TURF_DYE["rough"])
+	var dye := WorldEnv.turf_dye()
+	terrain_mat.set_shader_parameter("fringe_dye", dye["fringe"])
+	terrain_mat.set_shader_parameter("rough_dye", dye["rough"])
 
 	for mesh in terrain.build_chunks():
 		var mi := MeshInstance3D.new()

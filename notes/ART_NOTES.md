@@ -287,3 +287,12 @@ A photographic look for High and Ultra on the full renderer (`WorldEnv.photo_lev
 - Sky (`shaders/sky.gdshader`, `photo_sky()`): the visible sky now darkens about 90 degrees from the sun, deepens toward the zenith, goes milky in a thin band on the horizon, has a tight bright aureole round the sun and, with a low sun, a faint rose band opposite it. The sun disk is smaller (about 0.47 degrees radius) with limb darkening. None of this reaches the radiance cubemap, so the scene's lighting and reflections are as before.
 - Colour grade (`WorldEnv._grade()`): a 32x32x32 lookup table per time of day in the existing tone-mapping pass. Vivid greens turn slightly toward olive and lose a little saturation; split toning (midday near neutral, morning cool shade with pale warm highlights, golden hour warm highlights over cooler shade); the deepest shadows open slightly. If you repaint turf or foliage textures, judge them on High or Ultra: they now read about 5-10% less saturated there than on Balanced.
 - Morning dew (`dew` uniform in terrain and grass shaders): a faint wet sheen on the mown turf toward the low sun.
+
+## Round 93 (Claude)
+
+Balanced and laptop mode (the lighter renderer) only; High and Ultra are unchanged. No new passes, textures or draws.
+
+- Turf colour (`shaders/terrain.gdshader`, the `green_dye` / `fair_dye` constants on the `OUTPUT_IS_SRGB` side, and `WorldEnv.TURF_DYE_LITE` for the rough): greens and mown fairways no longer lean blue, so they read olive to yellow-green in the sun instead of mint and teal; the rough is a little darker and less acid yellow-lime. If you judge turf or foliage textures, Balanced greens now sit closer to High and Ultra's graded greens.
+- Sky (`shaders/sky.gdshader`, `sun_angle_k`, set from `WorldEnv.BALANCED_SKY_ANGLE`): the sky you see deepens about 90 degrees from the sun and stays paler toward it; the lighting cubemap is untouched.
+- Golden hour (`WorldEnv._balanced_grade`): a little less saturation and a cooler fill in the shade.
+- Note for anyone tuning Balanced: this renderer applies the environment's contrast before tone mapping, so raising `adjustment_contrast` crushes the shade; it was left at 1.025.
