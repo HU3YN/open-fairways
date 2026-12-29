@@ -256,6 +256,7 @@ func _ready() -> void:
 	# head is (so it can be held still through impact).
 	for nm in ["root", "spine05", "spine04", "spine03", "spine02", "spine01", "neck01"]:
 		_spine_chain.append(bi[nm])
+	_make_roles()
 	_idle_rng.seed = 7151
 	_make_club()
 	set_club(club_index)
@@ -1210,13 +1211,70 @@ func _solve_trunk_only() -> void:
 
 
 func _spine_weight(i: int) -> float:
-	match sk.get_bone_name(i):
-		"spine05": return 0.15
-		"spine04": return 0.35
-		"spine03": return 0.6
-		"spine02": return 0.85
-		"spine01": return 1.0
-	return -1.0
+	return _spine_w[i]
+
+
+const SPINE_W := {"spine05": 0.15, "spine04": 0.35, "spine03": 0.6, "spine02": 0.85, "spine01": 1.0}
+
+## Round 99: what _solve() does with each bone, worked out once from the
+## bone names (it used to look each name up and compare it with every case,
+## for all 163 bones, every frame).
+enum Role { PASS, ROOT, SPINE, FINGER, TOE_R, TOE_L, NECK, HEAD,
+	UARM1_L, UARM2_L, LARM_L, WRIST_L, UARM1_R, UARM2_R, LARM_R, WRIST_R,
+	ULEG1_L, ULEG2_L, LLEG_L, ULEG1_R, ULEG2_R, LLEG_R, FOOT_L, FOOT_R }
+const ROLE_OF := {"neck01": Role.NECK, "head": Role.HEAD,
+	"upperarm01.L": Role.UARM1_L, "upperarm02.L": Role.UARM2_L, "lowerarm01.L": Role.LARM_L, "lowerarm02.L": Role.LARM_L, "wrist.L": Role.WRIST_L,
+	"upperarm01.R": Role.UARM1_R, "upperarm02.R": Role.UARM2_R, "lowerarm01.R": Role.LARM_R, "lowerarm02.R": Role.LARM_R, "wrist.R": Role.WRIST_R,
+	"upperleg01.L": Role.ULEG1_L, "upperleg02.L": Role.ULEG2_L, "lowerleg01.L": Role.LLEG_L, "lowerleg02.L": Role.LLEG_L,
+	"upperleg01.R": Role.ULEG1_R, "upperleg02.R": Role.ULEG2_R, "lowerleg01.R": Role.LLEG_R, "lowerleg02.R": Role.LLEG_R,
+	"foot.L": Role.FOOT_L, "foot.R": Role.FOOT_R}
+var _role := PackedInt32Array()
+var _spine_w := PackedFloat32Array()
+## The bone's local pose when it simply follows its parent (its rest pose,
+## or the curled finger); _fixed[i] is 1 while the skeleton already holds it,
+## so it is not written again every frame.
+var _fixed_local: Array[Transform3D] = []
+var _fixed := PackedByteArray()
+var _skip := PackedByteArray()
+
+
+func _make_roles() -> void:
+	var n := sk.get_bone_count()
+	_role.resize(n)
+	_spine_w.resize(n)
+	_fixed.resize(n)
+	_fixed.fill(0)
+	_fixed_local.resize(n)
+	for i in n:
+		var nm := sk.get_bone_name(i)
+		_spine_w[i] = float(SPINE_W.get(nm, -1.0))
+		_fixed_local[i] = rest_local[i]
+		var r: int = ROLE_OF.get(nm, Role.PASS)
+		if i == 0:
+			r = Role.ROOT
+		elif _spine_w[i] >= 0.0:
+			r = Role.SPINE
+		elif finger_curl.has(i):
+			r = Role.FINGER
+			_fixed_local[i] = Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), finger_curl[i]), rest_local[i].origin)
+		elif _toe_r.has(i):
+			r = Role.TOE_R
+		elif _toe_l.has(i):
+			r = Role.TOE_L
+		_role[i] = r
+	# Bones whose whole branch only follows along (the face, fingers, toe
+	# tips): once written, nothing in them ever changes, and nothing reads
+	# where they are, so _solve() skips them altogether.
+	var moves := PackedByteArray()
+	moves.resize(n)
+	moves.fill(0)
+	_skip.resize(n)
+	for i in range(n - 1, -1, -1):
+		if not (_role[i] == Role.PASS or _role[i] == Role.FINGER):
+			moves[i] = 1
+		if moves[i] == 1 and parent_of[i] >= 0:
+			moves[parent_of[i]] = 1
+		_skip[i] = 1 if moves[i] == 0 and parent_of[i] >= 0 else 0
 
 
 func _apply_pose() -> void:
@@ -1856,37 +1914,49 @@ func _solve() -> void:
 	var knee_r := Vector3.ZERO
 	var wk := _walk_on()
 	var ww := _wk_w if wk else 0.0
+	var q_pelvis := _r_pelvis.get_rotation_quaternion()
+	var q_chest := _r_chest.get_rotation_quaternion()
 	for i in n:
+		if _skip[i] == 1 and _fixed[i] == 1:
+			continue
 		var p := parent_of[i]
+		var role := _role[i]
+		# Round 99: a bone that just follows its parent (most of the face,
+		# the toes and fingers) keeps the same local pose every frame: only
+		# carry it along, and write it to the skeleton once.
+		if p >= 0 and (role == Role.PASS or role == Role.FINGER or (role == Role.TOE_L and not wk)):
+			G[i] = G[p] * _fixed_local[i]
+			if _fixed[i] == 0:
+				_fixed[i] = 1
+				sk.set_bone_pose_position(i, _fixed_local[i].origin)
+				sk.set_bone_pose_rotation(i, _fixed_local[i].basis.get_rotation_quaternion())
+			continue
+		_fixed[i] = 0
 		var carried: Transform3D = rest_local[i] if p < 0 else G[p] * rest_local[i]
-		var nm := sk.get_bone_name(i)
 		var out := carried
-		var w := _spine_weight(i)
-		if i == 0:
+		if role == Role.ROOT:
 			out = Transform3D(_r_pelvis * rest_global[0].basis, _pelvis_pos)
-		elif w >= 0.0:
-			var q := _r_pelvis.get_rotation_quaternion().slerp(_r_chest.get_rotation_quaternion(), w)
+		elif role == Role.SPINE:
+			var q := q_pelvis.slerp(q_chest, _spine_w[i])
 			out = Transform3D(Basis(q) * rest_global[i].basis, carried.origin)
-		elif finger_curl.has(i):
-			out = G[p] * Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), finger_curl[i]), rest_local[i].origin)
-		elif wk and (_toe_r.has(i) or _toe_l.has(i)):
+		elif wk and (role == Role.TOE_R or role == Role.TOE_L):
 			# Round 71: walking, both feet roll over flat toes.
-			var fy: float = _wk_fyaw[1 if _toe_r.has(i) else 0]
+			var fy: float = _wk_fyaw[1 if role == Role.TOE_R else 0]
 			out = Transform3D(Basis(Vector3.UP, fy) * rest_global[i].basis, carried.origin)
-		elif _toe_r.has(i):
+		elif role == Role.TOE_R:
 			# The toes stay flat on the ground while the heel is up, so the
 			# shoe bends at the ball of the foot.
 			out = Transform3D(Basis(Vector3.UP, _trail_yaw(_heel_k())) * rest_global[i].basis, carried.origin)
 		else:
-			match nm:
-				"neck01":
+			match role:
+				Role.NECK:
 					var face := _face_basis(_look)
 					var rel := (face * _r_chest.inverse()).get_rotation_quaternion()
 					var q := Quaternion.IDENTITY.slerp(rel, 0.55)
 					out = Transform3D(Basis(q) * carried.basis, carried.origin)
-				"head":
+				Role.HEAD:
 					out = Transform3D(_face_basis(_look) * rest_global[i].basis, carried.origin)
-				"upperarm01.L":
+				Role.UARM1_L:
 					debug_reach = carried.origin.distance_to(_wrist_l_target) - (len_upper_arm + len_forearm)
 					var hint_l := Vector3.DOWN * 0.6 + _r_chest * Vector3(0.5, 0.0, -0.4)
 					if _hips_w > 0.0:
@@ -1894,11 +1964,11 @@ func _solve() -> void:
 					lead_elbow = _ik(carried.origin, _wrist_l_target, len_upper_arm, len_forearm, hint_l)
 					lead_elbow = _clear_elbow("L", carried.origin, lead_elbow, _wrist_l_target, _hand_dir(_fore_l, _cdir, true))
 					out = _aim(carried, lead_elbow)
-				"upperarm02.L":
+				Role.UARM2_L:
 					out = _aim(carried, lead_elbow)
-				"lowerarm01.L", "lowerarm02.L":
+				Role.LARM_L:
 					out = _aim(carried, _wrist_l_target)
-				"wrist.L":
+				Role.WRIST_L:
 					_fore_l = G[p].basis.y.normalized()
 					var hd_l := _hand_dir(_fore_l, _cdir, true)
 					var ax_l := _fore_l.cross(hd_l)
@@ -1916,18 +1986,18 @@ func _solve() -> void:
 						_wrist_r_target = _wrist_r_target.lerp(_wk_wr, ww)
 					if _arm_w > 0.0:
 						_wrist_r_target = _wrist_r_target.lerp(_arm_wr, _arm_w)
-				"upperarm01.R":
+				Role.UARM1_R:
 					var hint_r := Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35)
 					if _hips_w > 0.0:
 						hint_r = hint_r.lerp(_r_chest * Vector3(-1.0, -0.1, -0.7), _hips_w)
 					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm, hint_r)
 					trail_elbow = _clear_elbow("R", carried.origin, trail_elbow, _wrist_r_target, _hand_dir(_fore_r, _cdir))
 					out = _aim(carried, trail_elbow)
-				"upperarm02.R":
+				Role.UARM2_R:
 					out = _aim(carried, trail_elbow)
-				"lowerarm01.R", "lowerarm02.R":
+				Role.LARM_R:
 					out = _aim(carried, _wrist_r_target)
-				"wrist.R":
+				Role.WRIST_R:
 					_fore_r = G[p].basis.y.normalized()
 					if ww > 0.0:
 						# Round 71: walking, this hand carries the club.
@@ -1942,28 +2012,28 @@ func _solve() -> void:
 						out = _aim_dir(carried, hg, HAND_TWIST_R)
 					else:
 						out = _aim_dir(carried, _hand_dir(_fore_r, _cdir), HAND_TWIST_R)
-				"upperleg01.L":
+				Role.ULEG1_L:
 					# The lead knee kicks in toward the ball in the backswing.
 					knee_l = _ik(carried.origin, _foot_l, len_thigh, len_shin, Vector3(0.25 - 0.75 * b_knee_in, 0.0, 1.0).lerp(Vector3(0.06, 0.0, 1.0), ww))
 					out = _aim(carried, knee_l)
-				"upperleg02.L":
+				Role.ULEG2_L:
 					out = _aim(carried, knee_l)
-				"lowerleg01.L", "lowerleg02.L":
+				Role.LLEG_L:
 					out = _aim(carried, _foot_l)
-				"upperleg01.R":
+				Role.ULEG1_R:
 					# In the finish the trail knee points at the lead knee.
 					knee_r = _ik(carried.origin, _foot_r, len_thigh, len_shin, Vector3(-0.25 + _heel_k() * 0.9, 0.0, 1.0).lerp(Vector3(-0.06, 0.0, 1.0), ww))
 					out = _aim(carried, knee_r)
-				"upperleg02.R":
+				Role.ULEG2_R:
 					out = _aim(carried, knee_r)
-				"lowerleg01.R", "lowerleg02.R":
+				Role.LLEG_R:
 					out = _aim(carried, _foot_r)
-				"foot.L":
+				Role.FOOT_L:
 					if wk:
 						out = Transform3D(_wk_foot_basis(0) * rest_global[i].basis, carried.origin)
 					else:
 						out = Transform3D(Basis(Vector3.UP, 0.32) * rest_global[i].basis, carried.origin)
-				"foot.R":
+				Role.FOOT_R:
 					# Heel up, toe down: the foot rolls forward onto the ball of the
 					# foot and the toe turns to point toward the target.
 					if wk:

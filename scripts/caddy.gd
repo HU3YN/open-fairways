@@ -100,9 +100,66 @@ func setup(p_world: HoleWorld, p_quality: int) -> void:
 				var nm := "finger%d-%d.%s" % [f, k, side]
 				if bi.has(nm):
 					_fingers[bi[nm]] = f
+	_make_roles()
 	bag = _make_bag()
 	add_child(bag)
 	visible = false
+
+
+## Round 99: what _solve() does with each bone, worked out once from the
+## bone names instead of comparing every bone's name every frame.
+enum Role { PASS, ROOT, FINGER, WORLD_REST, NECK, HEAD,
+	UARM1_L, UARM2_L, LARM_L, UARM1_R, UARM2_R, LARM_R, WRIST,
+	ULEG1_L, ULEG2_L, LLEG_L, ULEG1_R, ULEG2_R, LLEG_R, FOOT_L, FOOT_R }
+const ROLE_OF := {"neck01": Role.NECK, "head": Role.HEAD,
+	"upperarm01.L": Role.UARM1_L, "upperarm02.L": Role.UARM2_L, "lowerarm01.L": Role.LARM_L, "lowerarm02.L": Role.LARM_L,
+	"upperarm01.R": Role.UARM1_R, "upperarm02.R": Role.UARM2_R, "lowerarm01.R": Role.LARM_R, "lowerarm02.R": Role.LARM_R,
+	"wrist.L": Role.WRIST, "wrist.R": Role.WRIST,
+	"upperleg01.L": Role.ULEG1_L, "upperleg02.L": Role.ULEG2_L, "lowerleg01.L": Role.LLEG_L, "lowerleg02.L": Role.LLEG_L,
+	"upperleg01.R": Role.ULEG1_R, "upperleg02.R": Role.ULEG2_R, "lowerleg01.R": Role.LLEG_R, "lowerleg02.R": Role.LLEG_R,
+	"foot.L": Role.FOOT_L, "foot.R": Role.FOOT_R}
+var _role := PackedInt32Array()
+var _left := PackedByteArray()      # 1 for a bone of the left hand
+## 1 while the skeleton already holds the bone's rest pose (bones that just
+## follow their parent), so it is not written again every frame.
+var _fixed := PackedByteArray()
+var _skip := PackedByteArray()
+## The finger curl last written to each finger bone (NAN: none yet).
+var _curl_set := PackedFloat32Array()
+
+
+func _make_roles() -> void:
+	var n := sk.get_bone_count()
+	_role.resize(n)
+	_left.resize(n)
+	_fixed.resize(n)
+	_fixed.fill(0)
+	_curl_set.resize(n)
+	_curl_set.fill(NAN)
+	for i in n:
+		var nm := sk.get_bone_name(i)
+		var r: int = ROLE_OF.get(nm, Role.PASS)
+		if i == 0:
+			r = Role.ROOT
+		elif _fingers.has(i):
+			r = Role.FINGER
+		elif r == Role.PASS and (nm.begins_with("spine") or nm.begins_with("clavicle") or nm.begins_with("shoulder") or nm.begins_with("pelvis")):
+			r = Role.WORLD_REST
+		_role[i] = r
+		_left[i] = 1 if nm.ends_with(".L") else 0
+	# Bones whose whole branch keeps its rest pose (the face, the toes):
+	# once written nothing in them changes and nothing reads where they
+	# are, so _solve() skips them altogether.
+	var moves := PackedByteArray()
+	moves.resize(n)
+	moves.fill(0)
+	_skip.resize(n)
+	for i in range(n - 1, -1, -1):
+		if _role[i] != Role.PASS:
+			moves[i] = 1
+		if moves[i] == 1 and parent_of[i] >= 0:
+			moves[parent_of[i]] = 1
+		_skip[i] = 1 if moves[i] == 0 and parent_of[i] >= 0 else 0
 
 
 ## Walk to (or appear at) a spot a few metres behind the golfer, on the side
@@ -562,66 +619,84 @@ func _solve(pelvis: Vector3, foot_l: Vector3, foot_r: Vector3, el_l: Vector3, wr
 	el_r /= sc
 	wr_r /= sc
 	for i in n:
+		if _skip[i] == 1 and _fixed[i] == 1:
+			continue
 		var p := parent_of[i]
-		var carried: Transform3D = rest_local[i] if p < 0 else G[p] * rest_local[i]
-		var nm := sk.get_bone_name(i)
-		var out := carried
-		if i == 0:
-			out = Transform3D(rest_global[0].basis, pelvis)
-		elif _fingers.has(i):
+		var role := _role[i]
+		# Round 99: a bone that just follows its parent (face, toes) keeps
+		# its rest pose: only carry it along, and write it to the skeleton once.
+		if role == Role.PASS and p >= 0:
+			G[i] = G[p] * rest_local[i]
+			if _fixed[i] == 0:
+				_fixed[i] = 1
+				sk.set_bone_pose_position(i, rest_local[i].origin)
+				sk.set_bone_pose_rotation(i, rest_local[i].basis.get_rotation_quaternion())
+			continue
+		_fixed[i] = 0
+		if role == Role.FINGER:
+			# Fingers too are only written when their curl changes.
 			var f: int = _fingers[i]
-			var curl := (fist_l if nm.ends_with(".L") else fist_r)
+			var curl := (fist_l if _left[i] == 1 else fist_r)
 			var a := (0.25 + 1.15 * curl) * (0.45 if f == 1 else 1.0)
-			out = G[p] * Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), -a), rest_local[i].origin)
+			var lf := Transform3D(rest_local[i].basis * Basis(Vector3(1, 0, 0), -a), rest_local[i].origin)
+			G[i] = G[p] * lf
+			if _curl_set[i] != a:
+				_curl_set[i] = a
+				sk.set_bone_pose_position(i, lf.origin)
+				sk.set_bone_pose_rotation(i, lf.basis.get_rotation_quaternion())
+			continue
+		var carried: Transform3D = rest_local[i] if p < 0 else G[p] * rest_local[i]
+		var out := carried
+		if role == Role.ROOT:
+			out = Transform3D(rest_global[0].basis, pelvis)
 		else:
-			match nm:
-				"neck01":
+			match role:
+				Role.NECK:
 					var face := _face_basis(look)
 					var q := Quaternion.IDENTITY.slerp(face.get_rotation_quaternion(), 0.4)
 					out = Transform3D(Basis(q) * carried.basis, carried.origin)
-				"head":
+				Role.HEAD:
 					out = Transform3D(_face_basis(look) * rest_global[i].basis, carried.origin)
-				"upperarm01.L":
+				Role.UARM1_L:
 					elbow_l = _ik(carried.origin, wr_l, len_upper_arm, len_forearm, el_l - carried.origin)
 					out = _aim(carried, elbow_l)
-				"upperarm02.L":
+				Role.UARM2_L:
 					out = _aim(carried, elbow_l)
-				"lowerarm01.L", "lowerarm02.L":
+				Role.LARM_L:
 					out = _aim(carried, wr_l)
-				"upperarm01.R":
+				Role.UARM1_R:
 					elbow_r = _ik(carried.origin, wr_r, len_upper_arm, len_forearm, el_r - carried.origin)
 					out = _aim(carried, elbow_r)
-				"upperarm02.R":
+				Role.UARM2_R:
 					out = _aim(carried, elbow_r)
-				"lowerarm01.R", "lowerarm02.R":
+				Role.LARM_R:
 					out = _aim(carried, wr_r)
-				"wrist.L", "wrist.R":
+				Role.WRIST:
 					# Hands hang on from the forearm, palms in.
 					var fore := carried.origin - G[p].origin
 					out = _aim_dir(carried, fore, 0.0)
-				"upperleg01.L":
+				Role.ULEG1_L:
 					knee_l = _ik(carried.origin, foot_l, len_thigh, len_shin, Vector3(0.05, 0.0, 1.0))
 					out = _aim(carried, knee_l)
-				"upperleg02.L":
+				Role.ULEG2_L:
 					out = _aim(carried, knee_l)
-				"lowerleg01.L", "lowerleg02.L":
+				Role.LLEG_L:
 					out = _aim(carried, foot_l)
-				"upperleg01.R":
+				Role.ULEG1_R:
 					knee_r = _ik(carried.origin, foot_r, len_thigh, len_shin, Vector3(-0.05, 0.0, 1.0))
 					out = _aim(carried, knee_r)
-				"upperleg02.R":
+				Role.ULEG2_R:
 					out = _aim(carried, knee_r)
-				"lowerleg01.R", "lowerleg02.R":
+				Role.LLEG_R:
 					out = _aim(carried, foot_r)
-				"foot.L":
+				Role.FOOT_L:
 					out = Transform3D(Basis(Vector3.UP, 0.18) * rest_global[i].basis, carried.origin)
-				"foot.R":
+				Role.FOOT_R:
 					out = Transform3D(Basis(Vector3.UP, -0.18) * rest_global[i].basis, carried.origin)
-				_:
-					# Everything else (spine, face, toes) keeps its rest
+				Role.WORLD_REST:
+					# The spine, collarbones and hips keep their rest
 					# orientation relative to the world, carried by its parent.
-					if nm.begins_with("spine") or nm.begins_with("clavicle") or nm.begins_with("shoulder") or nm.begins_with("pelvis"):
-						out = Transform3D(rest_global[i].basis, carried.origin)
+					out = Transform3D(rest_global[i].basis, carried.origin)
 		G[i] = out
 		var local := out if p < 0 else G[p].affine_inverse() * out
 		sk.set_bone_pose_position(i, local.origin)
