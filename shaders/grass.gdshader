@@ -159,8 +159,8 @@ void fragment() {
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.11;
 	if (dew > 0.0) {
-		ROUGHNESS = mix(0.92, 0.58, dew * 0.6);
-		SPECULAR = mix(0.11, 0.3, dew * 0.7);
+		ROUGHNESS = mix(0.92, 0.72, dew * 0.6);
+		SPECULAR = mix(0.11, 0.2, dew * 0.7);
 	}
 	// Thin blades glow when the sun is behind them, most when looking
 	// toward it (round 80: light scatters forward through a blade).

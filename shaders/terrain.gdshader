@@ -699,9 +699,9 @@ void fragment() {
 		// tees and fairways, patchy where the dew has burned off); the
 		// long rough and sand barely.
 		float mown = max(max(gm, tm), fm * (1.0 - rough_amt)) * (1.0 - bm);
-		float wet = dew * mix(0.25, 1.0, mown) * smoothstep(0.2, 0.6, n_mid + 0.25 * (n_fine - 0.5)) * (1.0 - bm);
-		ROUGHNESS = mix(ROUGHNESS, 0.5 + 0.12 * n_fine, wet * 0.85);
-		SPECULAR = mix(SPECULAR, 0.34, wet);
+		float wet = dew * mix(0.25, 1.0, mown) * mix(0.55, 1.0, smoothstep(0.25, 0.7, n_mid)) * (1.0 - bm);
+		ROUGHNESS = mix(ROUGHNESS, 0.7 + 0.06 * n_fine, wet * 0.75);
+		SPECULAR = mix(SPECULAR, 0.19, wet);
 	}
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)
