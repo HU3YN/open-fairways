@@ -15,7 +15,7 @@ The ready-to-play builds are in the [`builds/`](builds) folder:
 
 - **Windows:** [`builds/OpenFairways-windows.zip`](builds/OpenFairways-windows.zip)
 - **Linux:** [`builds/OpenFairways-linux.zip`](builds/OpenFairways-linux.zip)
-- **macOS:** [`builds/OpenFairways-macOS.zip`](builds/OpenFairways-macOS.zip) (Apple chip and Intel Macs)
+- **macOS:** `OpenFairways-macOS.zip` (Apple chip and Intel Macs). At about 104 MB it is over GitHub's 100 MB file limit, so it is not in `builds/`; it is shared beside the other zips.
 
 On GitHub, open the zip and press the download button (the arrow at the top
 right of the file view). More pictures are in [`screenshots/`](screenshots).
