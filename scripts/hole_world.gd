@@ -128,6 +128,7 @@ func _build_ground() -> void:
 	for f in layout.fair:
 		fair_arr.append(Vector4(f.x, f.y, f.z, 0.0))
 	terrain_mat.set_shader_parameter("fair", fair_arr)
+	terrain_mat.set_shader_parameter("mow_gain", 0.6 if theme.get("mow", "stripes") == "checker" else 1.0)
 	terrain_mat.set_shader_parameter("fair_n", fair_arr.size())
 	terrain_mat.set_shader_parameter("green_e", layout.green_e)
 	terrain_mat.set_shader_parameter("green_cs", _cos_sin(layout.green_a))
@@ -1176,16 +1177,16 @@ func _sea_stack_mesh(rng: RandomNumberGenerator, radius: float, height: float, r
 			ring.append(Vector3(cos(a) * rr + lean.x * t * t, height * t + rng.randf_range(-0.6, 0.6) * (1.0 if k > 0 and k < rings else 0.0), sin(a) * rr + lean.y * t * t))
 		pts.append(ring)
 	var wet := rock.darkened(0.55)
-	var stone := rock.lightened(0.08)
+	var stone := rock * 0.84
 	var pale := rock.lerp(Color(0.86, 0.84, 0.78), 0.5)
 	var grass := Color(0.36, 0.42, 0.2)
 	for k in rings:
 		var t := (float(k) + 0.5) / rings
 		var c := stone * rng.randf_range(0.82, 1.08)
-		if t < 0.15:
-			c = wet
+		if t < 0.3:
+			c = wet.lerp(stone, smoothstep(0.18, 0.3, t))
 		elif t > 0.78:
-			c = stone.lerp(pale, 0.6)
+			c = stone.lerp(pale, 0.45)
 		c.a = 1.0
 		for i in sides:
 			var a: Vector3 = pts[k][i]
