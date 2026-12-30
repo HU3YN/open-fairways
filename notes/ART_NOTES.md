@@ -320,3 +320,17 @@ Requests, if you want to take it further:
 - An **umbrella** for the caddie and some spectators (closed and open; open about 1.5 m across, handle along -Y, origin at the grip), so people can shelter in light rain.
 - **Rain jackets** as a colour/material variant of the spectators' and golfers' tops (a slightly shiny nylon look).
 - A small **puddle / standing-water** decal texture (albedo with alpha plus a roughness map, tiling 2 to 3 m) for low spots on paths and in bunkers.
+
+## Round 102 (Claude)
+
+Realism pass with Balanced first, all in code and shaders; no asset was edited. No new passes or textures; the tee peg is one tiny mesh seen only off a tee, and each sailboat's sails are a second surface (about five more draws on seaside holes).
+
+- Off the tee the ball now sits on a **tee peg** (`ShotVisuals.peg`, a tapered white cylinder): a driver's ball about an inch up, fairway woods lower, irons and wedges barely off the grass. An iron's peg stays in the ground after the shot. A resting ball also sits **down into the grass** by lie (about a third hidden in the rough, less when it sits up, deeper when plugged). Only the drawn ball moves; the flight is unchanged.
+- **Mountains** on Ironwood Ridge (`HoleWorld._build_peaks`, new `shaders/peaks.gdshader`): long ridged massifs with several summits, snow only on the high gentle faces, smooth shading, and the haze of the air added in the shader instead of the distance fog (which had bleached the old faceted cones into flat white tents).
+- **Sea stacks** on the links (`HoleWorld._sea_stack_mesh`): rough, leaning, tapering rock columns with a grassy cap and a wet dark base, instead of squat dark mesa columns that read as huts on the horizon.
+- **Sails** use a sailcloth material with backlight, so a sail seen from its shaded side glows grey-white instead of going dark.
+- **Fairway stripes** are 6 m wide (were 9 m), and the crosscut course's checker is softer (`mow_gain` in `shaders/terrain.gdshader`).
+
+Requests, if you want to take it further:
+- A **tee peg** model (about 54 mm long, cupped head about 12 mm across, origin at the top of the head, shank along -Y), a couple of colours, to replace the code cylinder.
+- A **sea stack** mesh or two (20 to 40 m tall, rough layered rock, origin at the waterline) with a rock texture; the code ones are faceted vertex colours.

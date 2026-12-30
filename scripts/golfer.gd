@@ -260,6 +260,9 @@ func _ready() -> void:
 	var seen := SeenCheck.new()
 	seen.golfer = self
 	seen.process_priority = 101
+	# Round 104: also while the game is paused, where photo mode can turn
+	# the camera round to him.
+	seen.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(seen)
 	_idle_rng.seed = 7151
 	_make_club()
@@ -286,6 +289,15 @@ func fade_in(sec: float, delay: float = 0.0) -> void:
 	set_fade(0.0)
 	_fade_delay = delay
 	_fade_rate = 1.0 / maxf(sec, 0.05)
+
+
+## Round 103: a fade-in still under way finishes within `sec` (the camera
+## move into the stance was hurried); nothing happens if he is solid.
+func hurry_fade(sec: float) -> void:
+	if _fade_rate <= 0.0 or fade >= 1.0:
+		return
+	_fade_delay = 0.0
+	_fade_rate = maxf(_fade_rate, (1.0 - fade) / maxf(sec, 0.05))
 
 
 func set_fade(f: float) -> void:

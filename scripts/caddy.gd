@@ -104,6 +104,9 @@ func setup(p_world: HoleWorld, p_quality: int) -> void:
 	var seen := SeenCheck.new()
 	seen.caddy = self
 	seen.process_priority = 101
+	# Round 104: also while the game is paused, where photo mode can turn
+	# the camera round to him.
+	seen.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(seen)
 	bag = _make_bag()
 	add_child(bag)

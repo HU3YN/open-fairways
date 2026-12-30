@@ -128,6 +128,7 @@ func _build_ground() -> void:
 	for f in layout.fair:
 		fair_arr.append(Vector4(f.x, f.y, f.z, 0.0))
 	terrain_mat.set_shader_parameter("fair", fair_arr)
+	terrain_mat.set_shader_parameter("mow_gain", 0.6 if theme.get("mow", "stripes") == "checker" else 1.0)
 	terrain_mat.set_shader_parameter("fair_n", fair_arr.size())
 	terrain_mat.set_shader_parameter("green_e", layout.green_e)
 	terrain_mat.set_shader_parameter("green_cs", _cos_sin(layout.green_a))
@@ -1016,10 +1017,14 @@ func _build_scenery() -> void:
 			if sd < 25.0 or sd > 200.0:
 				continue
 			var mi := MeshInstance3D.new()
-			# Sea stacks: tall, dark, wave-washed rock columns.
-			mi.mesh = _mesa_mesh(rng, rng.randf_range(6.0, 14.0), rng.randf_range(16.0, 34.0), rock.darkened(0.45))
+			# Sea stacks: tall, wave-washed rock columns. Round 102: their own
+			# rough, leaning, tapering shape with a grassy top (the smooth
+			# dark mesa columns read as huts or barrels on the horizon).
+			mi.mesh = _sea_stack_mesh(rng, rng.randf_range(5.0, 9.5), rng.randf_range(20.0, 36.0), rock)
 			mi.position = Vector3(p.x, -6.0, p.y)
-			mi.material_override = _vertex_color_mat()
+			var sm := _vertex_color_mat()
+			sm.vertex_color_is_srgb = true
+			mi.material_override = sm
 			add_child(mi)
 			placed += 1
 	if theme.get("peaks", false):
@@ -1027,69 +1032,197 @@ func _build_scenery() -> void:
 
 
 ## Snow-capped mountains far beyond the course (themes with "peaks": true).
-## Each peak is a jagged cone: grey-blue rock low down, snow on the top part.
-## The fog turns them hazy blue with distance.
+## Round 102: each one is a massif, not a lone cone: a long ridge with
+## several summits carved by ridged noise into spurs and gullies, smooth
+## shading, snow lying on the high, gentler faces while the steep ribs stay
+## dark rock, and the haze of the air between added in its own shader
+## instead of the distance fog, which bleached them flat white (from the
+## course the old faceted white cones read as giant tents). Still one
+## mesh, one draw.
 func _build_peaks(rng: RandomNumberGenerator, center: Vector2) -> void:
 	var rock: Color = theme["rock"]
+	var haze: Color = theme.get("fog", Color(0.72, 0.81, 0.9))
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var count := 9
+	var count := 7
 	var base_a := rng.randf() * TAU
 	for i in count:
 		# Spread around a wide arc so the range shows behind most holes.
-		var ang := base_a + TAU * float(i) / count + rng.randf_range(-0.25, 0.25)
-		var dist := rng.randf_range(2900.0, 3600.0)
+		var ang := base_a + TAU * float(i) / count + rng.randf_range(-0.2, 0.2)
+		var dist := rng.randf_range(3300.0, 4200.0)
 		var p := center + Vector2(cos(ang), sin(ang)) * dist
-		var height := rng.randf_range(380.0, 720.0)
-		var radius := height * rng.randf_range(1.3, 1.9)
-		_peak(st, rng, Vector3(p.x, layout.outer_height(p) - 40.0, p.y), radius, height, rock)
+		var height := rng.randf_range(420.0, 760.0)
+		_massif(st, rng, p, Vector2(cos(ang), sin(ang)), height, rock, haze)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = _vertex_color_mat()
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/peaks.gdshader")
+	mat.set_shader_parameter("haze", haze)
+	mat.set_shader_parameter("haze_k", 0.5 if (quality >= 2 and not Perf.laptop) else 0.58)
+	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Same haze colour as the morning or evening light's fog.
+	mi.tree_entered.connect(_match_peak_haze.bind(mi, mat), CONNECT_DEFERRED)
 	add_child(mi)
 
 
-func _peak(st: SurfaceTool, rng: RandomNumberGenerator, base: Vector3, radius: float, height: float, rock: Color) -> void:
-	var sides := 18
-	var rings := 5
-	var ph := rng.randf() * 10.0
-	var top_off := Vector2(rng.randf_range(-0.15, 0.15), rng.randf_range(-0.15, 0.15)) * radius
+func _match_peak_haze(mi: MeshInstance3D, mat: ShaderMaterial) -> void:
+	if mi.is_inside_tree() and mi.get_world_3d().environment:
+		mat.set_shader_parameter("haze", mi.get_world_3d().environment.fog_light_color)
+
+
+## One mountain massif centred at p, its long side facing the course (out
+## is the direction away from the course).
+func _massif(st: SurfaceTool, rng: RandomNumberGenerator, p: Vector2, out: Vector2, height: float, rock: Color, haze: Color) -> void:
+	var along := Vector2(-out.y, out.x)
+	var half_l := height * rng.randf_range(1.4, 2.1)
+	var half_d := height * rng.randf_range(1.1, 1.4)
+	var noise := FastNoiseLite.new()
+	noise.seed = rng.randi()
+	noise.noise_type = FastNoiseLite.TYPE_PERLIN
+	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	noise.fractal_octaves = 4
+	noise.frequency = 1.0 / (height * 0.5)
+	var base_y := layout.outer_height(p) - 40.0
+	var nu: int = [40, 52, 64][clampi(quality, 0, 2)]
+	var nv: int = [18, 22, 28][clampi(quality, 0, 2)]
+	# The main summit sits off-centre; lower tops along the ridge.
+	var crest_u := rng.randf_range(-0.35, 0.35)
+	var hs := PackedFloat32Array()
+	hs.resize((nu + 1) * (nv + 1))
+	var pos: Array[Vector3] = []
+	for iv in nv + 1:
+		var v := -1.0 + 2.0 * iv / nv
+		for iu in nu + 1:
+			var u := -1.0 + 2.0 * iu / nu
+			var q := p + along * (u * half_l) + out * (v * half_d)
+			var eu := pow(maxf(1.0 - u * u, 0.0), 0.85)
+			var ev := pow(maxf(1.0 - v * v, 0.0), 1.15)
+			var peak := exp(-pow((u - crest_u) / 0.4, 2.0))
+			var n := noise.get_noise_2d(q.x, q.y) * 0.5 + 0.5
+			var h := height * eu * ev * (0.25 + 0.45 * peak + 0.6 * n * n)
+			hs[iv * (nu + 1) + iu] = h
+			pos.append(Vector3(q.x, base_y + h, q.y))
+	var du := 2.0 * half_l / nu
+	var dv := 2.0 * half_d / nv
+	var snow := Color(0.86, 0.89, 0.94)
+	var rock_c := rock.lerp(Color(0.26, 0.29, 0.35), 0.55)
+	var nrm: Array[Vector3] = []
+	var col: Array[Color] = []
+	for iv in nv + 1:
+		for iu in nu + 1:
+			var k := iv * (nu + 1) + iu
+			var hl := hs[iv * (nu + 1) + maxi(iu - 1, 0)]
+			var hr := hs[iv * (nu + 1) + mini(iu + 1, nu)]
+			var hd := hs[maxi(iv - 1, 0) * (nu + 1) + iu]
+			var hu := hs[mini(iv + 1, nv) * (nu + 1) + iu]
+			var gu := (hr - hl) / (du * float(mini(iu + 1, nu) - maxi(iu - 1, 0)))
+			var gv := (hu - hd) / (dv * float(mini(iv + 1, nv) - maxi(iv - 1, 0)))
+			var g3 := Vector3(along.x, 0, along.y) * gu + Vector3(out.x, 0, out.y) * gv
+			var n := (Vector3.UP - g3).normalized()
+			nrm.append(n)
+			var hn := hs[k] / height
+			# Snow above a wavering line, only where the face is gentle
+			# enough to hold it: the steep ribs and cliffs stay rock.
+			var line := 0.66 + 0.09 * sin(pos[k].x * 0.004 + pos[k].z * 0.0053)
+			var snow_k := smoothstep(line - 0.05, line + 0.07, hn) * smoothstep(0.5, 0.78, n.y)
+			var c := (rock_c * (0.62 + 0.4 * hn)).lerp(snow, snow_k)
+			# Linear colour for shaders/peaks.gdshader, which adds the haze.
+			c = c.srgb_to_linear()
+			c.a = 1.0
+			col.append(c)
+	for iv in nv:
+		for iu in nu:
+			var a := iv * (nu + 1) + iu
+			var b := a + 1
+			var c2 := a + (nu + 1)
+			var d := c2 + 1
+			for tri in [[a, c2, b], [b, c2, d]]:
+				var t0: int = tri[0]
+				var t1: int = tri[1]
+				var t2: int = tri[2]
+				# Godot's front faces wind clockwise seen from outside.
+				if (pos[t1] - pos[t0]).cross(pos[t2] - pos[t0]).y > 0.0:
+					var tmp := t1
+					t1 = t2
+					t2 = tmp
+				for vi in [t0, t1, t2]:
+					st.set_color(col[vi])
+					st.set_normal(nrm[vi])
+					st.add_vertex(pos[vi])
+
+
+## Round 102: a sea stack: a rough column of rock that tapers and leans,
+## its sides broken into ledges and buttresses (flat-shaded facets read as
+## rock from the tee), dark and wet at the waterline, weathered pale near
+## the top where the seabirds sit, and a cap of sea grass.
+func _sea_stack_mesh(rng: RandomNumberGenerator, radius: float, height: float, rock: Color) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sides := 11
+	var rings := 9
+	var lean := Vector2(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.12, 0.12)) * height
+	var bias := PackedFloat32Array()
+	for i in sides:
+		bias.append(rng.randf_range(0.72, 1.18))
 	var pts: Array = []
 	for k in rings + 1:
 		var t := float(k) / rings
-		var ring: Array = []
+		var ledge := rng.randf_range(0.86, 1.1)
+		var r := radius * (1.0 - 0.32 * t) * ledge
+		var ring: Array[Vector3] = []
 		for i in sides:
-			var a := TAU * i / sides
-			var jag := 1.0 + 0.28 * sin(a * 3.0 + ph + k) * cos(a * 5.0 - ph) + rng.randf_range(-0.12, 0.12)
-			var r := radius * (1.0 - t) * jag
-			var y := height * pow(t, 0.85) + rng.randf_range(-0.04, 0.04) * height * (1.0 - t)
-			ring.append(base + Vector3(cos(a) * r + top_off.x * t, y, sin(a) * r + top_off.y * t))
+			var a := TAU * (i + rng.randf_range(-0.2, 0.2)) / sides
+			var rr := r * bias[i] * rng.randf_range(0.9, 1.08)
+			ring.append(Vector3(cos(a) * rr + lean.x * t * t, height * t + rng.randf_range(-0.6, 0.6) * (1.0 if k > 0 and k < rings else 0.0), sin(a) * rr + lean.y * t * t))
 		pts.append(ring)
-	var snow := Color(0.93, 0.95, 0.98)
-	var rock_c := rock.lerp(Color(0.40, 0.46, 0.55), 0.35)
+	var wet := rock.darkened(0.55)
+	var stone := rock * 0.84
+	var pale := rock.lerp(Color(0.86, 0.84, 0.78), 0.5)
+	var grass := Color(0.36, 0.42, 0.2)
 	for k in rings:
+		var t := (float(k) + 0.5) / rings
+		var c := stone * rng.randf_range(0.82, 1.08)
+		if t < 0.3:
+			c = wet.lerp(stone, smoothstep(0.18, 0.3, t))
+		elif t > 0.78:
+			c = stone.lerp(pale, 0.45)
+		c.a = 1.0
 		for i in sides:
 			var a: Vector3 = pts[k][i]
 			var b: Vector3 = pts[k][(i + 1) % sides]
 			var c2: Vector3 = pts[k + 1][i]
 			var d: Vector3 = pts[k + 1][(i + 1) % sides]
-			var n := (b - a).cross(c2 - a).normalized()
-			if n.dot(Vector3(a.x - base.x, 0, a.z - base.z)) < 0.0:
-				n = -n
-			for v: Vector3 in [a, c2, b, b, c2, d]:
-				var h := (v.y - base.y) / height
-				# Snow line wobbles around the faces; steep shaded sides stay rock.
-				var line := 0.55 + 0.1 * sin(v.x * 0.01 + v.z * 0.013 + ph)
-				var col := rock_c * (0.8 + 0.25 * h)
-				if h > line:
-					col = snow
-				elif h > line - 0.08:
-					col = rock_c.lerp(snow, 0.5)
-				col.a = 1.0
-				st.set_color(col)
-				st.set_normal(n)
-				st.add_vertex(v)
+			for tri in [[a, c2, b], [b, c2, d]]:
+				var n: Vector3 = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized()
+				var mid: Vector3 = (tri[0] + tri[1] + tri[2]) / 3.0
+				var cen := Vector3(lean.x * t * t, mid.y, lean.y * t * t)
+				var verts: Array = tri
+				# Front faces wind clockwise seen from outside.
+				if n.dot(mid - cen) > 0.0:
+					verts = [tri[0], tri[2], tri[1]]
+					n = -n
+				for v: Vector3 in verts:
+					st.set_color(c * rng.randf_range(0.94, 1.04))
+					st.set_normal(-n)
+					st.add_vertex(v)
+	# A low grassy dome on top.
+	var top: Array = pts[rings]
+	var apex := Vector3(lean.x, height + radius * 0.25, lean.y)
+	for i in sides:
+		var a: Vector3 = top[i]
+		var b: Vector3 = top[(i + 1) % sides]
+		var n := (b - a).cross(apex - a).normalized()
+		var verts := [a, b, apex]
+		if n.y > 0.0:
+			verts = [a, apex, b]
+		else:
+			n = -n
+		for v: Vector3 in verts:
+			st.set_color(grass * rng.randf_range(0.9, 1.1))
+			st.set_normal(n)
+			st.add_vertex(v)
+	return st.commit()
 
 
 func _vertex_color_mat() -> StandardMaterial3D:

@@ -23,6 +23,17 @@ const MAX_STROKES := 10
 const FILL_TIME := 1.65     # seconds for the power marker to climb the whole bar (round 8: slower)
 const NEEDLE_SPEED := 0.95  # how fast the marker comes back down (bars per second; round 8: slower)
 const MISS_AT := -0.2       # marker position where a missed tap becomes a mishit
+## Round 103: the falling marker never reaches the line sooner than this
+## after the power click. On a short chip or putt (a low power) it used to
+## get there in a tenth of a second, faster than anyone can react and
+## inside the click debounce, so a well-timed tap could be thrown away and
+## the shot became a mishit. Now it hangs at the top for the difference
+## (the moment at the top of the backswing), then falls at the same speed
+## as before, so the sweet spot lasts exactly as long as it did.
+const RETURN_MIN_T := 0.32
+var _return_hold := 0.0      # seconds the marker still hangs before falling
+var return_rate := 0.0       # bars per second the marker falls this swing
+var timing_ms := 0.0         # round 103: the tap's distance from the line, ms (+ early)
 
 var course_i := 0
 var holes: Array[int] = []
@@ -823,6 +834,13 @@ func _process(dt: float) -> void:
 		S.DRIVE:
 			_drive_update(dt)
 		S.RESULT:
+			# Round 103: a tap moves on: no waiting for the result to sit,
+			# and a big-shot replay that hasn't begun yet is left out.
+			if state_t > RESULT_SKIP_AFTER and not _dipping and result_wait > 0.0 and _take_press() >= 0:
+				_hl_pending = ""
+				result_skipped += 1
+				var cut := not roam and _next_shot_needs_cut() and not (rides and cart != null and _ride_wanted())
+				result_wait = minf(result_wait, DIP_OUT if cut else 0.0)
 			if _hl_pending != "" and state_t >= HL_AFTER and not _dipping:
 				_start_highlight()
 				return
@@ -866,7 +884,47 @@ func _process(dt: float) -> void:
 	_update_wind_widget()
 	# Round 85: no contact shadow once the ball is in the water or the cup.
 	var ball_down := state == S.FLIGHT and (ball.state == BallPhysics.State.WATER or ball.state == BallPhysics.State.HOLED)
+	_update_tee_peg()
 	vis.set_ball(_rp_pos if state == S.REPLAY else (ball_pos if state != S.FLIGHT else ball.pos), not ball_down)
+
+
+## Round 103: a tap after this long skips the rest of the shot's result.
+const RESULT_SKIP_AFTER := 0.3
+var result_skipped := 0      # for the flow test
+
+
+## Round 102: off the tee the ball is teed up: a driver about an inch off
+## the turf, a fairway wood a little lower, an iron or wedge barely above
+## the grass. The peg of an iron stays in the ground after the shot, a
+## wood's flies away; both go when the result comes up.
+const TEE_LIFT := {"wood": 0.022, "iron": 0.006, "wedge": 0.004}
+
+
+## Round 102: and a ball at rest sits down into longer grass: about a
+## third of it hidden in the rough (less when it sits up, more for a flier),
+## a little into the first cut and the sand, deeper when plugged.
+const LIE_DROP := {
+	HoleLayout.Surf.ROUGH: 0.011, HoleLayout.Surf.FIRST_CUT: 0.005, HoleLayout.Surf.FRINGE: 0.002,
+	HoleLayout.Surf.SAND: 0.005, HoleLayout.Surf.WASTE: 0.003, HoleLayout.Surf.FAIRWAY: 0.001,
+}
+const LIE_MOD_DROP := {"sitting": 0.003, "flier": 0.008, "buried": 0.015, "divot": 0.007}
+
+
+func _update_tee_peg() -> void:
+	var lift := 0.0
+	var keep := false
+	var kind: String = Clubs.BAG[club]["kind"]
+	var addressing := state in [S.AIM, S.BACKSWING, S.RETURN, S.SWING]
+	if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER and addressing:
+		lift = TEE_LIFT.get(kind, 0.0)
+		if club != Clubs.DRIVER and kind == "wood":
+			lift = 0.012
+	elif state == S.FLIGHT and lie == HoleLayout.Surf.TEE and kind != "wood":
+		keep = true
+	elif addressing:
+		lift = -float(LIE_MOD_DROP.get(lie_mod, LIE_DROP.get(lie, 0.0)))
+	if lift != vis.tee_lift or (not keep and vis.peg.visible and lift == 0.0):
+		vis.set_tee(lift, keep)
 
 
 ## Round 8: marshals raise QUIET signs while the player sets up.
@@ -918,10 +976,21 @@ func _update_hint() -> void:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view, ball view")
 
 
+## Round 103: the aim's turning speed starts at AIM_FINE of full and
+## reaches full after AIM_RAMP_T seconds of holding.
+const AIM_FINE := 0.35
+const AIM_RAMP_T := 0.5
+var _aim_hold := 0.0
+
+
 func _aim_update(dt: float) -> void:
 	var turn := Input.get_axis("aim_left", "aim_right")
 	if absf(turn) > 0.05:
 		var rate := 0.22 if club == Clubs.PUTTER else 0.45
+		# Round 103: a tap nudges the aim a fraction of a degree; holding
+		# the key (or the stick) comes up to the full turning speed.
+		_aim_hold += dt
+		rate *= lerpf(AIM_FINE, 1.0, smoothstep(0.0, AIM_RAMP_T, _aim_hold))
 		aim_dir = aim_dir.rotated(turn * rate * dt)
 		preview_dirty = true
 		pin_power = -1.0
@@ -931,6 +1000,8 @@ func _aim_update(dt: float) -> void:
 			_update_club_hud()
 		golfer.stop_routine()   # round 90: the first input ends his routine
 		_place_golfer()
+	else:
+		_aim_hold = 0.0
 	if Input.is_action_just_pressed("club_prev"):
 		_change_club(-1)
 	if Input.is_action_just_pressed("club_next"):
@@ -1257,6 +1328,8 @@ func _backswing_update(dt: float) -> void:
 		_rumble(0.12, 0.0, 0.04)
 		needle = power
 		hud.meter.needle = needle
+		return_rate = _return_rate()
+		_return_hold = maxf(0.0, RETURN_MIN_T - locked_power / return_rate)
 		_set_state(S.RETURN)
 		sfx.play("ui_move", -10, 1.25)
 		hud.meter.pulse()
@@ -1267,15 +1340,15 @@ func _return_update(dt: float) -> void:
 	# The marker falls from the chosen power toward the line at the bottom.
 	# Clicking above the line is early (the ball goes right), below it is
 	# late (the ball goes left). No click at all is a bad mishit.
-	var speed := NEEDLE_SPEED * (0.8 if club == Clubs.PUTTER else 1.0)
-	var rate := speed * (0.75 + 0.5 * locked_power)
+	var rate := return_rate
 	var now := Time.get_ticks_usec()
 	var press := _take_press()
 	var tapped := press >= 0
-	if tapped:
-		needle -= rate * clampf(float(press - _marker_us) / 1e6, 0.0, dt)
-	else:
-		needle -= dt * rate
+	var run := clampf(float(press - _marker_us) / 1e6, 0.0, dt) if tapped else dt
+	# Round 103: the hang at the top (short swings) comes off first.
+	var hang := minf(_return_hold, run)
+	_return_hold -= hang
+	needle -= rate * (run - hang)
 	_marker_us = now
 	hud.meter.needle = needle
 	if autoplay:
@@ -1288,9 +1361,21 @@ func _return_update(dt: float) -> void:
 		_begin_downswing()
 
 
+## How fast the accuracy marker falls (bars per second) for this club and power.
+func _return_rate() -> float:
+	var speed := NEEDLE_SPEED * (0.8 if club == Clubs.PUTTER else 1.0)
+	return speed * (0.75 + 0.5 * locked_power)
+
+
 func _begin_downswing() -> void:
 	_set_state(S.SWING)
 	hud.meter.accuracy = accuracy
+	# Round 103: how early or late the tap was, in milliseconds, shown under
+	# the result (none for a swing with no tap at all).
+	# (A tap while the marker still hangs at the top is early by the rest
+	# of the hang as well.)
+	timing_ms = (accuracy / maxf(return_rate, 0.01) + _return_hold) * 1000.0
+	hud.meter.timing_ms = timing_ms if accuracy > MISS_AT + 0.001 else INF
 	hud.meter.show_result = true
 	hud.meter.pulse()
 	var finish := 1.0 if locked_power > 0.6 else lerpf(0.45, 1.0, locked_power / 0.6)
@@ -1298,8 +1383,27 @@ func _begin_downswing() -> void:
 		finish = minf(finish, 0.55)     # round 41: a punch holds a short, low finish
 	golfer.begin_downswing(finish)
 	if club != Clubs.PUTTER and locked_power > 0.3:
-		sfx.play("whoosh", -8.0 + locked_power * 4.0, 0.9 + locked_power * 0.2)
+		_whoosh_later(-8.0 + locked_power * 4.0, 0.9 + locked_power * 0.2)
 	hud.hint("")
+
+
+## Round 103: the swish of the club peaks just before the strike, as the
+## clubhead is fastest at the ball. It used to start with the downswing and
+## peak a tenth of a second early (the downswing takes DOWNSWING_T; the
+## sound's loudest moment is WHOOSH_PEAK into it, sooner at a higher pitch).
+const DOWNSWING_T := 0.26
+const WHOOSH_PEAK := 0.176
+var _whoosh_token := 0
+
+
+func _whoosh_later(vol: float, pitch: float) -> void:
+	_whoosh_token += 1
+	var tok := _whoosh_token
+	var wait := DOWNSWING_T - WHOOSH_PEAK / pitch - 0.015
+	if wait > 0.005:
+		await get_tree().create_timer(wait, false).timeout
+	if tok == _whoosh_token and (state == S.SWING or state == S.FLIGHT):
+		sfx.play("whoosh", vol, pitch)
 
 
 func _on_impact() -> void:
@@ -1764,6 +1868,7 @@ func _on_ball_stopped() -> void:
 	if champ:
 		_crowd_prep()
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
+	hud.hint("Space to move on")     # round 103
 	if autoplay and not human_pace:
 		result_wait = 0.4
 	_walk_early()
@@ -3532,8 +3637,17 @@ func _input(event: InputEvent) -> void:
 	if paused or help_open or scorecard_open:
 		return
 	# Round 71: Space while he walks up skips to his stance.
+	# Round 103: in AIM it hurries the camera's glide too; while the shot's
+	# result is up the same press goes on to cut the wait short.
 	if golfer and golfer.walking() and (state == S.RESULT or state == S.AIM):
 		golfer.finish_walk()
+		if state == S.AIM:
+			_hurry_glide(now)
+			return
+	elif state == S.AIM and cam and cam.gliding() and now < _input_block_us:
+		# Round 103: Space while the camera swings round to the stance
+		# hurries the rest of the move (it never starts the swing).
+		_hurry_glide(now)
 		return
 	if now < _input_block_us:
 		return
@@ -3546,6 +3660,22 @@ func _input(event: InputEvent) -> void:
 		return
 	_last_press_us = now
 	_press_us = now
+
+
+## Round 103: the rest of the glide into the stance in about GLIDE_HURRY
+## seconds, the golfer solid by then, and the swing ready as it lands.
+const GLIDE_HURRY := 0.3
+var glide_hurried := 0       # for the flow test
+
+
+func _hurry_glide(now: int) -> void:
+	if not cam.gliding():
+		return
+	var left := cam.hurry_glide(GLIDE_HURRY)
+	golfer.hurry_fade(left * 0.8)
+	glide_hurried += 1
+	_press_us = -1
+	_input_block_us = mini(_input_block_us, now + int(maxf(left - 0.12, 0.12) * 1e6))
 
 
 ## Takes the waiting swing press, if there is a fresh one. Returns its time

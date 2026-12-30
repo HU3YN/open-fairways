@@ -39,6 +39,13 @@ func setup(w: HoleWorld) -> void:
 	mat.vertex_color_is_srgb = true
 	mat.roughness = 0.55
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Round 102: sailcloth lets the sun through. Seen from its shaded side a
+	# sail glows a soft grey-white, never the dark slab a solid board would
+	# be (from the tee they read as black huts on the horizon).
+	var sail_mat := mat.duplicate() as StandardMaterial3D
+	sail_mat.backlight_enabled = true
+	sail_mat.backlight = Color(0.62, 0.62, 0.58)
+	sail_mat.roughness = 0.8
 	var kinds := ["sail", "sail", "motor", "sail", "sail", "sail"]
 	var sail_cols := [Color(0.97, 0.96, 0.93), Color(0.80, 0.52, 0.34), Color(0.97, 0.97, 0.95), Color(0.95, 0.92, 0.84), Color(0.97, 0.96, 0.93)]
 	var hull_cols := [Color(0.95, 0.95, 0.93), Color(0.12, 0.20, 0.33), Color(0.62, 0.15, 0.13), Color(0.93, 0.92, 0.88)]
@@ -75,7 +82,10 @@ func setup(w: HoleWorld) -> void:
 		else:
 			mesh = _motorboat_mesh(8.0, Color(0.96, 0.96, 0.95), Color(0.14, 0.32, 0.55))
 		node.mesh = mesh
-		node.material_override = mat
+		node.material_override = null
+		mesh.surface_set_material(0, mat)
+		if mesh.get_surface_count() > 1:
+			mesh.surface_set_material(1, sail_mat)
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		var wake: MeshInstance3D = null
@@ -231,6 +241,10 @@ static func _sailboat_mesh(length: float, hull: Color, sail: Color) -> ArrayMesh
 	_box(st, Vector3(0, 0.6 + mh * 0.5, mast_z), Vector3(0.1, mh, 0.1), Color(0.75, 0.76, 0.78))
 	var boom_len := length * 0.42
 	_box(st, Vector3(0, 1.45, mast_z + boom_len * 0.5), Vector3(0.08, 0.08, boom_len), Color(0.72, 0.73, 0.75))
+	var hull_mesh := st.commit()
+	# Sails go in a second surface, drawn with the sailcloth material.
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Mainsail with a little belly (offset sideways at the middle).
 	var tack := Vector3(0, 1.5, mast_z + 0.1)
 	var head := Vector3(0, 0.6 + mh * 0.96, mast_z + 0.1)
@@ -247,7 +261,7 @@ static func _sailboat_mesh(length: float, hull: Color, sail: Color) -> ArrayMesh
 	_tri(st, bow, jhead, jb, sail)
 	_tri(st, jhead, jclew, jb, sail.darkened(0.04))
 	_tri(st, jclew, bow, jb, sail.darkened(0.08))
-	return st.commit()
+	return st.commit(hull_mesh)
 
 
 static func _motorboat_mesh(length: float, hull: Color, stripe: Color) -> ArrayMesh:

@@ -24,6 +24,9 @@ uniform vec2 pin;
 uniform vec2 hole_dir = vec2(0.0, 1.0);
 uniform bool waste_on = false;
 uniform float fringe_w = 1.4;
+// Round 102: strength of the fairway mowing pattern (a crosscut reads
+// softer than straight passes, as its blades lie two ways at once).
+uniform float mow_gain = 1.0;
 
 uniform vec3 rough_col : source_color;
 uniform vec3 rough2_col : source_color;
@@ -333,7 +336,7 @@ void fragment() {
 	// Mown turf is a touch less saturated than the raw paint colour.
 	fcol = mix(vec3(dot(fcol, vec3(0.3, 0.59, 0.11))), fcol, 0.93) * 0.96;
 	float flay = stripe * vlook;
-	fcol *= 1.0 + 0.105 * flay * lay_gain * stripe_fade;
+	fcol *= 1.0 + 0.105 * flay * lay_gain * stripe_fade * mow_gain;
 	// The light bands show the paler, silvery sides of the blades.
 	fcol = mix(fcol, vec3(dot(fcol, vec3(0.3, 0.59, 0.11))) * 1.02, max(flay, 0.0) * 0.1 * graze);
 	// Slightly darker, longer grass along the fairway edge.
@@ -514,7 +517,7 @@ void fragment() {
 	float roller = 1.0 - smoothstep(0.008, 0.022 + footprint.x, abs(fract(pitch.x) - 0.5));
 	roller *= 1.0 - smoothstep(0.025, 0.13, footprint.x);
 	float cut_lay = tm * mix(-0.105, weave - roller * 0.052, lap);
-	cut_lay += (1.0 - tm) * fm * (1.0 - frm) * stripe * stripe_fade * 0.014;
+	cut_lay += (1.0 - tm) * fm * (1.0 - frm) * stripe * stripe_fade * 0.014 * mow_gain;
 	cut_lay += gm * gstripe * cleanup * 0.018;
 	cut_lay -= (1.0 - smoothstep(0.0, 0.16, abs(gd - fringe_w))) * 0.12;
 	// Irregular tufts at three scales keep the surface legible beyond

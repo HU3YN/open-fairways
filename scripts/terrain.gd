@@ -26,7 +26,10 @@ var route_lat := PackedFloat32Array() # signed distance from the route (+ = righ
 # (follows the route round doglegs). Built only for the visible meshes.
 var feat := PackedFloat32Array()
 const FEAT_FAR := HoleLayout.FAR_SDF
-const STRIPE_M := 9.0      # width of one mowing stripe
+## Round 102: 9 m bands read as a painted carpet from the tower cameras
+## (and as a giant chessboard on the crosscut course). A fairway unit cuts
+## about 3 m a pass; most crews mow two passes a stripe, so about 6 m.
+const STRIPE_M := 6.0      # width of one mowing stripe
 
 # Coarse map of ground types (2 m cells) for grass placement and the minimap.
 const SURF_STEP := 2.0
