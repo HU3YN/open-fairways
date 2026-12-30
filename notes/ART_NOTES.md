@@ -334,3 +334,8 @@ Realism pass with Balanced first, all in code and shaders; no asset was edited. 
 Requests, if you want to take it further:
 - A **tee peg** model (about 54 mm long, cupped head about 12 mm across, origin at the top of the head, shank along -Y), a couple of colours, to replace the code cylinder.
 - A **sea stack** mesh or two (20 to 40 m tall, rough layered rock, origin at the waterline) with a rock texture; the code ones are faceted vertex colours.
+
+## Round 105 (Claude)
+
+- The player saw the **caddie's belt flashing**. Cause: in `assets/golfer.glb` the trousers' waistband sits within about 2 mm of the belt, and in places pokes up to about 7 mm out through it, so with a coarse depth buffer (laptops, or a few metres away) the light trousers and the dark belt took turns being drawn. Code now draws the Belt and Metal surfaces a quarter of a percent nearer the camera in depth only (`depth_pull` in the golfer and caddie shaders), which fixes it without touching the model.
+- Request, if you rebuild the golfer: tuck the trousers' waistband (and the shirt hem) at least 4 to 5 mm inside the belt all the way round, so the belt never needs the nudge.
