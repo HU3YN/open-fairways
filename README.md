@@ -28,7 +28,7 @@ right of the file view). More pictures are in [`screenshots/`](screenshots).
 Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
 
-Graphics has three levels. Ultra (best on a strong graphics card) adds bounced light, longer and sharper shadows, smoother edges and the densest grass. High is the middle ground. If it runs slowly, choose Balanced.
+Graphics has four levels. Ultra (best on a strong graphics card) adds bounced light, longer and sharper shadows, smoother edges and the densest grass. High is the middle ground. If it runs slowly, choose Balanced. If Balanced is still slow (an older laptop), choose Low: the same world as Balanced, drawn at a lower resolution and scaled up, so it looks softer but runs faster; menus and text stay sharp.
 
 **Laptops.** On a laptop with built-in graphics (Intel Iris or UHD, AMD
 Radeon Graphics) the game sets itself up the first time you start it: it

@@ -182,7 +182,7 @@ var _mode := 0
 func setup(p_course: int, mode: int, p_quality: int, p_light: int = 0) -> void:
 	course_i = p_course
 	_mode = mode
-	quality = p_quality
+	quality = Perf.take_quality(p_quality)
 	light = p_light
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
@@ -204,7 +204,7 @@ func setup(p_course: int, mode: int, p_quality: int, p_light: int = 0) -> void:
 func setup_championship(c: Championship, p_quality: int, p_light: int = 0) -> void:
 	champ = c
 	course_i = c.course_index()
-	quality = p_quality
+	quality = Perf.take_quality(p_quality)
 	light = p_light
 	course = CourseCatalog.get_course(course_i)
 	theme = course["theme"]
@@ -259,6 +259,17 @@ func _ready() -> void:
 		# people pays for those samples, leaves several times over where
 		# they overlap; the edges stay soft at laptop shadow detail.
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	# Round 108: the Low setting draws the 3D picture at a lower resolution
+	# (scaled up; menus and text stay sharp), with no edge smoothing (the
+	# upscale softens edges anyway) and a smaller sun shadow map. Every
+	# other setting starts at full resolution (laptop mode lowers it again
+	# only if the chip falls behind).
+	if Perf.low:
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		RenderingServer.directional_shadow_atlas_set_size(2048, true)
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	Perf.start_resolution(get_viewport())
 	sfx.set_daypart(light)   # round 96: dawn chorus, midday insects, evening crickets
 	sfx.set_rain(1.0 if weather == 3 else 0.0)
 	sfx.set_ambience(theme["ambience"])

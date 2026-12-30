@@ -20,6 +20,9 @@ extends RefCounted
 
 ## True when the game runs in laptop mode.
 static var laptop := false
+## Round 108: true while a game runs on the Low graphics setting (the
+## start menu's quality -1): Balanced's world, drawn at a lower resolution.
+static var low := false
 ## Why (for the log): "lighter renderer", "built-in graphics", "--laptop".
 static var reason := ""
 
@@ -146,10 +149,37 @@ static var _raise_wait := 3.0
 static var _since_raise := 999.0
 
 
+## Round 108: the Low setting draws the 3D picture at LOW_MAX of the
+## screen's resolution and, like laptop mode, lowers it further (to LOW_MIN)
+## while the chip falls behind.
+const LOW_MAX := 0.67
+const LOW_MIN := 0.5
+
+
+## The quality a game is built with for the menu's choice (-1 is Low,
+## built as Balanced), noting whether it is Low.
+static func take_quality(q: int) -> int:
+	low = q < 0
+	return clampi(q, 0, 2)
+
+
+## At the start of a game: full resolution, or Low's.
+static func start_resolution(vp: Viewport) -> void:
+	if vp == null:
+		return
+	vp.scaling_3d_scale = LOW_MAX if low else 1.0
+	_avg_ms = 16.0
+	_hold = 2.0
+	_fast_t = 0.0
+	_raise_wait = 3.0
+
+
 ## Call once per frame with the frame's real time in seconds.
 static func update_resolution(vp: Viewport, dt: float) -> void:
-	if not laptop or vp == null:
+	if not (laptop or low) or vp == null:
 		return
+	var res_min := LOW_MIN if low else RES_MIN
+	var res_max := LOW_MAX if low else 1.0
 	var ms := clampf(dt * 1000.0, 1.0, 40.0)   # one long frame (loading) mustn't count much
 	_avg_ms = lerpf(_avg_ms, ms, 0.08)
 	_since_raise += dt
@@ -157,16 +187,16 @@ static func update_resolution(vp: Viewport, dt: float) -> void:
 	if _hold > 0.0:
 		return
 	var s := vp.scaling_3d_scale
-	if _avg_ms > SLOW_MS and s > RES_MIN + 0.001:
-		vp.scaling_3d_scale = maxf(RES_MIN, s - RES_STEP)
+	if _avg_ms > SLOW_MS and s > res_min + 0.001:
+		vp.scaling_3d_scale = maxf(res_min, s - RES_STEP)
 		_hold = 1.0
 		_fast_t = 0.0
 		if _since_raise < 4.0:
 			_raise_wait = minf(_raise_wait * 2.0, 60.0)
-	elif _avg_ms < FAST_MS and s < 0.999:
+	elif _avg_ms < FAST_MS and s < res_max - 0.001:
 		_fast_t += dt
 		if _fast_t > _raise_wait:
-			vp.scaling_3d_scale = minf(1.0, s + RES_STEP)
+			vp.scaling_3d_scale = minf(res_max, s + RES_STEP)
 			_fast_t = 0.0
 			_since_raise = 0.0
 			_hold = 1.0
