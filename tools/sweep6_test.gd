@@ -158,15 +158,14 @@ func _run_pose() -> void:
 			if not did.has(hk + "c"):
 				did[hk + "c"] = true
 				game.hold_aim = true
-				# Ball view: C, then C again back.
-				_press("landing_view")
-				await _frames(game, 1, "C press")
-				_release("landing_view")
-				await _frames(game, 40, "ball view")
-				_press("landing_view")
-				await _frames(game, 1, "C press")
-				_release("landing_view")
-				await _frames(game, 40, "ball view back")
+				# C round its views (landing, the ball) and back to the aim.
+				for k in 3:
+					_press("landing_view")
+					await _frames(game, 1, "C press")
+					_release("landing_view")
+					await _frames(game, 40, "landing or ball view")
+					if game.cam.mode == CameraRig.Mode.AIM:
+						break
 				game.hold_aim = false
 			elif not did.has(hk + "r") and game._replay_ready():
 				did[hk + "r"] = true
