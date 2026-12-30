@@ -80,6 +80,11 @@ varying vec3 pattern_pos;
 varying flat float detail_kind;
 varying flat float personality;
 varying float detail_fade;
+#ifdef FACE_HQ
+// Round 107: High and Ultra only (Gallery defines FACE_HQ in its copy of this
+// shader there): skin scatters light like skin, and eyes get a wet glint.
+varying flat float v_skin;
+#endif
 
 mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1, 0, 0), vec3(0, c, s), vec3(0, -s, c)); }
 mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0, -s), vec3(0, 1, 0), vec3(s, 0, c)); }
@@ -167,6 +172,9 @@ void vertex() {
 		}
 	}
 	v_col = col;
+#ifdef FACE_HQ
+	v_skin = (item_mode < 0.5 && region == 0) ? 1.0 : 0.0;
+#endif
 	v_rough = rough;
 	v_rim = rim;
 	v_shade = item_mode > 0.5 ? 1.0 : COLOR.r;
@@ -309,6 +317,9 @@ void vertex() {
 
 void fragment() {
 	vec3 dye = v_col;
+#ifdef FACE_HQ
+	float wet = 0.0;
+#endif
 	if (detail_fade > 0.0 && detail_kind >= 0.0) {
 		vec3 p = pattern_pos;
 		float x = abs(p.x);
@@ -345,6 +356,9 @@ void fragment() {
 				float iris = smoothstep(0.0033, 0.0054, length(eye));
 				float lid = smoothstep(0.0014, 0.0039, abs(eye.y));
 				c = mix(c, vec3(OUTPUT_IS_SRGB ? 0.53 : 0.26), iris * (1.0 - lid));
+#ifdef FACE_HQ
+				wet = (1.0 - lid) * detail_fade;
+#endif
 				c += 0.56 * (1.0 - smoothstep(0.0004, 0.0014, length(eye - vec2(0.001, 0.001))));
 			}
 		}
@@ -355,4 +369,9 @@ void fragment() {
 	SPECULAR = 0.16;
 	RIM = v_rim;
 	RIM_TINT = 0.7;
+#ifdef FACE_HQ
+	SSS_STRENGTH = 0.4 * v_skin;
+	ROUGHNESS = mix(mix(v_rough, 0.64, v_skin), 0.14, wet);
+	SPECULAR = mix(mix(0.16, 0.26, v_skin), 0.5, wet);
+#endif
 }

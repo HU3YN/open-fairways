@@ -230,6 +230,7 @@ func _ready() -> void:
 	add_child(vis)
 	golfer = Golfer.new()
 	golfer.process_mode = Node.PROCESS_MODE_PAUSABLE
+	golfer.quality = quality
 	add_child(golfer)
 	golfer.impact.connect(_on_impact)
 	weather = pick_weather()

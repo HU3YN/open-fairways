@@ -44,6 +44,10 @@ signal impact
 enum Phase { ADDRESS, BACKSWING, DOWNSWING, FOLLOW, FINISH, WALK }
 
 var phase := Phase.ADDRESS
+## Round 107: the game's quality (0 Balanced, 1 High, 2 Ultra), set before
+## the golfer joins the tree; High and Ultra get the more realistic face
+## (GolferModel.faces_hq). Tools that leave it at 0 get the Balanced look.
+var quality := 0
 var club_len := 0.95
 var is_putter := false
 var power := 0.0          # 0..1, how far back the backswing goes
@@ -217,7 +221,7 @@ var _hips_w := 0.0           # this frame's hands-on-hips weight
 
 
 func _ready() -> void:
-	model = GolferModel.instantiate()
+	model = GolferModel.instantiate(GolferModel.faces_hq(quality))
 	add_child(model)
 	sk = GolferModel.find_skeleton(model)
 	var n := sk.get_bone_count()

@@ -105,6 +105,7 @@ const BOARD_NAMES := ["MARLOWE", "OKAFOR", "LINDQVIST", "TANAKA", "REYES", "DUBO
 
 static var _meshes := {}
 static var _shader: Shader
+static var _shader_hq: Shader   # round 107: High/Ultra (GolferModel.faces_hq)
 
 var world: HoleWorld
 var layout: HoleLayout
@@ -425,14 +426,21 @@ static func mesh(name: String) -> Mesh:
 
 
 func _make_materials() -> void:
+	var sh := _shader
+	if GolferModel.faces_hq(quality):
+		# Round 107: the same shader with skin scattering and wet eyes.
+		if _shader_hq == null:
+			_shader_hq = Shader.new()
+			_shader_hq.code = GolferModel.hq_code(_shader.code)
+		sh = _shader_hq
 	mat_stand = ShaderMaterial.new()
-	mat_stand.shader = _shader
+	mat_stand.shader = sh
 	mat_seat = ShaderMaterial.new()
-	mat_seat.shader = _shader
+	mat_seat.shader = sh
 	mat_seat.set_shader_parameter("body_drop", SEAT_DROP)
 	mat_seat.set_shader_parameter("body_turn_max", 0.3)
 	mat_item = ShaderMaterial.new()
-	mat_item.shader = _shader
+	mat_item.shader = sh
 	mat_item.set_shader_parameter("item_mode", 1.0)
 	for m in [mat_stand, mat_item]:
 		m.set_shader_parameter("shuffle", 1.0)
