@@ -18,13 +18,6 @@ var tree_entries: Array = []
 ## 90 m) and scenery trees (150 m squares, none nearer than about 125 m).
 const TREE_TWIN_AT := {"hi": 160.0, "lo": 230.0}
 const TREE_CELL := {"hi": 100.0, "lo": 150.0}
-## Round 106 (laptop mode): smaller squares, so the camera's view and the
-## sun's two shadow passes skip more trees they can't see, and the twins
-## start nearer on average while the nearest twin stays as far as before
-## (detailed: 70 m squares from 130 m, none nearer than about 80 m;
-## scenery: 100 m squares from 170 m, none nearer than about 100 m).
-const LAPTOP_TWIN_AT := {"hi": 130.0, "lo": 170.0}
-const LAPTOP_CELL := {"hi": 70.0, "lo": 100.0}
 var grass_mat: ShaderMaterial
 var flag_mat: ShaderMaterial
 var water_mats: Array[ShaderMaterial] = []
@@ -405,8 +398,8 @@ func _build_trees() -> void:
 	# the squares a pass can't see: same trees, far fewer triangles.
 	for key in groups:
 		var parts: PackedStringArray = key.split("|")
-		var cell: float = (LAPTOP_CELL if Perf.laptop else TREE_CELL)[parts[2]]
-		var twin_at: float = (LAPTOP_TWIN_AT if Perf.laptop else TREE_TWIN_AT)[parts[2]]
+		var cell: float = TREE_CELL[parts[2]]
+		var twin_at: float = TREE_TWIN_AT[parts[2]]
 		var mesh: Mesh = null
 		var twin: Mesh = null
 		var shadow_proxy: Mesh = null
