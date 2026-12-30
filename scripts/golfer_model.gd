@@ -46,6 +46,17 @@ uniform float anisotropy_amount = 0.0; // stretched highlights along hair strand
 uniform float ao_floor = 1.0;          // darkens creases: vertex colour brightness below this
 
 uniform float fade = 1.0;
+// Round 105: a depth-only nudge toward the camera for the belt and buckle,
+// which sit within millimetres of the trousers' waistband and flickered
+// against it (see shaders/caddy.gdshader). Not in the sun's shadow pass.
+uniform float depth_pull = 0.0;
+
+void vertex() {
+	if (depth_pull > 0.0 && PROJECTION_MATRIX[3][3] < 0.5) {
+		vec3 cam = inverse(mat3(MODEL_MATRIX)) * (CAMERA_POSITION_WORLD - MODEL_MATRIX[3].xyz);
+		VERTEX = mix(VERTEX, cam, depth_pull);
+	}
+}
 
 void fragment() {
 	// Round 13: fade the golfer in when he steps up to a new ball, with a
@@ -155,6 +166,14 @@ const MATTE := {
 }
 
 
+## Round 105: how far toward the camera (a fraction of the distance) the
+## belt and the buckle on it are drawn in depth: 0.25% is 1.2 cm at 5 m,
+## enough for a 16-bit depth buffer there, and less than a hand resting on
+## the belt stands off it. The buckle a little more, so it stays on top.
+const BELT_PULL := 0.0025
+const BUCKLE_PULL := 0.0032
+
+
 static func material_for(name: String) -> ShaderMaterial:
 	var two_sided := name in ["Shirt", "Trousers", "Cap"]
 	var m := ShaderMaterial.new()
@@ -191,7 +210,8 @@ static func material_for(name: String) -> ShaderMaterial:
 				"roughness_base": 0.42, "specular_amount": 0.5, "clearcoat_amount": 0.25}
 		"Belt":
 			p = {"detail_normal": "leather_n.png", "detail_scale": 12.0, "detail_strength": 0.5,
-				"roughness_base": 0.45, "specular_amount": 0.45, "clearcoat_amount": 0.2}
+				"roughness_base": 0.45, "specular_amount": 0.45, "clearcoat_amount": 0.2,
+				"depth_pull": BELT_PULL}
 		"Cap":
 			p = {"detail_normal": "twill_n.png", "detail_scale": 110.0, "detail_strength": 0.5,
 				"roughness_base": 0.85, "specular_amount": 0.3,
@@ -201,7 +221,8 @@ static func material_for(name: String) -> ShaderMaterial:
 				"roughness_base": 0.6, "specular_amount": 0.4, "rim_amount": 0.1}
 		"Metal":
 			p = {"detail_normal": "leather_n.png", "detail_scale": 1.0, "detail_strength": 0.0,
-				"roughness_base": 0.32, "specular_amount": 0.5, "metallic_amount": 0.85}
+				"roughness_base": 0.32, "specular_amount": 0.5, "metallic_amount": 0.85,
+				"depth_pull": BUCKLE_PULL}
 		_:
 			p = {"detail_normal": "twill_n.png", "detail_strength": 0.0, "roughness_base": 0.8}
 	# Round 16: Astra's matte finishes (notes/ART_NOTES.md, "Matte
