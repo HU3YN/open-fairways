@@ -24,6 +24,12 @@ uniform int detail = 1;
 // Round 98: 0 clear (as before), 1 under an overcast deck: the clouds are
 // darker rolls under it, with no sunlit edges.
 uniform float overcast = 0.0;
+// Round 101: High and Ultra under a deck (1 overcast, 2 light rain; 0 on
+// Balanced, laptop mode and in other weathers): the rolls drifting under
+// the deck are grey like it (round 98's came out near white on the full
+// renderer) and a little thinner, so the deck's own structure shows
+// between them; darker in the rain.
+uniform int deck_photo = 0;
 
 varying vec3 wpos;
 
@@ -78,6 +84,11 @@ void fragment() {
 	vec3 underside = mix(cloud_shade, horizon_col, 0.18) * vec3(0.78, 0.83, 0.89);
 	vec3 ccol = mix(cloud_tint * 1.08, underside, shadow);
 	ccol += sun_col * (1.0 - thick) * (0.075 + pow(sd, 9.0) * 1.4) * (1.0 - overcast);
+	float a = 0.97;
+	if (deck_photo > 0) {
+		ccol *= deck_photo >= 2 ? 0.58 : 0.68;
+		a = deck_photo >= 2 ? 0.85 : 0.75;
+	}
 	ALBEDO = mix(horizon_col, ccol, smoothstep(0.10, 0.34, h)) * exposure;
-	ALPHA = cm * 0.97;
+	ALPHA = cm * a;
 }

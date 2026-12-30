@@ -10,6 +10,12 @@ extends SceneTree
 ##  3. The ball in light rain: slower greens (a putt rolls a little less
 ##     far) and softer fairways (less roll after landing); clear rolls
 ##     exactly as before (the course's own conditions).
+##  5. Round 101: the photographic grey days of High and Ultra: the grey
+##     grade table, the photographic deck, fainter shadows, the rain
+##     details (puddles, splashes, glossy greens: the global
+##     weather_rain_fx) and the raindrop rings on the water, each on only
+##     in its weather on the full renderer; Balanced and clear weather
+##     keep round 98's values exactly.
 ##  4. The weather is picked and kept: the menu's choice is saved, Random
 ##     gives one of the four, the computer player plays in clear weather,
 ##     and a saved round keeps its weather when it is resumed (through
@@ -36,6 +42,7 @@ func _init() -> void:
 	_clear_test()
 	_grey_test()
 	_ball_test()
+	_photo_test()
 	_pick_test()
 	_resume_test()
 
@@ -166,6 +173,75 @@ func _ball_test() -> void:
 	_check(putt[3] < putt[0] * 0.98 and putt[3] > putt[0] * 0.8, "light rain: putts roll a little less far (%.0f%%)" % (100.0 * putt[3] / putt[0]))
 	_check(roll[3] < roll[0] and roll[3] > roll[0] * 0.5, "light rain: less run on the fairway (%.0f%%)" % (100.0 * roll[3] / maxf(roll[0], 0.01)))
 	CourseCatalog.apply_conditions(theme)
+
+
+func _photo_test() -> void:
+	var lay := HoleLayout.new(1, 10)
+	if lay.pond_count == 0:
+		for h in 18:
+			lay = HoleLayout.new(1, h)
+			if lay.pond_count > 0:
+				break
+	var theme: Dictionary = lay.theme
+	var full := RenderingServer.get_current_rendering_method() == "forward_plus"
+	print("photo test on ", RenderingServer.get_current_rendering_method())
+	for q in 3:
+		var world := HoleWorld.create(lay, q)
+		root.add_child(world)
+		_check(world.water_mats.size() > 0, "the hole has water (quality %d)" % q)
+		for w in WorldEnv.WEATHERS.size():
+			var e := WorldEnv.create(theme, q, 0, w)
+			root.add_child(e)
+			var photo := e.photo > 0
+			var name: String = WorldEnv.WEATHERS[w]
+			var want := 1.0 if photo and w == 3 else 0.0
+			# (The headless renderer keeps no global shader values: it reads null.)
+			var gv = RenderingServer.global_shader_parameter_get("weather_rain_fx")
+			_check(e.rain_fx == want and (gv == null or float(gv) == want),
+				"%s, quality %d: rain details %s" % [name, q, "on" if want > 0.0 else "off"])
+			# (This test runs before the scene tree starts, so the sky's
+			# node_added hook hasn't seen the hole: hand it over as the game's
+			# tree does.)
+			e.atmosphere._attach_world(world)
+			var rings := 0.0
+			for m in world.water_mats:
+				var v = m.get_shader_parameter("rain_rings")
+				rings = maxf(rings, float(v) if v != null else 0.0)
+			_check(rings == want, "%s, quality %d: raindrop rings on the water %s" % [name, q, "on" if want > 0.0 else "off"])
+			var deck = e.sky_mat.get_shader_parameter("deck_photo")
+			var cdeck = e.atmosphere.cloud_mat.get_shader_parameter("deck_photo")
+			var lut = e.env.adjustment_color_correction
+			if photo and w >= 2:
+				_check(int(deck) == w - 1 and int(cdeck) == w - 1, "%s, quality %d: the photographic deck" % [name, q])
+				_check(lut == WorldEnv.grade_lut(0, w - 1) and lut != WorldEnv.grade_lut(0, 0), "%s, quality %d: the grey day's grade" % [name, q])
+				_check(is_equal_approx(e.sun.shadow_opacity, WorldEnv.PHOTO_SHADOW[w]), "%s, quality %d: fainter shadows (%.2f)" % [name, q, e.sun.shadow_opacity])
+				if e.atmosphere.rain:
+					_check(e.atmosphere.rain_mat.get_shader_parameter("near_fade") != null, "%s, quality %d: the finer streaks" % [name, q])
+			else:
+				_check(deck == null and cdeck == null, "%s, quality %d: the deck as round 98 made it" % [name, q])
+				if photo:
+					_check(lut == WorldEnv.grade_lut(0, 0), "%s, quality %d: the clear-day grade" % [name, q])
+				else:
+					_check(lut == null, "%s, quality %d: no grade table" % [name, q])
+				if w >= 2:
+					_check(is_equal_approx(e.sun.shadow_opacity, float(e.lit["shadow_opacity"])), "%s, quality %d: round 98's shadows" % [name, q])
+				if e.atmosphere.rain:
+					_check(e.atmosphere.rain_mat.get_shader_parameter("near_fade") == null, "%s, quality %d: round 98's streaks" % [name, q])
+			if q == 0:
+				_check(not photo, "Balanced has no photographic look")
+			elif full:
+				_check(photo, "quality %d on the full renderer has the photographic look" % q)
+			e.free()
+		world.free()
+	# The grey tables leave the clear one alone, and are flatter and cooler.
+	var c := Color(0.85, 0.8, 0.7)
+	var g1 := WorldEnv._grade_grey(c, 1)
+	var g2 := WorldEnv._grade_grey(c, 2)
+	_check(g1.b / g1.r > c.b / c.r and g2.b / g2.r > g1.b / g1.r, "the grey grade cools the highlights (rain more)")
+	var dark := WorldEnv._grade_grey(Color(0.05, 0.06, 0.05), 1)
+	_check(dark.g > 0.06 and WorldEnv._grade_grey(Color(0.98, 0.98, 0.98), 1).g < 0.98, "the grey grade lifts the shade and holds back the highlights")
+	RenderingServer.global_shader_parameter_set("weather_wet", 0.0)
+	RenderingServer.global_shader_parameter_set("weather_rain_fx", 0.0)
 
 
 func _pick_test() -> void:

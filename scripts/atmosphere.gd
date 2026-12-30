@@ -98,6 +98,10 @@ func _attach_world(w: HoleWorld) -> void:
 			m.set_shader_parameter("sun_dir", _sun_dir)
 	if w.foliage_mat:
 		w.foliage_mat.set_shader_parameter("sun_light", _sun_light)
+	# Round 101: raindrop rings on the water in light rain (High, Ultra).
+	var rings := wenv.rain_fx if wenv else 0.0
+	for m in w.water_mats:
+		m.set_shader_parameter("rain_rings", rings)
 	# Round 91: dew on the turf and blades in the morning (High, Ultra).
 	var dew := 1.0 if wenv and wenv.photo > 0 and wenv.light == 1 else 0.0
 	for m in [w.terrain_mat, w.grass_mat]:
@@ -142,6 +146,9 @@ func _build_dome() -> void:
 	cloud_mat.set_shader_parameter("detail", 1 if quality >= 1 else 0)
 	if float(theme.get("overcast", 0.0)) > 0.0:
 		cloud_mat.set_shader_parameter("overcast", float(theme["overcast"]))
+		if wenv and wenv.photo > 0:
+			# Round 101: the photographic deck's rolls (High, Ultra).
+			cloud_mat.set_shader_parameter("deck_photo", 2 if float(theme.get("wet", 0.0)) > 0.0 else 1)
 	_set_drift(Vector2(1.2, 0.5))
 	dome = MeshInstance3D.new()
 	dome.name = "CloudDome"
@@ -207,6 +214,16 @@ func _build_rain() -> void:
 	rain_mat.set_shader_parameter("rain_col", Vector3(hz.r, hz.g, hz.b))
 	# Fewer, so each one is a little more visible on the lighter level.
 	rain_mat.set_shader_parameter("opacity", 0.42 if quality <= 0 else 0.32)
+	if wenv and wenv.photo > 0:
+		# Round 101 (High, Ultra): fine, a little longer streaks (a camera's
+		# shutter blurs a falling drop into a line), fainter each, kept off
+		# the lens, a shade darker than the bright horizon so they read
+		# against the sky without glowing in front of the trees.
+		rain_mat.set_shader_parameter("rain_col", Vector3(hz.r, hz.g, hz.b) * 0.9)
+		rain_mat.set_shader_parameter("opacity", 0.24)
+		rain_mat.set_shader_parameter("streak_len", 0.95)
+		rain_mat.set_shader_parameter("streak_w", 0.006)
+		rain_mat.set_shader_parameter("near_fade", Vector2(1.6, 4.0))
 	rain = MeshInstance3D.new()
 	rain.name = "Rain"
 	rain.mesh = _rain_meshes[n]

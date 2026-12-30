@@ -64,12 +64,25 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 | Spin | W / S (top spin, back spin) | D-pad up / down |
 | Shape | Z draw / X fade (press again for straight) | LT / RT |
 | Shot type | F (normal, low punch, or a high flop with the wedges) | Right stick up |
-| Landing view | C | Y |
+| Yardage book | Hold V | Hold right stick down |
+| Landing view | C (press again: how the ball sits) | Y |
+| Replay | R | B |
+| Gimme | G (free play, inside 2 feet) | Left stick click |
+| Mulligan | M (free play) | Pause menu |
+| Unplayable | U | Pause menu |
+| Pick up | K (Stableford) | |
+| Caddie tips | T (free play) | Right stick click |
 | Scorecard | Tab | Back / View |
 | Speed up the ball | Hold Space while it flies | Hold A |
-| Pause | Esc | Start / Menu |
-| Controls | H | X |
-| Fullscreen | F11 | |
+| Pause | Esc or P | Start / Menu |
+| Controls | H or F1 | X |
+| Fullscreen | F11 (also in Settings) | |
+
+Free roam, in the cart: W / S (RT / LT) drive, A / D (left stick) steer,
+hold G (RB) to drive to your ball, M (left stick click) the course map,
+B (LB) the horn, N (Y) the next hole, Space (A) to play the shot or skip a
+cart ride. In every menu, A picks and B backs out; the start menu's
+Controls button shows all of these on one card, with tips for a first round.
 
 ### The swing
 
@@ -211,6 +224,7 @@ it. Every script has comments. The main pieces:
 | `tools/blender_clubs.py` | Blender script that models the smooth club heads in `assets/clubs.glb`. |
 | `tools/autotest.gd` | A computer player that plays every hole to check they work. |
 | `tools/input_test.gd` | Checks the swing clicks: double clicks, click timing, clicks on the controls panel. |
+| `tools/menu_nav_test.gd` | Drives every menu page, Settings and the pause menu with key and pad events; every setting saves and loads. |
 | `tools/bounce_probe.gd` | Counts hops, small bounces and sharp turns as the ball lands and rolls. |
 
 Command-line options for testing (start a championship straight away, let

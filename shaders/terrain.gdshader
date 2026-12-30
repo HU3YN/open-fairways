@@ -179,6 +179,11 @@ uniform float dew = 0.0;
 // Round 98: how wet the ground is (1 in light rain, 0 in every other
 // weather, which skips both branches that read it).
 global uniform float weather_wet;
+#ifndef TURF_LITE
+// Round 101: the photographic rain details of High and Ultra (1 in light
+// rain there, 0 everywhere else; Balanced's shader leaves them out).
+global uniform float weather_rain_fx;
+#endif
 void fragment() {
 	// Only the mirror camera excludes layer 20. Hide the submerged
 	// ground that would otherwise block its view of the far shore.
@@ -675,6 +680,35 @@ void fragment() {
 		// the blades and wets the sand right through (wet sand much darker).
 		col *= 1.0 - weather_wet * mix(0.15, 0.36, bm);
 	}
+#ifndef TURF_LITE
+	// Round 101 (High, Ultra, light rain): water stands in shallow puddles
+	// on the low, flat floors of the bunkers (darker, and a still mirror of
+	// the grey sky: see the roughness below); and drops land round the
+	// camera, each a tiny pale splash for a tenth of a second.
+	float pud = 0.0;
+	if (weather_rain_fx > 0.0) {
+		if (bm > 0.0) {
+			float pn = textureGrad(noise_tex, p * 0.065 + vec2(0.13, 0.71), dpx * 0.065, dpy * 0.065).r;
+			pud = bm * floor_w * smoothstep(0.685, 0.715, pn + 0.03 * (n_fine - 0.5)) * weather_rain_fx;
+			// Soaked sand photographs darker still under the grey light.
+			col *= (1.0 - 0.4 * bm * weather_rain_fx) * (1.0 - 0.55 * pud);
+		}
+		float near_s = (1.0 - smoothstep(9.0, 16.0, dist_cam)) * (1.0 - smoothstep(0.004, 0.012, pix_m));
+		if (near_s > 0.0) {
+			// One drop now and then in each 22 cm cell, somewhere in its
+			// middle half, so its splash stays inside the cell.
+			vec2 sq = p / 0.22;
+			vec2 sc = floor(sq);
+			vec3 sh = hash32(sc + 57.0);
+			float period = 0.9 + 0.9 * sh.x;
+			float age = fract(TIME / period + sh.y * 5.0) * period;
+			float s_r = length((sq - sc - 0.25 - 0.5 * sh.yz) * 0.22);
+			float s_d = (s_r - 0.004 - age * 0.25) / max(pix_m * 0.8, 0.003);
+			float crown = exp(-s_d * s_d) * (1.0 - smoothstep(0.02, 0.11, age));
+			col = mix(col, vec3(0.62, 0.64, 0.66), crown * near_s * 0.55 * weather_rain_fx);
+		}
+	}
+#endif
 	col *= cloud_light(wpos);
 	// Round 75: soft contact shade around trunks, props, people and carts
 	// where there is no SSAO (see ground_ao.gdshaderinc).
@@ -726,6 +760,18 @@ void fragment() {
 		ROUGHNESS = mix(ROUGHNESS, 0.58, weather_wet * mix(0.3, 0.75, mown_w) * (1.0 - 0.6 * bm));
 		SPECULAR = mix(SPECULAR, 0.24, weather_wet * 0.6);
 	}
+#ifndef TURF_LITE
+	if (weather_rain_fx > 0.0) {
+		// Round 101 (High, Ultra): the greens, cut shortest, hold a film of
+		// water and shine a little more; wet sand takes a dull sheen; the
+		// puddles are almost a mirror.
+		ROUGHNESS = mix(ROUGHNESS, 0.44, weather_rain_fx * gm * 0.8);
+		SPECULAR = mix(SPECULAR, 0.3, weather_rain_fx * gm * 0.6);
+		ROUGHNESS = mix(ROUGHNESS, 0.6, weather_rain_fx * bm * 0.6);
+		ROUGHNESS = mix(ROUGHNESS, 0.08, pud);
+		SPECULAR = mix(SPECULAR, 0.3, pud);
+	}
+#endif
 	// Fine surface detail from a noise normal map, stronger in the rough.
 	// (It has faded out completely by 150 m, so far ground skips the read.)
 	// Round 76: fade it by how much ground one pixel covers, not just by
@@ -760,4 +806,8 @@ void fragment() {
 	}
 	NORMAL_MAP = nm;
 	NORMAL_MAP_DEPTH = mix(mix(0.25, 0.9, max(rough_amt, bm)), 0.7, art_k * 0.5) * (1.0 - smoothstep(40.0, 150.0, dist_cam) * (1.0 - art_k)) * max(nm_k, (art_r >= 0.0 ? art_k : 0.0) * (1.0 - smoothstep(0.06, 0.25, pix_m)));
+#ifndef TURF_LITE
+	// Round 101: a puddle's surface is flat water.
+	NORMAL_MAP_DEPTH *= 1.0 - pud;
+#endif
 }

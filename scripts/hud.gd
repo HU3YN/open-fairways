@@ -66,10 +66,15 @@ var mulligan_btn: Button
 var settings_box: VBoxContainer          # round 51: the pause menu's Settings page
 var volume_btns := {}                    # key -> VolumeButton
 var settings_open := false
-var rumble_btn: Button
-var rides_btn: Button     # round 67
-var highlights_btn: Button     # round 89
-var putt_aids_btn: Button      # round 94
+var rumble_btn: SettingRow
+var rides_btn: SettingRow     # round 67
+var highlights_btn: SettingRow     # round 89
+var putt_aids_btn: SettingRow      # round 94
+var tips_btn: SettingRow           # round 100
+var window_btn: SettingRow         # round 100
+var settings_rows: Array[SettingRow] = []   # round 100: every line, top to bottom
+var settings_back_btn: Button
+var settings_btn_pause: Button     # the pause menu's Settings button
 var unplayable_btn: Button
 var prac_spot_btn: Button
 var prac_hole_btn: Button
@@ -105,6 +110,8 @@ const TIPS := [
 	"A shaped shot with a long club is harder to control: mistime a driver fade and it really slices.",
 	"Some balls in the rough sit up nicely; now and then one on the fairway finishes in an old divot.",
 	"Settings has Putting aids: the full read, the grid and read without the line, or nothing at all.",
+	"Controls, on the start menu or under H in a round, lists every key and button.",
+	"On a controller, A picks and B backs out of every menu.",
 ]
 var help_panel: PanelContainer
 var score_panel: PanelContainer
@@ -733,8 +740,64 @@ func show_book(on: bool, rows: Array = [], sub := "") -> void:
 		book_panel.offset_bottom = sz.y * 0.5
 
 
+## Round 100: every control on one card, in two columns of groups, keys
+## and pad side by side, and the first-round tips along the foot. The
+## lists match InputSetup (scripts/input_setup.gd) and Game's own keys.
+const HELP_LEFT := [
+	["SWING AND AIM", [
+		["Swing", "Space or left click: start, power, then on the line", "A"],
+		["Aim", "A / D or arrows, or drag with the right mouse", "Left stick / D-pad"],
+		["Club", "Q / E or mouse wheel", "LB / RB"],
+		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
+		["Shape", "Z draw, X fade  (press again: straight)", "LT / RT"],
+		["Shot type", "F  (normal, low punch, high flop with a wedge)", "Right stick up"],
+		["Yardage book", "Hold V  (each club's carry from this lie)", "Hold right stick down"],
+		["Speed up", "Hold Space while the ball flies", "Hold A"],
+	]],
+	["ON THE COURSE", [
+		["Landing view", "C  (press again: how the ball sits)", "Y"],
+		["Replay", "R  (the last shot, even after holing out)", "B"],
+		["Gimme", "G  (free play, putts inside 2 feet)", "Left stick click"],
+		["Mulligan", "M  (free play: take the shot again)", "Pause menu"],
+		["Unplayable", "U  (one-stroke drop)", "Pause menu"],
+		["Pick up", "K  (Stableford, when a hole can't score)", "-"],
+		["Caddie tips", "T  (free play, on or off)", "Right stick click"],
+		["Putt read", "Take the putter: the club card reads the break", "-"],
+	]],
+]
+const HELP_RIGHT := [
+	["FREE ROAM AND CARTS", [
+		["Drive", "W / S  (go, brake and reverse)", "RT / LT or D-pad"],
+		["Steer", "A / D or arrows", "Left stick"],
+		["To your ball", "Hold G and the cart drives itself", "Hold RB"],
+		["Course map", "M  (pick any hole)", "Left stick click"],
+		["Horn", "B", "LB"],
+		["Next hole", "N", "Y"],
+		["Play the shot", "Space by the ball or at the tee", "A"],
+		["Skip a ride", "Space while the cart drives you", "A"],
+	]],
+	["MENUS AND CAMERA", [
+		["Scorecard", "Tab", "Back / View"],
+		["Controls", "H or F1", "X"],
+		["Pause", "Esc or P  (back out of menus with Esc)", "Start  (back: B)"],
+		["Photo mode", "From the pause menu: WASD, Q / E, drag, wheel", "Sticks, LT / RT, LB / RB"],
+		["Practice", "1 to 6 pick a spot, N next hole", "Pause menu"],
+		["Fullscreen", "F11  (also in Settings)", "-"],
+	]],
+]
+## Round 100: a short card for a first round, on the controls page and on
+## the start menu before any round is played.
+const FIRST_ROUND := [
+	"Three presses make a swing: start it, stop the power at the flag, then stop the marker on the line.",
+	"The flag on the power bar is the power that reaches the pin, wind included; the arc shows where it lands.",
+	"Q / E change club. Press C to look at the landing spot before you swing.",
+	"On the green the club card reads the putt: uphill or downhill and how much it breaks.",
+	"In trouble? U drops out for a stroke; in free play M takes the shot again.",
+]
+
+
 func _build_help() -> void:
-	help_panel = panel(PANEL_DEEP, RADIUS, 34, true)
+	help_panel = panel(PANEL_DEEP, RADIUS, 30, true)
 	help_panel.anchor_left = 0.5
 	help_panel.anchor_right = 0.5
 	help_panel.anchor_top = 0.5
@@ -743,49 +806,68 @@ func _build_help() -> void:
 	help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	root.add_child(help_panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 8)
 	help_panel.add_child(v)
-	v.add_child(label("CONTROLS", f_cond, 40, ACCENT))
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 34)
-	grid.add_theme_constant_override("v_separation", 9)
-	v.add_child(grid)
-	grid.add_child(label("", f_cond_semi, 21, DIM))
-	grid.add_child(label("KEYBOARD / MOUSE", f_cond_semi, 21, DIM))
-	grid.add_child(label("GAMEPAD", f_cond_semi, 21, DIM))
-	var rows := [
-		["Swing", "Click (Space or left mouse) to start, click to set power, click when the marker hits the line", "A, A, A"],
-		["Aim", "A / D or arrow keys, or drag with right mouse", "Left stick / D-pad"],
-		["Club", "Q / E or mouse wheel", "LB / RB"],
-		["Spin", "W / S  (top spin, back spin)", "D-pad up / down"],
-		["Shape", "Z draw / X fade  (press again for straight)", "LT / RT"],
-		["Shot type", "F  (normal, low punch, or a high flop with the wedges)", "Right stick up"],
-		["Landing view", "C (press again for a close look at the ball)", "Y"],
-		["Caddie tips", "T  (free play)", "Right stick click"],
-		["Mulligan", "M  (free play: take the last shot again)", "Pause menu"],
-		["Replay", "R  (the last shot, also after holing out)", "B"],
-		["Gimme", "G  (free play: tap in a putt inside 2 feet for one stroke)", "Left stick click"],
-		["Yardage book", "Hold V  (every club's carry from this lie, in this wind)", "Hold right stick down"],
-		["Unplayable", "U  (one-stroke drop, no nearer the hole)", "Pause menu"],
-		["Pick up", "K  (Stableford, once a hole can't score)", ""],
-		["Scorecard", "Tab", "Back / View"],
-		["Speed up ball", "Hold Space while it flies", "Hold A"],
-		["Pause", "Esc", "Start / Menu"],
-		["Controls", "H", "X"],
-		["Fullscreen", "F11", ""],
-	]
-	for r in rows:
-		grid.add_child(label(String(r[0]).to_upper(), f_cond_semi, 22))
-		var k := label(r[1], f_reg, 20, TEXT)
-		k.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		k.custom_minimum_size = Vector2(520, 0)
-		grid.add_child(k)
-		grid.add_child(label(r[2], f_reg, 20, DIM))
-	var tip := label("Tip: the flag on the power bar shows the power that reaches the pin, allowing for the wind, and the aim arc shows where it lands in today's wind. If you miss your power, wait: the marker comes round again. From the rough a flier lie flies further and runs; a ball buried in a bunker comes out short. On a slope the ball flies higher uphill, lower downhill, left when it's above your feet and right when it's below them. A draw or fade with a long club is harder to time, and curves more if you miss. A ball sitting up in the rough plays almost like the fairway; one in a divot comes out lower with less spin. With the putter the club card reads the putt (uphill or downhill, how long it plays, how much it breaks); the putt line shows most of the roll on Easy, two thirds on Standard and less on Tour. Settings > Putting aids turns the grid, read and line down or off.", f_reg, 19, DIM)
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.custom_minimum_size = Vector2(900, 0)
-	v.add_child(tip)
+	var top := HBoxContainer.new()
+	v.add_child(top)
+	top.add_child(label("CONTROLS", f_cond, 40, ACCENT))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(sp)
+	var close := label("H, X OR ESC  CLOSE", f_cond_semi, 18, DIM)
+	close.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(close)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 44)
+	v.add_child(cols)
+	for groups in [HELP_LEFT, HELP_RIGHT]:
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.add_theme_constant_override("h_separation", 20)
+		grid.add_theme_constant_override("v_separation", 4)
+		grid.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		cols.add_child(grid)
+		var first := true
+		for g in groups:
+			# Group heading; the first one also names the two columns.
+			var heads := [g[0], "KEYBOARD AND MOUSE" if first else "", "CONTROLLER" if first else ""]
+			for j in 3:
+				var h := label(heads[j], f_cond_semi, 18 if j == 0 else 16, ACCENT if j == 0 else DIM)
+				h.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+				h.custom_minimum_size = Vector2(0, 26 if first else 42)
+				grid.add_child(h)
+			first = false
+			for r in g[1]:
+				var n := label(String(r[0]).to_upper(), f_cond_semi, 20)
+				n.custom_minimum_size = Vector2(150, 0)
+				grid.add_child(n)
+				var k := label(r[1], f_reg, 18, TEXT)
+				k.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				k.custom_minimum_size = Vector2(410, 0)
+				grid.add_child(k)
+				var pad := label(r[2], f_reg, 18, DIM)
+				pad.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				pad.custom_minimum_size = Vector2(190, 0)
+				grid.add_child(pad)
+				for c in [n, k, pad]:
+					(c as Label).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# The first-round card along the foot.
+	var rule := ColorRect.new()
+	rule.color = HAIRLINE
+	rule.custom_minimum_size = Vector2(0, 1)
+	var rm := MarginContainer.new()
+	rm.add_theme_constant_override("margin_top", 6)
+	rm.add_theme_constant_override("margin_bottom", 2)
+	rm.add_child(rule)
+	v.add_child(rm)
+	v.add_child(label("YOUR FIRST ROUND", f_cond_semi, 18, ACCENT))
+	var tips := VBoxContainer.new()
+	tips.add_theme_constant_override("separation", 1)
+	v.add_child(tips)
+	for i in FIRST_ROUND.size():
+		tips.add_child(label("%d   %s" % [i + 1, FIRST_ROUND[i]], f_reg, 17, DIM))
+	tips.add_child(label("More tips come up on the loading screens. Settings > Putting aids turns the putting grid, read and line down or off.", f_reg, 17, DIM))
 	help_panel.visible = false
 
 
@@ -821,7 +903,7 @@ func _build_pause() -> void:
 	pause_box.add_theme_constant_override("separation", 12)
 	c.add_child(pause_box)
 	settings_box = VBoxContainer.new()
-	settings_box.add_theme_constant_override("separation", 12)
+	settings_box.add_theme_constant_override("separation", 10)
 	settings_box.visible = false
 	c.add_child(settings_box)
 	var t := label("PAUSED", f_cond, 64)
@@ -839,35 +921,10 @@ func _build_pause() -> void:
 	prac_hole_btn = button("Next hole", "prac_hole", pause_box)
 	prac_spot_btn.visible = false
 	prac_hole_btn.visible = false
-	button("Settings", "settings", pause_box)     # round 51: sound and rumble
+	settings_btn_pause = button("Settings", "settings", pause_box)     # round 51: sound and rumble
 	button("Main menu", "menu", pause_box)
 	button("Quit game", "quit", pause_box)
-	var st := label("SETTINGS", f_cond, 64)
-	st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	settings_box.add_child(st)
-	settings_box.add_child(_rule())
-	for i in Sfx.VOLUME_KEYS.size():
-		var vb := VolumeButton.new()
-		vb.hud = self
-		vb.key = Sfx.VOLUME_KEYS[i]
-		vb.caption = Sfx.VOLUME_NAMES[i]
-		_style_button(vb, false)
-		vb.custom_minimum_size = Vector2(420, 56)
-		settings_box.add_child(vb)
-		volume_btns[vb.key] = vb
-		set_volume_label(vb.key, Sfx.load_volume(vb.key))
-	rumble_btn = button("Rumble: on", "rumble", settings_box)     # round 38: controller rumble
-	rumble_btn.custom_minimum_size = Vector2(420, 56)
-	rides_btn = button("Cart rides: on", "rides", settings_box)     # round 67: ride the cart between shots
-	rides_btn.custom_minimum_size = Vector2(420, 56)
-	highlights_btn = button("Replays: big shots", "highlights", settings_box)     # round 89: automatic highlight replays
-	highlights_btn.custom_minimum_size = Vector2(420, 56)
-	putt_aids_btn = button("Putting aids: full", "putt_aids", settings_box)     # round 94: grid, read and putt line
-	putt_aids_btn.custom_minimum_size = Vector2(420, 56)
-	var hint := label("Left and right change a level  ·  click raises it, right-click lowers it", f_cond_semi, 18, DIM)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	settings_box.add_child(hint)
-	button("Back", "settings_back", settings_box, true)
+	_build_settings()
 	pause_panel.visible = false
 
 
@@ -887,9 +944,136 @@ func _rule() -> Control:
 
 
 func set_volume_label(key: String, v: int) -> void:
-	var b: Button = volume_btns.get(key)
+	var b: SettingRow = volume_btns.get(key)
 	if b:
-		b.text = "%s     <  %d%%  >" % [String(b.get("caption")).to_upper(), v * 10]
+		b.set_value("%d%%" % (v * 10))
+
+
+## Round 100: the Settings page, in three groups on one card: Sound,
+## Gameplay, and Display and controller. Every line works the same way:
+## left and right (keys, D-pad or stick) step it, Enter or A moves it on,
+## a click on its left or right arrow steps it, Esc or B goes back.
+func _build_settings() -> void:
+	var st := label("SETTINGS", f_cond, 64)
+	st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_box.add_child(st)
+	settings_box.add_child(_rule())
+	var card := panel(PANEL_DEEP, RADIUS, 22, true)
+	card.mouse_filter = Control.MOUSE_FILTER_PASS
+	settings_box.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	card.add_child(v)
+	settings_rows.clear()
+	v.add_child(_section("SOUND", true))
+	for i in Sfx.VOLUME_KEYS.size():
+		var vb := _setting_row(v, Sfx.VOLUME_NAMES[i], "vol:" + String(Sfx.VOLUME_KEYS[i]))
+		volume_btns[Sfx.VOLUME_KEYS[i]] = vb
+		set_volume_label(Sfx.VOLUME_KEYS[i], Sfx.load_volume(Sfx.VOLUME_KEYS[i]))
+	v.add_child(_section("GAMEPLAY"))
+	tips_btn = _setting_row(v, "Caddie tips", "tips")          # round 100 (T in free play)
+	rides_btn = _setting_row(v, "Cart rides", "rides")          # round 67: ride the cart between shots
+	highlights_btn = _setting_row(v, "Replays", "highlights")   # round 89: automatic highlight replays
+	putt_aids_btn = _setting_row(v, "Putting aids", "putt_aids")   # round 94: grid, read and putt line
+	v.add_child(_section("DISPLAY AND CONTROLLER"))
+	window_btn = _setting_row(v, "Window", "window")            # round 100: fullscreen or a window (F11)
+	rumble_btn = _setting_row(v, "Controller rumble", "rumble")    # round 38
+	refresh_settings()
+	var hint := label("LEFT / RIGHT  CHANGE   ·   ENTER / A  NEXT CHOICE   ·   ESC / B  BACK", f_cond_semi, 18, DIM)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_box.add_child(hint)
+	settings_back_btn = button("Back", "settings_back", settings_box, true)
+	settings_back_btn.custom_minimum_size = Vector2(320, 56)
+	settings_back_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	# Up and down run through every line and wrap round past Back.
+	var chain: Array[Control] = []
+	chain.append_array(settings_rows)
+	chain.append(settings_back_btn)
+	wrap_focus(chain)
+	settings_back_btn.focus_neighbor_left = settings_back_btn.get_path_to(settings_back_btn)
+	settings_back_btn.focus_neighbor_right = settings_back_btn.get_path_to(settings_back_btn)
+
+
+func _section(text: String, first := false) -> Control:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_top", 0 if first else 12)
+	m.add_theme_constant_override("margin_bottom", 2)
+	m.add_theme_constant_override("margin_left", 24)
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_child(label(text, f_cond_semi, 18, ACCENT))
+	return m
+
+
+func _setting_row(parent: Control, caption: String, id: String) -> SettingRow:
+	var r := SettingRow.new()
+	r.hud = self
+	r.id = id
+	r.caption = caption
+	r.custom_minimum_size = Vector2(640, 44)
+	parent.add_child(r)
+	settings_rows.append(r)
+	return r
+
+
+## Every line shows what is saved now (another page may have changed it).
+func refresh_settings() -> void:
+	for k in Sfx.VOLUME_KEYS:
+		set_volume_label(k, Sfx.load_volume(k))
+	set_tips_label(Game.load_tips_setting())
+	set_rides_label(Game.load_rides())
+	set_highlights_label(Game.load_highlights())
+	set_putt_aids_label(Game.load_putt_aids())
+	set_window_label(is_fullscreen())
+	set_rumble_label(Game.load_rumble())
+
+
+## Round 100: "rides", "highlights:-1" ... from a settings line. Changes and
+## saves the setting, updates its line and returns the new value (-1 when
+## the id isn't one of these). The game then reacts to it as it needs to.
+static func split_step(id: String) -> Array:
+	var i := id.rfind(":")
+	if i > 0 and id.substr(i + 1) in ["1", "-1"]:
+		return [id.substr(0, i), int(id.substr(i + 1))]
+	return [id, 1]
+
+
+func apply_setting(id: String) -> int:
+	var sp := split_step(id)
+	var key: String = sp[0]
+	var step: int = sp[1]
+	match key:
+		"tips":
+			var on := not Game.load_tips_setting()
+			Game.save_tips_setting(on)
+			set_tips_label(on)
+			return int(on)
+		"rides":
+			var on := not Game.load_rides()
+			Game.save_rides(on)
+			set_rides_label(on)
+			return int(on)
+		"highlights":
+			var n := Game.HIGHLIGHT_NAMES.size()
+			var hv := (Game.load_highlights() + step + n) % n
+			Game.save_highlights(hv)
+			set_highlights_label(hv)
+			return hv
+		"putt_aids":
+			var n := Game.PUTT_AID_NAMES.size()
+			var pa := (Game.load_putt_aids() + step + n) % n
+			Game.save_putt_aids(pa)
+			set_putt_aids_label(pa)
+			return pa
+		"window":
+			var full := not _window_full
+			set_fullscreen(full)
+			return int(full)
+		"rumble":
+			var on := not Game.load_rumble()
+			Game.save_rumble(on)
+			set_rumble_label(on)
+			return int(on)
+	return -1
 
 
 func show_settings(on: bool, from_menu := false) -> void:
@@ -901,42 +1085,135 @@ func show_settings(on: bool, from_menu := false) -> void:
 		pause_panel.visible = on
 		layer = 20 if on else 5      # above the start menu's own layer (10)
 		(pause_panel as ColorRect).color.a = 0.88 if on else 0.6   # the menu's rows don't show through
-		if on:
-			set_rumble_label(Game.load_rumble())
-			set_rides_label(Game.load_rides())
-			set_highlights_label(Game.load_highlights())
-			set_putt_aids_label(Game.load_putt_aids())
 	if on:
+		_window_full = is_fullscreen()
+		refresh_settings()
 		(volume_btns["master"] as Button).grab_focus()
 	elif not from_menu:
-		(pause_box.get_child(pause_box.get_child_count() - 3) as Button).grab_focus()
+		settings_btn_pause.grab_focus()
 
 
-## Round 51: a volume level as a button: left and right (keys, pad or
-## stick) step it, a click raises it and a right-click lowers it.
-class VolumeButton extends Button:
+## Round 100: fullscreen or a window, saved once you choose (F11 or the
+## Settings line); a game that never chose keeps the project's default.
+const DISPLAY_KEY := "window"
+var _window_full := true
+
+
+static func is_fullscreen() -> bool:
+	var m := DisplayServer.window_get_mode()
+	if DisplayServer.get_name() == "headless":
+		var cfg := ConfigFile.new()
+		cfg.load(Championship.SETTINGS)
+		return String(cfg.get_value("display", DISPLAY_KEY, "fullscreen")) == "fullscreen"
+	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+func set_fullscreen(full: bool) -> void:
+	_window_full = full
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("display", DISPLAY_KEY, "fullscreen" if full else "windowed")
+	cfg.save(Championship.SETTINGS)
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+	set_window_label(full)
+
+
+## F11 anywhere.
+func toggle_fullscreen() -> void:
+	set_fullscreen(not is_fullscreen())
+
+
+## At start-up: the saved choice, if there is one.
+static func apply_saved_window() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK or not cfg.has_section_key("display", DISPLAY_KEY):
+		return
+	var full := String(cfg.get_value("display", DISPLAY_KEY)) == "fullscreen"
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+## Round 51 (round 100: drawn like the start menu's rows): one settings
+## line, "CAPTION          <  VALUE  >". Left and right (keys, D-pad or
+## stick) step it, Enter or A moves it on, a click on the left half of the
+## value lowers it and on the right half raises it, a right-click lowers it.
+## text keeps the whole line ("CROWD  <  90%  >", "RUMBLE: ON") for tests
+## and logs; _draw paints it.
+class SettingRow extends Button:
 	var hud: Hud
-	var key := ""
+	var id := ""
 	var caption := ""
+	var value := ""
 
 	func _ready() -> void:
 		focus_mode = Control.FOCUS_ALL
-		button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
-		pressed.connect(func(): hud.menu_action.emit("vol:%s:%d" % [key, -1 if _right else 1]))
+		flat = true
+		var empty := StyleBoxEmpty.new()
+		for s in ["normal", "hover", "pressed", "focus", "disabled", "hover_pressed"]:
+			add_theme_stylebox_override(s, empty)
+		for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color", "font_disabled_color"]:
+			add_theme_color_override(c, Color(0, 0, 0, 0))
+		mouse_entered.connect(func(): grab_focus())
+		focus_entered.connect(func(): queue_redraw())
+		focus_exited.connect(func(): queue_redraw())
 
-	var _right := false
+	func set_value(v: String) -> void:
+		value = v
+		if id.begins_with("vol:"):
+			text = "%s     <  %s  >" % [caption.to_upper(), v.to_upper()]
+		else:
+			text = "%s: %s" % [caption.to_upper(), v.to_upper()]
+		queue_redraw()
+
+	func _send(step: int) -> void:
+		if id.begins_with("vol:"):
+			hud.menu_action.emit("%s:%d" % [id, step])
+		else:
+			hud.menu_action.emit(id if step > 0 else id + ":-1")
 
 	func _gui_input(e: InputEvent) -> void:
 		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed:
-			_right = (e as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
-		elif e is InputEventKey or e is InputEventJoypadButton:
-			_right = false
-		if e.is_action_pressed("ui_left", true):
-			hud.menu_action.emit("vol:%s:-1" % key)
+			var mb := e as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_send(-1 if mb.position.x < size.x * 0.72 else 1)
+				accept_event()
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				_send(-1)
+				accept_event()
+		elif e.is_action_pressed("ui_left", true) or e.is_action_pressed("ui_left2", true):
+			_send(-1)
 			accept_event()
-		elif e.is_action_pressed("ui_right", true):
-			hud.menu_action.emit("vol:%s:1" % key)
+		elif e.is_action_pressed("ui_right", true) or e.is_action_pressed("ui_right2", true):
+			_send(1)
 			accept_event()
+		elif e.is_action_pressed("ui_accept"):
+			_send(1)
+			accept_event()
+		elif e.is_action_pressed("ui_up2") or e.is_action_pressed("ui_down2"):
+			# W / S move between lines too.
+			var n := get_node_or_null(focus_neighbor_top if e.is_action_pressed("ui_up2") else focus_neighbor_bottom) as Control
+			if n:
+				n.grab_focus()
+			accept_event()
+
+	func _draw() -> void:
+		var focused := has_focus()
+		if focused:
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(1, 1, 1, 0.08)
+			sb.set_corner_radius_all(Hud.RADIUS)
+			draw_style_box(sb, Rect2(Vector2.ZERO, size))
+			draw_rect(Rect2(0, 0, 4, size.y), Hud.ACCENT)
+		var y := size.y * 0.5 + 8
+		draw_string(hud.f_cond_semi, Vector2(24, y), caption.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Hud.ACCENT if focused else Hud.DIM)
+		var x0 := size.x * 0.44
+		var x1 := size.x - 20.0
+		var col := Hud.TEXT if focused else Color(1, 1, 1, 0.8)
+		draw_string(hud.f_cond, Vector2(x0, y + 1), "<", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(col, 0.6))
+		draw_string(hud.f_cond, Vector2(x0 + 24, y + 1), value.to_upper(), HORIZONTAL_ALIGNMENT_CENTER, x1 - x0 - 48, 26, col)
+		draw_string(hud.f_cond, Vector2(x1 - 13, y + 1), ">", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(col, 0.6))
 
 
 ## Round 43: the pause menu in practice: spot and hole buttons instead of
@@ -952,22 +1229,32 @@ func set_practice(on: bool) -> void:
 
 func set_rides_label(on: bool) -> void:
 	if rides_btn:
-		rides_btn.text = "CART RIDES: ON" if on else "CART RIDES: OFF"
+		rides_btn.set_value("On" if on else "Off")
 
 
 func set_highlights_label(v: int) -> void:
 	if highlights_btn:
-		highlights_btn.text = "REPLAYS: " + String(Game.HIGHLIGHT_NAMES[clampi(v, 0, Game.HIGHLIGHT_NAMES.size() - 1)]).to_upper()
+		highlights_btn.set_value(Game.HIGHLIGHT_NAMES[clampi(v, 0, Game.HIGHLIGHT_NAMES.size() - 1)])
 
 
 func set_putt_aids_label(v: int) -> void:
 	if putt_aids_btn:
-		putt_aids_btn.text = "PUTTING AIDS: " + String(Game.PUTT_AID_NAMES[clampi(v, 0, Game.PUTT_AID_NAMES.size() - 1)]).to_upper()
+		putt_aids_btn.set_value(Game.PUTT_AID_NAMES[clampi(v, 0, Game.PUTT_AID_NAMES.size() - 1)])
 
 
 func set_rumble_label(on: bool) -> void:
 	if rumble_btn:
-		rumble_btn.text = "RUMBLE: ON" if on else "RUMBLE: OFF"
+		rumble_btn.set_value("On" if on else "Off")
+
+
+func set_tips_label(on: bool) -> void:
+	if tips_btn:
+		tips_btn.set_value("On" if on else "Off")
+
+
+func set_window_label(full: bool) -> void:
+	if window_btn:
+		window_btn.set_value("Fullscreen" if full else "Windowed")
 
 
 func _build_end() -> void:
@@ -1204,7 +1491,43 @@ func show_pause(on: bool) -> void:
 	settings_box.visible = false
 	pause_box.visible = true
 	if on:
+		# Round 100: up from Resume wraps round to the last button.
+		var shown: Array[Control] = []
+		for c in pause_box.get_children():
+			if c is Button and c.visible:
+				shown.append(c)
+		wrap_focus(shown)
 		(pause_box.get_child(2) as Button).grab_focus()
+
+
+## Round 100: a stick sends a stream of motion events as it moves, and the
+## menus took each one past the dead zone as a press, so one push skipped
+## two or three lines. While a menu button has the focus only the event
+## that crosses half-way gets through; the game still reads the stick
+## itself (Input) as before.
+var _stick_held := {}
+
+
+func _input(e: InputEvent) -> void:
+	if not e is InputEventJoypadMotion:
+		return
+	var m := e as InputEventJoypadMotion
+	var k := Vector2i(m.device, m.axis)
+	var now := absf(m.axis_value) >= 0.5
+	var push: bool = now and not _stick_held.get(k, false)
+	_stick_held[k] = now
+	if not push and get_viewport().gui_get_focus_owner() is BaseButton:
+		get_viewport().set_input_as_handled()
+
+
+## Round 100: up and down run through these in order and wrap round.
+static func wrap_focus(list: Array[Control]) -> void:
+	for i in list.size():
+		var c := list[i]
+		c.focus_neighbor_top = c.get_path_to(list[i - 1])
+		c.focus_neighbor_bottom = c.get_path_to(list[(i + 1) % list.size()])
+		c.focus_previous = c.focus_neighbor_top
+		c.focus_next = c.focus_neighbor_bottom
 
 
 func show_end(on: bool, data: Dictionary = {}) -> void:

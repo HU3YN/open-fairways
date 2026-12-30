@@ -16,6 +16,8 @@ uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform float dew = 0.0;
 // Round 98: 1 in light rain, else 0 (the branch below is skipped).
 global uniform float weather_wet;
+// Round 101: 1 in light rain on High and Ultra only, else 0.
+global uniform float weather_rain_fx;
 
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/wind_gust.gdshaderinc"
@@ -170,6 +172,10 @@ void fragment() {
 		ALBEDO *= 1.0 - 0.14 * weather_wet;
 		ROUGHNESS = mix(ROUGHNESS, 0.7, weather_wet * 0.5);
 		SPECULAR = mix(SPECULAR, 0.2, weather_wet * 0.6);
+		// Round 101 (High, Ultra): beaded with water, the blades catch a
+		// little more of the bright grey sky.
+		ROUGHNESS -= 0.08 * weather_rain_fx;
+		SPECULAR += 0.05 * weather_rain_fx;
 	}
 	// Thin blades glow when the sun is behind them, most when looking
 	// toward it (round 80: light scatters forward through a blade).
