@@ -291,6 +291,15 @@ func fade_in(sec: float, delay: float = 0.0) -> void:
 	_fade_rate = 1.0 / maxf(sec, 0.05)
 
 
+## Round 103: a fade-in still under way finishes within `sec` (the camera
+## move into the stance was hurried); nothing happens if he is solid.
+func hurry_fade(sec: float) -> void:
+	if _fade_rate <= 0.0 or fade >= 1.0:
+		return
+	_fade_delay = 0.0
+	_fade_rate = maxf(_fade_rate, (1.0 - fade) / maxf(sec, 0.05))
+
+
 func set_fade(f: float) -> void:
 	f = clampf(f, 0.0, 1.0)
 	if is_equal_approx(f, fade):

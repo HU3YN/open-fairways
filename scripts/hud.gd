@@ -752,7 +752,7 @@ const HELP_LEFT := [
 		["Shape", "Z draw, X fade  (press again: straight)", "LT / RT"],
 		["Shot type", "F  (normal, low punch, high flop with a wedge)", "Right stick up"],
 		["Yardage book", "Hold V  (each club's carry from this lie)", "Hold right stick down"],
-		["Speed up", "Hold Space while the ball flies", "Hold A"],
+		["Speed up", "Hold Space while it flies; tap after it stops", "Hold A"],
 	]],
 	["ON THE COURSE", [
 		["Landing view", "C  (press again: how the ball sits)", "Y"],
@@ -1843,6 +1843,7 @@ class SwingMeter extends Control:
 	var accuracy := 0.0      # result, shown after the click
 	var show_result := false
 	var putter := false
+	var timing_ms := INF     # round 103: the tap's offset from the line in ms (+ early); INF = none
 	const ZONE := 0.045      # half-height of the sweet spot (round 8: a little wider)
 	var zone_scale := 1.0    # round 32: the swing setting widens or narrows it
 	const LOW := -0.22       # bottom of the bar (the miss zone ends here)
@@ -1916,7 +1917,10 @@ class SwingMeter extends Control:
 		# The sweet spot: a gold band with the line through it.
 		var zy0 := bar_y(ZONE * zone_scale)
 		var zy1 := bar_y(-ZONE * zone_scale)
-		draw_rect(Rect2(x0 - 4, zy0, W + 8, zy1 - zy0), Color(Hud.ACCENT, 0.55))
+		# Round 103: the band lights up while the falling marker is in it,
+		# so the moment reads at a glance (the window itself is unchanged).
+		var lit := locked_power >= 0.0 and not show_result and needle > -0.9 and absf(needle) <= ZONE * zone_scale
+		draw_rect(Rect2(x0 - 4, zy0, W + 8, zy1 - zy0), Color(Hud.ACCENT, 0.9 if lit else 0.55))
 		draw_line(Vector2(x0 - 10, y_zero), Vector2(x0 + W + 10, y_zero), Hud.ACCENT, 3.0)
 		# Pin flag: the power that would reach the hole with no wind.
 		if pin_power > 0.0 and pin_power <= 1.05:
@@ -1934,8 +1938,9 @@ class SwingMeter extends Control:
 		if m > -1.0:
 			var my := bar_y(maxf(m, LOW))
 			draw_rect(Rect2(x0 - 12, my - 4, W + 24, 8), Color(0.05, 0.05, 0.05, 0.85))
-			draw_rect(Rect2(x0 - 10, my - 2, W + 20, 4), Color(1, 1, 1))
-			draw_colored_polygon(PackedVector2Array([Vector2(x0 + W + 12, my), Vector2(x0 + W + 22, my - 7), Vector2(x0 + W + 22, my + 7)]), Color(1, 1, 1))
+			var mc := Color(1.0, 0.93, 0.62) if lit else Color(1, 1, 1)
+			draw_rect(Rect2(x0 - 10, my - 2, W + 20, 4), mc)
+			draw_colored_polygon(PackedVector2Array([Vector2(x0 + W + 12, my), Vector2(x0 + W + 22, my - 7), Vector2(x0 + W + 22, my + 7)]), mc)
 		# Power readout at the top.
 		var pct := "%d%%" % roundi(p * 100.0) if p > 0.0 else "POWER"
 		var fs := 34 if p > 0.0 else 22
@@ -1957,9 +1962,27 @@ class SwingMeter extends Control:
 			if _chip == null:
 				_chip = Hud.card_style(Hud.PANEL)
 			var tw := hud.f_cond.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
-			draw_style_box(_chip, Rect2(146, y_zero - 22, tw + 24, 42))
-			draw_rect(Rect2(146, y_zero - 22, 4, 42), col)
+			# Round 103: honest timing under the result, on the same card:
+			# how many milliseconds early or late the tap was.
+			var tl := timing_text(timing_ms)
+			var ch := 42.0
+			if tl != "":
+				tw = maxf(tw, hud.f_cond_semi.get_string_size(tl, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x)
+				ch = 64.0
+			draw_style_box(_chip, Rect2(146, y_zero - 22, tw + 24, ch))
+			draw_rect(Rect2(146, y_zero - 22, 4, ch), col)
 			draw_string(hud.f_cond, Vector2(160, y_zero + 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, col)
+			if tl != "":
+				draw_string(hud.f_cond_semi, Vector2(160, y_zero + 34), tl, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(Hud.TEXT, 0.8))
+
+	## Round 103: "12 MS EARLY", "30 MS LATE", "0 MS" (dead on), or "" for none.
+	static func timing_text(ms: float) -> String:
+		if ms == INF or is_nan(ms):
+			return ""
+		var n := roundi(absf(ms))
+		if n == 0:
+			return "0 MS · ON THE LINE"
+		return "%d MS %s" % [n, "EARLY" if ms > 0.0 else "LATE"]
 
 
 class Minimap extends Control:

@@ -127,6 +127,24 @@ var _glide_len := 1.0
 var _g_pos := Vector3.ZERO
 var _g_look := Vector3.ZERO
 var _g_off := Vector3.ZERO   # eased pull clear of trees during the glide
+# Round 103: Space hurries the rest of a glide. The clock runs faster,
+# eased up to speed over a few frames so the move quickens rather than jumps.
+var _glide_rate := 1.0
+var _glide_rate_to := 1.0
+const GLIDE_RATE_EASE := 22.0     # 1/s: about 0.1 s to come up to speed
+
+
+## Round 103: makes the rest of the glide take about `sec` seconds (a
+## glide already that close to the end is left alone). Returns about how
+## long is left after the call.
+func hurry_glide(sec: float) -> float:
+	if _glide_t < 0.0:
+		return 0.0
+	var left := (_glide_len - _glide_t) / _glide_rate
+	if left <= sec:
+		return left
+	_glide_rate_to = maxf(_glide_rate_to, (_glide_len - _glide_t) / sec)
+	return sec + 1.0 / GLIDE_RATE_EASE
 
 
 ## Starts the glide from wherever the camera is now; returns its length.
@@ -142,6 +160,8 @@ func glide_to_aim() -> float:
 	# the ball peaks near 110 degrees a second instead of 130 to 250.
 	_glide_len = clampf(0.95 + 1.9 * turn / PI + dist / 70.0, 0.95, 3.0)
 	_glide_t = 0.0
+	_glide_rate = 1.0
+	_glide_rate_to = 1.0
 	_g_pos = global_position
 	_g_look = look
 	_g_lens = _lens
@@ -361,7 +381,9 @@ func _process(dt: float) -> void:
 		# The glide follows the clock exactly (it is a fixed path, so a
 		# long frame can't throw it); a tighter cap made slow laptop frames
 		# lag and then catch up, a small stutter in the sweep.
-		_glide_step(minf(dt, 0.12))
+		if _glide_rate_to > _glide_rate:
+			_glide_rate = lerpf(_glide_rate, _glide_rate_to, 1.0 - exp(-minf(dt, 0.12) * GLIDE_RATE_EASE))
+		_glide_step(minf(dt, 0.12) * _glide_rate)
 	else:
 		var r := _damp(global_position, target_pos, _pos_vel, 1.0 / follow_speed, h)
 		global_position = r[0]
@@ -385,7 +407,7 @@ func _process(dt: float) -> void:
 		# easing in early for a tree that is about to cross the view, so the
 		# pull no longer has to jump a metre or two in a frame or two.
 		if _glide_t >= 0.0:
-			var ahead: Vector3 = _glide_path(_glide_t + 0.33)[0]
+			var ahead: Vector3 = _glide_path(_glide_t + 0.33 * _glide_rate)[0]
 			var pre := _clear_of_trees(_anchor, ahead, 1.6) - ahead
 			if pre.length() > want.length() + 0.05:
 				want = pre
