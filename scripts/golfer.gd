@@ -260,6 +260,9 @@ func _ready() -> void:
 	var seen := SeenCheck.new()
 	seen.golfer = self
 	seen.process_priority = 101
+	# Round 104: also while the game is paused, where photo mode can turn
+	# the camera round to him.
+	seen.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(seen)
 	_idle_rng.seed = 7151
 	_make_club()
