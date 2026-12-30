@@ -752,7 +752,7 @@ const HELP_LEFT := [
 		["Shape", "Z draw, X fade  (press again: straight)", "LT / RT"],
 		["Shot type", "F  (normal, low punch, high flop with a wedge)", "Right stick up"],
 		["Yardage book", "Hold V  (each club's carry from this lie)", "Hold right stick down"],
-		["Speed up", "Hold Space while the ball flies", "Hold A"],
+		["Speed up", "Hold Space while it flies; tap after it stops", "Hold A"],
 	]],
 	["ON THE COURSE", [
 		["Landing view", "C  (press again: how the ball sits)", "Y"],

@@ -1337,7 +1337,9 @@ func _begin_downswing() -> void:
 	hud.meter.accuracy = accuracy
 	# Round 103: how early or late the tap was, in milliseconds, shown under
 	# the result (none for a swing with no tap at all).
-	timing_ms = accuracy / maxf(return_rate, 0.01) * 1000.0
+	# (A tap while the marker still hangs at the top is early by the rest
+	# of the hang as well.)
+	timing_ms = (accuracy / maxf(return_rate, 0.01) + _return_hold) * 1000.0
 	hud.meter.timing_ms = timing_ms if accuracy > MISS_AT + 0.001 else INF
 	hud.meter.show_result = true
 	hud.meter.pulse()
@@ -1831,6 +1833,7 @@ func _on_ball_stopped() -> void:
 	if champ:
 		_crowd_prep()
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
+	hud.hint("Space to move on")     # round 103
 	if autoplay and not human_pace:
 		result_wait = 0.4
 	_walk_early()
