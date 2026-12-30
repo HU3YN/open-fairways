@@ -595,33 +595,11 @@ func _warm_up() -> void:
 
 
 func _start_flyover() -> void:
-	var gd := layout.green_dir
-	var pin := _v3(layout.pin)
-	var d0 := layout.route_dir(0.0)
-	var pts: Array[Vector3] = []
-	var looks: Array[Vector3] = []
-	pts.append(pin + Vector3(gd.x, 0, gd.y) * 25.0 + Vector3.UP * 30.0)
-	looks.append(pin)
-	var L := layout.length_m
-	for u in [0.7, 0.4]:
-		var p := layout.route_point(L * u)
-		pts.append(_v3(p) + Vector3.UP * 45.0)
-		looks.append(_v3(layout.route_point(L * (u - 0.25))))
-	var d3 := Vector3(aim_dir.x, 0, aim_dir.y)
-	pts.append(ball_pos - Vector3(d0.x, 0, d0.y) * 10.0 + Vector3.UP * 7.0)
-	looks.append(ball_pos + d3 * 20.0)
-	var r3 := Vector3(-d3.z, 0.0, d3.x)
-	var dur := 5.0
-	if champ:
-		# Broadcast touch: a low, face-on look at the golfer on the tee
-		# before the camera settles behind for the shot.
-		pts.append(ball_pos + r3 * 3.4 + d3 * 3.2 + Vector3.UP * 1.25)
-		looks.append(ball_pos - r3 * 0.7 + Vector3.UP * 1.05)
-		dur = 7.0
-		# Round 8: no lower-third caption here; the hole card says it all.
-	pts.append(ball_pos - d3 * 5.6 + r3 * 0.9 + Vector3.UP * 1.95)
-	looks.append(ball_pos + d3 * 30.0 + Vector3.UP * 2.5)
-	cam.start_flyover(pts, looks, dur)
+	# Round 105: the path is planned by the camera rig (also used by
+	# tools/flyover_check.gd).
+	var plan := cam.flyover_plan(layout, ball_pos, aim_dir, champ != null)
+	var dur: float = plan[2]
+	cam.start_flyover(plan[0], plan[1], dur, plan[3], plan[4])
 	hud.intro_card.present(layout, world.terrain, holes[hole_k] + 1, champ != null, {"wind": wind_mph, "hold": dur + 1.5, "yards": _hole_yards})
 	_set_state(S.FLYOVER)
 	hud.hint("Space to skip the flyover")

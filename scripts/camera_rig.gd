@@ -75,6 +75,11 @@ var fly_points: Array[Vector3] = []
 var fly_looks: Array[Vector3] = []
 var fly_t := 0.0
 var fly_len := 5.5
+var fly_cut := -1              # round 105: first point after a cut (-1: none)
+var fly_cut_t := 0.0           # seconds before that cut
+var fly_cum := PackedFloat32Array()
+var _fly_cut_pending := false
+var _fly_snap := false
 
 # Drive (round 66): where the cart is and how fast it goes (m/s, negative
 # in reverse); the camera sits behind and above, a little further back at
@@ -334,13 +339,137 @@ func replay_cut(i: int) -> void:
 	_rp_fov = clampf(rad_to_deg(2.0 * atan(32.0 / maxf(global_position.distance_to(ball), 1.0))), 16.0, BASE_FOV)
 
 
-func start_flyover(points: Array[Vector3], looks: Array[Vector3], dur: float) -> void:
+func start_flyover(points: Array[Vector3], looks: Array[Vector3], dur: float, cut: int = -1, cut_t: float = 0.0) -> void:
 	mode = Mode.FLYOVER
 	fly_points = points
 	fly_looks = looks
 	fly_t = 0.0
 	fly_len = dur
+	fly_cut = cut if cut > 0 and cut < points.size() - 1 else -1
+	fly_cut_t = cut_t if fly_cut > 0 else 0.0
+	_fly_cut_pending = fly_cut > 0
+	# Round 105: distance along the path to each point, so the camera moves
+	# at an eased, steady speed however unevenly the points are spaced.
+	fly_cum = PackedFloat32Array()
+	var c0 := maxi(fly_cut, 0)
+	var acc := 0.0
+	for i in range(c0, points.size()):
+		if i > c0:
+			acc += points[i].distance_to(points[i - 1])
+		fly_cum.append(acc)
 	snap()
+
+
+## Round 105: the flyover before a hole, planned so it never swings back
+## and forth. It used to fly from beyond the green back to the tee facing
+## the tee, then turn right round over the golfer (and in a championship
+## round swing out to face him and back again): the turns the player saw
+## as the camera flipping about. Now it is one pull-back: it opens short of
+## the green looking at the flag, then draws back along the hole (a
+## smoothed line through the doglegs, so no corners), rising over the
+## middle, facing down the hole, its heading turning steadily one way from
+## the flag to the aim line, and settles
+## exactly into the aim view behind the golfer, so the hand-over is seamless.
+## A championship round opens on the low face-on look at the golfer first
+## and cuts (a broadcast cut, not a swing) to the green.
+## Returns [camera points, look points, seconds, index of the first point
+## after the cut (-1: none), seconds before the cut].
+func flyover_plan(layout: HoleLayout, ball_pos: Vector3, p_aim: Vector2, champ: bool) -> Array:
+	var spot := _aim_spot(ball_pos, p_aim, false)
+	var end_p: Vector3 = spot[0]
+	var end_look: Vector3 = spot[1]
+	var pin := _g3(layout.pin)
+	var L: float = layout.route_cum[layout.route_cum.size() - 1]
+	var pts: Array[Vector3] = []
+	var looks: Array[Vector3] = []
+	var cut := -1
+	var cut_t := 0.0
+	var dur := 5.0
+	if champ:
+		# Broadcast touch: a low, face-on look at the golfer on the tee,
+		# drifting a little, before the cut to the green.
+		var d3 := Vector3(p_aim.x, 0, p_aim.y)
+		var r3 := Vector3(-d3.z, 0.0, d3.x)
+		var lk := ball_pos - r3 * 0.7 + Vector3.UP * 1.05
+		pts.append(ball_pos + r3 * 3.4 + d3 * 3.2 + Vector3.UP * 1.25)
+		pts.append(ball_pos + r3 * 3.9 + d3 * 2.7 + Vector3.UP * 1.4)
+		looks.append(lk)
+		looks.append(lk + Vector3.UP * 0.05)
+		cut = 2
+		cut_t = 1.8
+		dur = 7.0
+	# Along the hole: from short of the green back to the tee.
+	var s0 := maxf(L - clampf(L * 0.12, 28.0, 45.0), L * 0.6)
+	var n := 36
+	var hor: Array[Vector2] = []
+	for k in n + 1:
+		var sk := s0 * (1.0 - float(k) / n)
+		# The route bends at its corners: average it over about 70 m so
+		# the path (and the heading) turns gradually.
+		var w := minf(35.0, minf(sk, L - sk) + 8.0)
+		var acc := Vector2.ZERO
+		for j in 7:
+			acc += layout.route_point(clampf(sk + w * (j / 3.0 - 1.0), 0.0, L))
+		hor.append(acc / 7.0)
+	# The last stretch: from over the ball to the aim spot behind him.
+	var e2 := Vector2(end_p.x, end_p.z)
+	var b2 := Vector2(ball_pos.x, ball_pos.z)
+	var last := hor[hor.size() - 1]
+	hor[hor.size() - 1] = last.lerp(b2, 0.5)
+	for k in 3:
+		hor.append(b2.lerp(e2, (k + 1) / 3.0))
+	# Heights: low over the green, high over the middle, down behind the
+	# golfer; never closer than 9 m to the ground under the middle of it.
+	var cum := PackedFloat32Array([0.0])
+	for k in range(1, hor.size()):
+		cum.append(cum[k - 1] + hor[k].distance_to(hor[k - 1]))
+	var tot_len := cum[cum.size() - 1]
+	var hs := PackedFloat32Array()
+	var m := hor.size()
+	for k in m:
+		var q := cum[k] / maxf(tot_len, 1.0)
+		var base := lerpf(pin.y + 17.0, ball_pos.y + 5.5, q) + 30.0 * pow(sin(PI * q), 1.3)
+		if k >= m - 4:
+			# Over the ball and down to the aim spot.
+			var a := float(k - (m - 4)) / 3.0
+			base = lerpf(ball_pos.y + 5.5, end_p.y, a * a * (3.0 - 2.0 * a))
+		elif k > 0:
+			var g := 0.0
+			for j in 5:
+				var t := hor[k].lerp(hor[mini(k + 1, m - 1)], j / 4.0)
+				g = maxf(g, terrain.height(t.x, t.y))
+			base = maxf(base, g + 9.0)
+		hs.append(base)
+	# Smooth the heights (the ends stay put).
+	for _it in 3:
+		var hs2 := hs.duplicate()
+		for k in range(1, m - 4):
+			hs2[k] = maxf(hs[k], (hs[k - 1] + hs[k] * 2.0 + hs[k + 1]) * 0.25)
+		hs = hs2
+	# Its heading turns steadily, one way, from facing the flag to facing
+	# down the aim line; how far it looks and how far down eases from the
+	# flag to the aim view's look point over the last part.
+	var h0 := atan2(pin.x - hor[0].x, pin.z - hor[0].y)
+	var h1 := atan2(end_look.x - end_p.x, end_look.z - end_p.z)
+	var dh := wrapf(h1 - h0, -PI, PI)
+	var end_d := Vector2(end_look.x - end_p.x, end_look.z - end_p.z).length()
+	for k in m:
+		var cp := Vector3(hor[k].x, hs[k], hor[k].y)
+		pts.append(cp)
+		var q := cum[k] / maxf(tot_len, 1.0)
+		var hd := h0 + dh * smoothstep(0.0, 1.0, q)
+		var wl := smoothstep(0.62, 1.0, q)
+		var dist := lerpf(maxf(hor[k].distance_to(layout.pin), 30.0), end_d, wl)
+		var lk := cp + Vector3(sin(hd), 0.0, cos(hd)) * dist
+		lk.y = lerpf(pin.y, end_look.y, wl)
+		looks.append(lk)
+	pts[pts.size() - 1] = end_p
+	looks[looks.size() - 1] = end_look
+	return [pts, looks, dur, cut, cut_t]
+
+
+func _g3(p: Vector2) -> Vector3:
+	return Vector3(p.x, terrain.height(p.x, p.y), p.y)
 
 
 func flyover_done() -> bool:
@@ -359,6 +488,13 @@ func _process(dt: float) -> void:
 	if frozen:
 		return
 	_update_targets(dt)
+	if _fly_snap:
+		# Round 105: the cut in a championship flyover is a cut.
+		_fly_snap = false
+		global_position = target_pos
+		look = target_look
+		_pos_vel = Vector3.ZERO
+		_look_vel = Vector3.ZERO
 	# Round 11: keep the target itself above the ground, so the spring eases
 	# the camera up over a rise instead of the hard clamp below shoving it
 	# up a little every frame (a visible shudder when chasing a low ball or
@@ -728,11 +864,22 @@ func _update_targets(dt: float) -> void:
 			follow_speed = 5.0
 		Mode.FLYOVER:
 			fly_t += dt
-			var u := clampf(fly_t / fly_len, 0.0, 1.0)
-			u = u * u * (3.0 - 2.0 * u)
-			target_pos = _sample(fly_points, u)
-			target_look = _sample(fly_looks, u)
 			follow_speed = 6.0
+			if fly_cut > 0 and fly_t < fly_cut_t:
+				# The shot before the cut: a slow drift between two spots.
+				var a := smoothstep(0.0, 1.0, fly_t / fly_cut_t)
+				target_pos = fly_points[0].lerp(fly_points[1], a)
+				target_look = fly_looks[0].lerp(fly_looks[1], a)
+				return
+			# The first frame after it: snap (see _process).
+			if _fly_cut_pending:
+				_fly_cut_pending = false
+				_fly_snap = true
+			var u := clampf((fly_t - fly_cut_t) / maxf(fly_len - fly_cut_t, 0.01), 0.0, 1.0)
+			u = u * u * (3.0 - 2.0 * u)
+			var f := _arc_index(u)
+			target_pos = _sample_i(fly_points, f, maxi(fly_cut, 0))
+			target_look = _sample_i(fly_looks, f, maxi(fly_cut, 0))
 		Mode.ORBIT:
 			orbit_a += dt * orbit_speed
 			target_pos = orbit_center + Vector3(cos(orbit_a) * orbit_r, orbit_h, sin(orbit_a) * orbit_r)
@@ -794,13 +941,32 @@ func _clear_of_trees(from: Vector3, to: Vector3, min_d: float) -> Vector3:
 
 
 ## Smooth curve through the points (Catmull-Rom), u from 0 to 1.
+## Round 105: the point index (with its fraction) a fraction u of the way
+## along the flyover path by distance (after any cut).
+func _arc_index(u: float) -> float:
+	var c0 := maxi(fly_cut, 0)
+	if fly_cum.size() < 2 or fly_cum.size() != fly_points.size() - c0:
+		return c0 + u * (fly_points.size() - 1 - c0)
+	var d := u * fly_cum[fly_cum.size() - 1]
+	var i := fly_cum.bsearch(d) - 1
+	i = clampi(i, 0, fly_cum.size() - 2)
+	var seg := fly_cum[i + 1] - fly_cum[i]
+	var t := 0.0 if seg <= 0.0001 else clampf((d - fly_cum[i]) / seg, 0.0, 1.0)
+	return c0 + i + t
+
+
 func _sample(pts: Array[Vector3], u: float) -> Vector3:
+	return _sample_i(pts, u * (pts.size() - 1))
+
+
+## Catmull-Rom through the points at index f (a fraction between points),
+## not reaching back before a cut.
+func _sample_i(pts: Array[Vector3], f: float, lo: int = 0) -> Vector3:
 	if pts.size() == 1:
 		return pts[0]
-	var f := u * (pts.size() - 1)
 	var i := clampi(int(f), 0, pts.size() - 2)
-	var t := f - i
-	var p0 := pts[maxi(i - 1, 0)]
+	var t := clampf(f - i, 0.0, 1.0)
+	var p0 := pts[maxi(i - 1, lo)]
 	var p1 := pts[i]
 	var p2 := pts[i + 1]
 	var p3 := pts[mini(i + 2, pts.size() - 1)]
