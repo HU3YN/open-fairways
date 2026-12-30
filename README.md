@@ -15,6 +15,7 @@ The ready-to-play builds are in the [`builds/`](builds) folder:
 
 - **Windows:** [`builds/OpenFairways-windows.zip`](builds/OpenFairways-windows.zip)
 - **Linux:** [`builds/OpenFairways-linux.zip`](builds/OpenFairways-linux.zip)
+- **macOS:** [`builds/OpenFairways-macOS.zip`](builds/OpenFairways-macOS.zip) (Apple chip and Intel Macs)
 
 On GitHub, open the zip and press the download button (the arrow at the top
 right of the file view). More pictures are in [`screenshots/`](screenshots).
@@ -49,6 +50,23 @@ Around every hole the course is alive: clouds drift, gusts roll across the grass
 
 Unzip `OpenFairways-linux.zip`, then run `./OpenFairways.x86_64` (you may need
 `chmod +x OpenFairways.x86_64` first).
+
+### macOS
+
+1. Unzip `OpenFairways-macOS.zip` (double-click it). You get `Open Fairways.app`.
+2. Move it to your Applications folder if you like.
+3. The first time, open it like this, because the app isn't signed by an
+   Apple developer account:
+   - Right-click (or Control-click) `Open Fairways.app`, choose Open, then
+     Open again in the box that appears.
+   - If macOS only offers "Move to Trash" or "Done", click Done, then open
+     System Settings > Privacy & Security, scroll down to the line about
+     "Open Fairways" and click Open Anyway, then Open.
+4. After that it opens with a normal double-click.
+
+On a Mac with an Apple chip (M1, M2 and later) the game runs on the full
+renderer (Metal) in laptop mode. On an Intel Mac it switches to the lighter
+OpenGL renderer each time it starts, so the screen may flash once.
 
 ### From the source
 
@@ -241,7 +259,7 @@ and is about real physics you can check against a launch monitor.
 
 ## Building it yourself
 
-In Godot: Project > Export > Windows > Export Project. You need Godot's
+In Godot: Project > Export > Windows (or Linux or macOS) > Export Project. You need Godot's
 export templates (Editor > Manage Export Templates > Download).
 
 To rebuild the golfer model you need the MakeHuman data folder
