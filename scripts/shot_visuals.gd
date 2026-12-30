@@ -28,6 +28,12 @@ var camera: Camera3D
 var show_arc := false
 var show_putt := false
 var tracer_alpha := 0.0
+## Round 102: off the tee the ball sits up on a peg (a driver's ball about
+## an inch up, so half of it shows above the clubface; irons barely off the
+## grass). Only the drawn ball is lifted; the flight starts as before.
+var tee_lift := 0.0
+var peg: MeshInstance3D
+var _peg_keep := false
 
 
 func _ready() -> void:
@@ -59,6 +65,24 @@ func _ready() -> void:
 	ball_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ball_shadow.visible = false
 	add_child(ball_shadow)
+
+	# Round 102: the tee peg: a tapered white wooden peg, its cupped head
+	# just under the ball. One tiny mesh, no shadow, only seen off a tee.
+	peg = MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.0062
+	pm.bottom_radius = 0.0016
+	pm.height = PEG_LEN
+	pm.radial_segments = 8
+	pm.rings = 1
+	peg.mesh = pm
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = Color(0.9, 0.89, 0.84)
+	pmat.roughness = 0.7
+	peg.material_override = pmat
+	peg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	peg.visible = false
+	add_child(peg)
 
 	tracer = _ribbon_node(tracer_mesh, Color(1.0, 0.97, 0.9))
 	arc = _ribbon_node(arc_mesh, Color(1, 1, 1))
@@ -94,8 +118,29 @@ func _ribbon_node(m: ImmediateMesh, c: Color) -> MeshInstance3D:
 	return mi
 
 
+const PEG_LEN := 0.054
+
+
+## Round 102: lift > 0 tees the ball up that far (metres from the turf to
+## the bottom of the ball) with the peg under it; 0 takes the ball off the
+## peg, and keep_peg leaves the peg standing where it was (an iron's tee
+## stays in the ground; a driver knocks its tee away).
+## A negative lift sinks a resting ball into long grass or sand instead.
+func set_tee(lift: float, keep_peg := false) -> void:
+	tee_lift = lift
+	_peg_keep = keep_peg and peg.visible
+	if lift <= 0.0 and not _peg_keep and peg.visible:
+		peg.visible = false
+
+
 func set_ball(p: Vector3, on_ground := true) -> void:
-	ball_mesh.global_position = p
+	ball_mesh.global_position = p + Vector3.UP * tee_lift
+	if tee_lift > 0.0:
+		# Head just under the ball, the rest pushed into the turf.
+		peg.global_position = p + Vector3.UP * (tee_lift - BallPhysics.RADIUS * 0.12 - PEG_LEN * 0.5 - BallPhysics.RADIUS + 0.004)
+		if not peg.visible:
+			peg.visible = true
+	p += Vector3.UP * tee_lift
 	var s := 1.0
 	if camera:
 		var d := camera.global_position.distance_to(p)

@@ -884,12 +884,47 @@ func _process(dt: float) -> void:
 	_update_wind_widget()
 	# Round 85: no contact shadow once the ball is in the water or the cup.
 	var ball_down := state == S.FLIGHT and (ball.state == BallPhysics.State.WATER or ball.state == BallPhysics.State.HOLED)
+	_update_tee_peg()
 	vis.set_ball(_rp_pos if state == S.REPLAY else (ball_pos if state != S.FLIGHT else ball.pos), not ball_down)
 
 
 ## Round 103: a tap after this long skips the rest of the shot's result.
 const RESULT_SKIP_AFTER := 0.3
 var result_skipped := 0      # for the flow test
+
+
+## Round 102: off the tee the ball is teed up: a driver about an inch off
+## the turf, a fairway wood a little lower, an iron or wedge barely above
+## the grass. The peg of an iron stays in the ground after the shot, a
+## wood's flies away; both go when the result comes up.
+const TEE_LIFT := {"wood": 0.022, "iron": 0.006, "wedge": 0.004}
+
+
+## Round 102: and a ball at rest sits down into longer grass: about a
+## third of it hidden in the rough (less when it sits up, more for a flier),
+## a little into the first cut and the sand, deeper when plugged.
+const LIE_DROP := {
+	HoleLayout.Surf.ROUGH: 0.011, HoleLayout.Surf.FIRST_CUT: 0.005, HoleLayout.Surf.FRINGE: 0.002,
+	HoleLayout.Surf.SAND: 0.005, HoleLayout.Surf.WASTE: 0.003, HoleLayout.Surf.FAIRWAY: 0.001,
+}
+const LIE_MOD_DROP := {"sitting": 0.003, "flier": 0.008, "buried": 0.015, "divot": 0.007}
+
+
+func _update_tee_peg() -> void:
+	var lift := 0.0
+	var keep := false
+	var kind: String = Clubs.BAG[club]["kind"]
+	var addressing := state in [S.AIM, S.BACKSWING, S.RETURN, S.SWING]
+	if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER and addressing:
+		lift = TEE_LIFT.get(kind, 0.0)
+		if club != Clubs.DRIVER and kind == "wood":
+			lift = 0.012
+	elif state == S.FLIGHT and lie == HoleLayout.Surf.TEE and kind != "wood":
+		keep = true
+	elif addressing:
+		lift = -float(LIE_MOD_DROP.get(lie_mod, LIE_DROP.get(lie, 0.0)))
+	if lift != vis.tee_lift or (not keep and vis.peg.visible and lift == 0.0):
+		vis.set_tee(lift, keep)
 
 
 ## Round 8: marshals raise QUIET signs while the player sets up.
