@@ -126,7 +126,10 @@ static func collision(type: String) -> Dictionary:
 ## laptop mode at a distance: the same crown shapes in the same places (the
 ## random numbers run exactly as for the detailed tree), with a simpler
 ## core and every third leaf card, a little larger.
-static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool, far_twin := false) -> ArrayMesh:
+## lite_core (round 106, laptop mode): the detailed tree with the twin's
+## simpler solid core (a quarter of its triangles) under all of the leaf
+## cards, which make the crown's outline, so it reads the same.
+static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool, far_twin := false, lite_core := false) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(type) + variant * 977
 	var st := SurfaceTool.new()
@@ -173,7 +176,7 @@ static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi:
 		# A darker solid core so you can't see through the crown, then
 		# many small leaf cards around it for a leafy outline.
 		var core := tone * 0.78
-		_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 1 if (far_twin or not hi) else 2, rng, 0.2 if hi else 0.12)
+		_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 1 if (far_twin or lite_core or not hi) else 2, rng, 0.2 if hi else 0.12)
 		_add_leaf_cards(st, c, r, Color(tone.r, tone.g, tone.b, 1.0), 70 if hi else 26, rng, 3 if far_twin else 1)
 	return st.commit()
 

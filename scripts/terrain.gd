@@ -320,6 +320,71 @@ func _chunk_mesh(ci: int, cj: int, w: int, h: int) -> ArrayMesh:
 const CUSTOM_FLAGS := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
 
+## Round 106 (laptop mode): the ground as the sun's shadow passes see it, on
+## a grid every `k` cells (a quarter of the triangles at k = 2) in the same
+## chunks. Only for the shadow map: hills and mounds still shade the ground
+## behind them, and the ground shader pushes it 0.3 m away from the sun
+## there, far more than the coarse grid strays from the fine one.
+func build_shadow_chunks(k := 2) -> Array[ArrayMesh]:
+	var out: Array[ArrayMesh] = []
+	var ci := 0
+	while ci < nx - 1:
+		var cj := 0
+		while cj < nz - 1:
+			out.append(_coarse_chunk(ci, cj, mini(CHUNK, nx - 1 - ci), mini(CHUNK, nz - 1 - cj), k))
+			cj += CHUNK
+		ci += CHUNK
+	return out
+
+
+func _coarse_chunk(ci: int, cj: int, w: int, h: int, k: int) -> ArrayMesh:
+	var xs := PackedInt32Array()
+	var i := 0
+	while i < w:
+		xs.append(ci + i)
+		i += k
+	xs.append(ci + w)
+	var zs := PackedInt32Array()
+	var j := 0
+	while j < h:
+		zs.append(cj + j)
+		j += k
+	zs.append(cj + h)
+	var vw := xs.size()
+	var vh := zs.size()
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	verts.resize(vw * vh)
+	norms.resize(vw * vh)
+	for b in vh:
+		for a in vw:
+			var gi := xs[a]
+			var gj := zs[b]
+			verts[b * vw + a] = Vector3(origin.x + gi * STEP, heights[gj * nx + gi], origin.y + gj * STEP)
+			norms[b * vw + a] = _smooth_normal(gi, gj)
+	var idx := PackedInt32Array()
+	idx.resize((vw - 1) * (vh - 1) * 6)
+	var n := 0
+	for b in vh - 1:
+		for a in vw - 1:
+			var p0 := b * vw + a
+			idx[n] = p0
+			idx[n + 1] = p0 + 1
+			idx[n + 2] = p0 + vw
+			idx[n + 3] = p0 + 1
+			idx[n + 4] = p0 + vw + 1
+			idx[n + 5] = p0 + vw
+			n += 6
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 func _edge(si: int, sj: int, count: int, step_j: int, step_i: int, _axis: int, reverse := false) -> Array:
 	var pts: Array = []
 	for k in count + 1:
@@ -334,7 +399,18 @@ func _edge(si: int, sj: int, count: int, step_j: int, step_i: int, _axis: int, r
 ## Far land out to the horizon. The coarse grid is aligned with the edges
 ## of the detailed grid: vertices on the edge copy the exact edge height,
 ## vertices inside are pushed down so the detailed mesh always wins.
+## Round 106: the far land in `tiles` x `tiles` pieces (same vertices and
+## normals, so no seams), so the renderer skips the pieces behind the
+## camera instead of drawing all 5 km of it every frame.
+func build_outer_tiles(tiles := 6) -> Array[ArrayMesh]:
+	return _outer(tiles)
+
+
 func build_outer_mesh() -> ArrayMesh:
+	return _outer(1)[0]
+
+
+func _outer(tiles: int) -> Array[ArrayMesh]:
 	var center := layout.bbox.get_center()
 	var cx := floorf(center.x / OUTER_STEP) * OUTER_STEP
 	var cz := floorf(center.y / OUTER_STEP) * OUTER_STEP
@@ -405,12 +481,58 @@ func build_outer_mesh() -> ArrayMesh:
 			idx[m + 5] = c
 			m += 6
 	idx.resize(m)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_CUSTOM0] = cust
-	arrays[Mesh.ARRAY_INDEX] = idx
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, CUSTOM_FLAGS)
-	return mesh
+	var result: Array[ArrayMesh] = []
+	if tiles <= 1:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = norms
+		arrays[Mesh.ARRAY_CUSTOM0] = cust
+		arrays[Mesh.ARRAY_INDEX] = idx
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, CUSTOM_FLAGS)
+		result.append(mesh)
+		return result
+	# Each tile: its own rectangle of the grid (the vertices on a tile's
+	# edge are shared copies, with the same normals).
+	var cells := n - 1
+	var per := int(ceil(float(cells) / tiles))
+	for tj in tiles:
+		for ti in tiles:
+			var i0 := ti * per
+			var j0 := tj * per
+			var i1 := mini(i0 + per, cells)
+			var j1 := mini(j0 + per, cells)
+			if i0 >= i1 or j0 >= j1:
+				continue
+			var w := i1 - i0 + 1
+			var tv := PackedVector3Array()
+			var tn := PackedVector3Array()
+			var tc := PackedFloat32Array()
+			for j in range(j0, j1 + 1):
+				for i in range(i0, i1 + 1):
+					var k := j * n + i
+					tv.append(verts[k])
+					tn.append(norms[k])
+					tc.append_array([FEAT_FAR, FEAT_FAR, FEAT_FAR, 0.0])
+			var ti2 := PackedInt32Array()
+			for j in range(j0, j1):
+				for i in range(i0, i1):
+					var cx0 := ox + i * OUTER_STEP
+					var cz0 := oz + j * OUTER_STEP
+					if cx0 >= x0 - 0.01 and cx0 + OUTER_STEP <= x1 + 0.01 and cz0 >= z0 - 0.01 and cz0 + OUTER_STEP <= z1 + 0.01:
+						continue
+					var a := (j - j0) * w + (i - i0)
+					ti2.append_array([a, a + 1, a + w, a + 1, a + w + 1, a + w])
+			if ti2.is_empty():
+				continue
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = tv
+			arrays[Mesh.ARRAY_NORMAL] = tn
+			arrays[Mesh.ARRAY_CUSTOM0] = tc
+			arrays[Mesh.ARRAY_INDEX] = ti2
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, CUSTOM_FLAGS)
+			result.append(mesh)
+	return result
