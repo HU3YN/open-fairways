@@ -1820,6 +1820,7 @@ class SwingMeter extends Control:
 	var accuracy := 0.0      # result, shown after the click
 	var show_result := false
 	var putter := false
+	var timing_ms := INF     # round 103: the tap's offset from the line in ms (+ early); INF = none
 	const ZONE := 0.045      # half-height of the sweet spot (round 8: a little wider)
 	var zone_scale := 1.0    # round 32: the swing setting widens or narrows it
 	const LOW := -0.22       # bottom of the bar (the miss zone ends here)
@@ -1937,6 +1938,20 @@ class SwingMeter extends Control:
 			draw_style_box(_chip, Rect2(146, y_zero - 22, tw + 24, 42))
 			draw_rect(Rect2(146, y_zero - 22, 4, 42), col)
 			draw_string(hud.f_cond, Vector2(160, y_zero + 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, col)
+			# Round 103: honest timing under the result: how many
+			# milliseconds early or late the tap was (dead on reads 0 MS).
+			var tl := timing_text(timing_ms)
+			if tl != "":
+				draw_string(hud.f_cond_semi, Vector2(150, y_zero + 44), tl, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Hud.DIM)
+
+	## Round 103: "12 MS EARLY", "30 MS LATE", "0 MS" (dead on), or "" for none.
+	static func timing_text(ms: float) -> String:
+		if ms == INF or is_nan(ms):
+			return ""
+		var n := roundi(absf(ms))
+		if n == 0:
+			return "0 MS · ON THE LINE"
+		return "%d MS %s" % [n, "EARLY" if ms > 0.0 else "LATE"]
 
 
 class Minimap extends Control:
