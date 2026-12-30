@@ -79,6 +79,13 @@ static func pick_renderer(opts: Dictionary) -> bool:
 	if OS.has_feature("editor") or opts.has("no-auto-renderer") or _renderer_chosen():
 		return false
 	var method := RenderingServer.get_current_rendering_method()
+	if OS.get_name() == "macOS":
+		# Never write into the signed app bundle (macOS would then call the
+		# app damaged). Apple chips stay on the full renderer (Metal), in
+		# laptop mode; Intel Macs restart on the lighter renderer each time.
+		if method != "gl_compatibility" and adapter_name().to_lower().contains("intel"):
+			return _restart("gl_compatibility")
+		return false
 	var path := _override_path()
 	if method != "gl_compatibility" and is_weak_gpu():
 		# If the folder can't be written, the restart below still picks the
