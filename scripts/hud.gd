@@ -1116,6 +1116,7 @@ func set_fullscreen(full: bool) -> void:
 	cfg.save(Championship.SETTINGS)
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+		fit_window()
 	set_window_label(full)
 
 
@@ -1133,6 +1134,28 @@ static func apply_saved_window() -> void:
 		return
 	var full := String(cfg.get_value("display", DISPLAY_KEY)) == "fullscreen"
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+	if not full:
+		fit_window()
+
+
+## Round 104: a window comes back as big as the whole screen (the game's
+## size is 1920 by 1080, and the system shrinks it only to the screen), so
+## its title bar sat at the very top and its bottom under the taskbar, and
+## "Windowed" looked like nothing had changed. A window that doesn't fit
+## the screen's free area is made 80% of it, centred. One the player has
+## sized themselves is left as it is.
+static func fit_window() -> void:
+	if DisplayServer.get_name() == "headless" or DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
+		return
+	var free := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	var sz := DisplayServer.window_get_size()
+	if free.size.x <= 0 or (sz.x < free.size.x and sz.y < free.size.y - 40):
+		return
+	var w := Vector2i(Vector2(free.size) * 0.8)
+	w.x = mini(w.x, roundi(w.y * 16.0 / 9.0))
+	w.y = mini(w.y, roundi(w.x * 9.0 / 16.0))
+	DisplayServer.window_set_size(w)
+	DisplayServer.window_set_position(free.position + (free.size - w) / 2)
 
 
 ## Round 51 (round 100: drawn like the start menu's rows): one settings
