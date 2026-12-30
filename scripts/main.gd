@@ -343,7 +343,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 func _process(dt: float) -> void:
 	run_t += dt
 	var now := Time.get_ticks_usec()
-	if _res_us > 0:
+	if _res_us > 0 and not opts.has("breakdown"):
 		Perf.update_resolution(get_viewport(), float(now - _res_us) / 1e6)
 	_res_us = now
 	if opts.has("frametimes"):
@@ -471,6 +471,10 @@ func _census() -> void:
 ## Testing only: switches one part of the picture off at a time while
 ## aiming, and prints what each part costs (draw calls, triangles, ms).
 const BREAKDOWN := ["all", "noshadow", "foliage", "crowd", "grass", "flowers", "terrain", "standard", "water", "life_", "all"]
+## Round 106: --bd-list a,b,c measures those stages instead ("builtin" is
+## the shaders made in code, such as Balanced's ground; "shadowonly" the
+## shadow-only stand-ins); --bd-skip N skips N more frames after a switch.
+var _bd_names: Array = BREAKDOWN
 var _bd_stage := -1
 var _bd_frame := 0
 var _bd_sum := [0.0, 0.0, 0.0, 0]
@@ -478,22 +482,27 @@ var _bd_us := 0
 func _breakdown_step() -> void:
 	var now := Time.get_ticks_usec()
 	if _bd_stage < 0:
+		# Round 106: hold the game still (camera, golfer, flight) so every
+		# stage measures the very same view.
+		get_tree().paused = true
+		if opts.has("bd-list"):
+			_bd_names = Array(String(opts["bd-list"]).split(","))
 		_bd_stage = 0
 		_bd_apply()
 	else:
 		_bd_frame += 1
-		if _bd_frame >= 3:   # the first two frames after a switch are skipped
+		if _bd_frame >= 3 + int(opts.get("bd-skip", 0)):   # the first frames after a switch are skipped (shaders compiling)
 			_bd_sum[0] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 			_bd_sum[1] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 			_bd_sum[2] += float(now - _bd_us) / 1000.0
 			_bd_sum[3] += 1
-		if _bd_frame >= 3 + int(opts.get("bd-frames", 4)):
+		if _bd_frame >= 3 + int(opts.get("bd-skip", 0)) + int(opts.get("bd-frames", 4)):
 			var k: float = maxf(_bd_sum[3], 1)
-			print("BREAKDOWN %-10s draws=%5.0f prims=%7.0fk ms=%8.1f" % [BREAKDOWN[_bd_stage], _bd_sum[0] / k, _bd_sum[1] / k / 1000.0, _bd_sum[2] / k])
+			print("BREAKDOWN %-10s draws=%5.0f prims=%7.0fk ms=%8.1f" % [_bd_names[_bd_stage], _bd_sum[0] / k, _bd_sum[1] / k / 1000.0, _bd_sum[2] / k])
 			_bd_sum = [0.0, 0.0, 0.0, 0]
 			_bd_frame = 0
 			_bd_stage += 1
-			if _bd_stage >= BREAKDOWN.size():
+			if _bd_stage >= _bd_names.size():
 				get_tree().quit()
 				return
 			_bd_apply()
@@ -501,14 +510,32 @@ func _breakdown_step() -> void:
 
 
 func _bd_apply() -> void:
-	var what: String = BREAKDOWN[_bd_stage]
+	var what: String = _bd_names[_bd_stage]
 	game.env.sun.shadow_enabled = what != "noshadow"
+	# Round 106: stages that change a setting instead of hiding things:
+	# scale:S (3D resolution), filter:N (sun shadow filter, 0 = hard),
+	# msaa:N (0, 2 or 4).
+	var vp := get_viewport()
+	if not has_meta("bd_scale"):
+		set_meta("bd_scale", vp.scaling_3d_scale)
+		set_meta("bd_msaa", vp.msaa_3d)
+	vp.scaling_3d_scale = float(what.get_slice(":", 1)) if what.begins_with("scale:") else float(get_meta("bd_scale"))
+	vp.msaa_3d = ({0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X}.get(int(what.get_slice(":", 1)), Viewport.MSAA_2X) if what.begins_with("msaa:") else int(get_meta("bd_msaa"))) as Viewport.MSAA
+	# (Otherwise the game's own filter, as Game sets it.)
+	var own := RenderingServer.SHADOW_QUALITY_SOFT_LOW if Perf.laptop else (RenderingServer.SHADOW_QUALITY_SOFT_HIGH if game.quality >= 2 else RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+	RenderingServer.directional_soft_shadow_filter_set_quality((int(what.get_slice(":", 1)) if what.begins_with("filter:") else own) as RenderingServer.ShadowQuality)
+	if what.contains(":"):
+		what = "all"
 	for n in game.find_children("*", "GeometryInstance3D", true, false):
 		var g := n as GeometryInstance3D
 		if not g.has_meta("bd_vis"):
 			g.set_meta("bd_vis", g.visible)
 		var path := _shader_name(g)
-		g.visible = bool(g.get_meta("bd_vis")) and not (what not in ["all", "noshadow"] and path.contains(what))
+		var hide := what not in ["all", "noshadow"] and path.contains(what)
+		if what == "shadowonly":
+			# Round 106: the shadow-only stand-ins (light trees, terrain).
+			hide = g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		g.visible = bool(g.get_meta("bd_vis")) and not hide
 
 
 static func _shader_name(g: GeometryInstance3D) -> String:
@@ -518,7 +545,8 @@ static func _shader_name(g: GeometryInstance3D) -> String:
 	if m == null and g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh and (g as MultiMeshInstance3D).multimesh.mesh and (g as MultiMeshInstance3D).multimesh.mesh.get_surface_count() > 0:
 		m = (g as MultiMeshInstance3D).multimesh.mesh.surface_get_material(0)
 	if m is ShaderMaterial and (m as ShaderMaterial).shader:
-		return (m as ShaderMaterial).shader.resource_path.get_file()
+		var f := (m as ShaderMaterial).shader.resource_path.get_file()
+		return f if f != "" else "builtin"
 	if m is StandardMaterial3D:
 		return "standard"
 	return "none"

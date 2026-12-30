@@ -74,7 +74,8 @@ static var _shader_2s: Shader
 func setup(p_world: HoleWorld, p_quality: int) -> void:
 	world = p_world
 	quality = p_quality
-	model = GolferModel.instantiate()
+	_hq = GolferModel.faces_hq(quality)
+	model = GolferModel.instantiate(_hq)
 	model.scale = Vector3.ONE * 0.97
 	add_child(model)
 	sk = GolferModel.find_skeleton(model)
@@ -409,13 +410,25 @@ func _rest_pos(name: String) -> Vector3:
 	return rest_global[bi[name]].origin
 
 
-static func _get_shader(two_sided: bool) -> Shader:
+static func _get_shader(two_sided: bool, hq := false) -> Shader:
 	if _shader == null:
 		var base: Shader = load("res://shaders/caddy.gdshader")
 		_shader = base
 		_shader_2s = Shader.new()
 		_shader_2s.code = base.code.replace("cull_back", "cull_disabled")
+	if hq:
+		# Round 107: High/Ultra faces (see GolferModel.faces_hq).
+		if _shader_hq == null:
+			_shader_hq = Shader.new()
+			_shader_hq.code = GolferModel.hq_code(_shader.code)
+			_shader_hq_2s = Shader.new()
+			_shader_hq_2s.code = GolferModel.hq_code(_shader_2s.code)
+		return _shader_hq_2s if two_sided else _shader_hq
 	return _shader_2s if two_sided else _shader
+
+static var _shader_hq: Shader
+static var _shader_hq_2s: Shader
+var _hq := false
 
 
 func _recolour() -> void:
@@ -425,14 +438,18 @@ func _recolour() -> void:
 	for s in mi.mesh.get_surface_count():
 		var src := mi.mesh.surface_get_material(s)
 		var name: String = src.resource_name if src else ""
-		var m := GolferModel.material_for(name)
+		# Round 107: start from the material GolferModel gave this surface
+		# (on High/Ultra it carries the measured brim).
+		var m := mi.get_surface_override_material(s) as ShaderMaterial
+		if m == null:
+			m = GolferModel.material_for(name, _hq)
 		# Copy the golfer's settings onto the caddie shader.
 		var params := {}
 		for u in m.shader.get_shader_uniform_list():
 			var un: String = u["name"]
 			params[un] = m.get_shader_parameter(un)
 		var cm := ShaderMaterial.new()
-		cm.shader = _get_shader(name in ["Shirt", "Trousers", "Cap"])
+		cm.shader = _get_shader(name in ["Shirt", "Trousers", "Cap"], _hq)
 		for k in params:
 			if params[k] != null:
 				cm.set_shader_parameter(k, params[k])

@@ -166,12 +166,26 @@ func _build_ground() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		mi.material_override = terrain_mat
+		if Perf.laptop:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-	var outer := MeshInstance3D.new()
-	outer.mesh = terrain.build_outer_mesh()
-	outer.material_override = terrain_mat
-	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(outer)
+	if Perf.laptop:
+		# Round 106: the sun's shadow passes draw the ground from a grid half
+		# as fine (a quarter of the triangles); see Terrain.build_shadow_chunks.
+		for mesh in terrain.build_shadow_chunks(2):
+			var si := MeshInstance3D.new()
+			si.mesh = mesh
+			si.material_override = terrain_mat
+			si.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			add_child(si)
+	# Round 106: the far land in tiles, so the ones behind the camera are
+	# skipped (it was one 210k-triangle mesh drawn whole every frame).
+	for mesh in terrain.build_outer_tiles(6):
+		var outer := MeshInstance3D.new()
+		outer.mesh = mesh
+		outer.material_override = terrain_mat
+		outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(outer)
 
 
 ## Round 76: where tee shots come down (and a par 5's lay-up), for the
@@ -408,7 +422,7 @@ func _build_trees() -> void:
 					# shadow passes); at laptop shadow detail it looks the same.
 					shadow_proxy = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, true, true)
 		if mesh == null:
-			mesh = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi")
+			mesh = TreeFactory.build_mesh(parts[0], int(parts[1]), leaf, bark, parts[2] == "hi", false, Perf.laptop)
 			twin = null
 			# Laptop mode: detailed trees whose square is far from the camera
 			# switch to a lighter twin of the same tree (same crown shapes).

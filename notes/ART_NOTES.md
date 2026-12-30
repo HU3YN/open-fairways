@@ -334,3 +334,58 @@ Realism pass with Balanced first, all in code and shaders; no asset was edited. 
 Requests, if you want to take it further:
 - A **tee peg** model (about 54 mm long, cupped head about 12 mm across, origin at the top of the head, shank along -Y), a couple of colours, to replace the code cylinder.
 - A **sea stack** mesh or two (20 to 40 m tall, rough layered rock, origin at the waterline) with a rock texture; the code ones are faceted vertex colours.
+
+## Round 105 (Claude)
+
+- The player saw the **caddie's belt flashing**. Cause: in `assets/golfer.glb` the trousers' waistband sits within about 2 mm of the belt, and in places pokes up to about 7 mm out through it, so with a coarse depth buffer (laptops, or a few metres away) the light trousers and the dark belt took turns being drawn. Code now draws the Belt and Metal surfaces a quarter of a percent nearer the camera in depth only (`depth_pull` in the golfer and caddie shaders), which fixes it without touching the model.
+- Request, if you rebuild the golfer: tuck the trousers' waistband (and the shirt hem) at least 4 to 5 mm inside the belt all the way round, so the belt never needs the nudge.
+
+## Round 107 (Claude): realistic faces
+
+All in code and shaders; no asset was edited. High and Ultra only (Forward+, not laptop mode: `GolferModel.faces_hq`). Balanced, laptop mode and the lighter renderer compile and draw exactly what they did before: the new shader code sits inside `#ifdef FACE_HQ`, which only the High/Ultra copies of the shaders define (`GolferModel.hq_code`).
+
+### What the code now does on High and Ultra
+
+| | Golfer | Caddie | Gallery |
+|---|---|---|---|
+| Skin scattering | Godot's skin profile (`sss_mode_skin`, red light spreads further than green and blue), strength 0.55 (was 0.32, generic profile) | same | skin profile, strength 0.4 (was none) |
+| Skin finish | roughness 0.62, specular 0.3, glossier lips and T-zone from the vertex alpha (shine 0.2) instead of 0.73 / 0.17 / 0.05 | same (his extra-matte clamp is kept for cloth only) | roughness 0.64, specular 0.26 (was 0.73 / 0.16) |
+| Light through thin skin | ears, nose edges and fingers glow red when the sun is behind (`SSS_TRANSMITTANCE_*`, thickness from the sun's shadow map) | same | no |
+| Eyes | wet: roughness 0.1, clear coat 0.6 at 0.04 roughness, so they hold a sharp catchlight (was 0.27 and a dull 0.12 coat) | same, coat capped at 0.5 | painted eyes get a wet glint up close (roughness 0.14, specular 0.5) |
+| Shade under the cap brim | the brim keeps most of the sky's light off the eyes and upper face (material AO, combined with SSAO by taking the darker) | same | no |
+
+The brim shade is measured from the model when it loads (`GolferModel.brim_of`: the underside height, tip, half width and forehead of the **Cap** surface in the **head** bone's space) and follows the head through a matrix set once a frame (`GolferModel.FaceRig`, two people, a few multiplications each). A new cap or head just works as long as the surfaces stay named `Cap` and `Skin` and the bone `head`; with no cap there is no brim shade.
+
+### Maps the code picks up by name (High and Ultra)
+
+Put any of these next to the other golfer textures and they are used with no code change (golfer and caddie; the caddie's skin-tone tint still multiplies a base colour map). Any surface works, named in lower case: `skin_`, `eyes_`, `hair_`, `cap_`...
+
+| File | Channel | What it does | Import settings |
+|---|---|---|---|
+| `assets/golfer/skin_albedo.png` | RGB | base colour; **replaces** the painted vertex colour on that surface (the vertex alpha still marks glossy lips and T-zone) | defaults (sRGB, VRAM compressed, mipmaps) |
+| `assets/golfer/skin_normal.png` | RGB | tangent-space normal map, OpenGL / Y+ (Blender's convention); blended with the tiling pore detail (`skin_n.png`) | Compress > Normal Map: Enable (like `skin_n.png.import`), mipmaps on |
+| `assets/golfer/skin_rough.png` | G (grey is fine) | roughness; replaces `roughness_base` | defaults (only green is read) |
+| `assets/golfer/skin_ao.png` | R | cavity occlusion (nostrils, eye corners, ear folds, lip line) | defaults |
+| `assets/golfer/skin_sss.png` | R | where light scatters and shines through: white = thin skin (ears, nostrils), black = none (stubble, lips' edge if you like) | defaults |
+
+They are read in the surface's own UVs. The body's UVs are MakeHuman's own layout (with V flipped, `1 - v`, as `tools/build_golfer.py` writes it), so skin maps made for the MakeHuman base mesh line up as they are. Sensible sizes: 2048 for the head and body skin (1024 is enough if the head has its own UV island), 512 for the eyes. On Balanced these files are not loaded; tell Claude if you want the base colour map used there too (one texture read, cheap).
+
+### What would make the faces more realistic (art)
+
+The code side can only light the faces well; how real they look now depends mostly on the head mesh and its textures.
+
+- **Head mesh**: the MakeHuman base head is low detail for close-ups. A head of about 8 to 15k triangles with clean edge loops round the eyes and mouth (so it bends well), real eyelids with thickness, a tear line and a defined lip edge. Keep the bone names (`head`, `neck01`, `eye.L`/`eye.R` if you add them) and the surface names.
+- **Expressions and blinks**: shape keys (blend shapes) on the head: `blink_L`, `blink_R`, `squint`, `smile`, `frown`, `jaw_open`, `brow_up`. Tell Claude the names and the code will blink him every 3 to 6 seconds and use the others for reactions (a made putt, a miss). Shape keys export to glTF and Godot as blend shapes with no extra setup.
+- **Skin textures**: base colour (no baked lighting or shadows: flat, even light), a normal map with pores and fine wrinkles, roughness (oilier nose and forehead, drier cheeks), a cavity/AO map and a scatter mask, as above. Subtle colour variation matters most: redder nose, ears, cheeks and knuckles, bluer-grey stubble area, darker round the eyes.
+- **Eyes**: separate eyeball meshes: an iris/sclera ball (the current eye texture) inside a slightly larger clear **cornea** shell that bulges over the iris (name the surface `Cornea`; tell Claude and it gets a glassy, almost mirror-like material). A thin wet "tear line" strip along the lower lid and a soft shadow card at the top of the eye socket help a lot.
+- **Eyelashes and eyebrows** as alpha cards (strips of hair texture with transparency, a few hundred triangles each) instead of painted vertex colours. Use alpha scissor (cut-out), not blended transparency, so they sort and shadow cheaply. Same for **stubble** if you want it as a short hair-card layer.
+- **Hair** below the cap as hair cards (alpha cut-out strips with a strand texture and a flow direction), not a solid shell; the shader already has a strand highlight (anisotropy) for the `Hair` surface.
+- **Gallery heads**: a better head for the near level of detail only (`*_hi` meshes, people within about 30 to 50 m), with a small face texture shared by all; `*_mid` and `*_far` can stay as they are. Keep the region/part UV coding that `shaders/crowd.gdshader` reads.
+- **Sources** (CC0 or your own work only): MakeHuman / MPFB2 for Blender (the add-on makes CC0 heads, eyes, eyebrow and eyelash cards, and its skins fit the UVs above), Blender's own sculpting and texture painting, Poly Haven and ambientCG for skin-detail and cloth textures. Check each MPFB asset's licence in its library (most system assets are CC0).
+
+### Performance budget per quality
+
+- **Balanced** (the player's laptop): nothing new; keep it that way. Faces there are vertex colours plus one tiling normal map. A new head mesh should add at most about 5k triangles to the golfer and caddie each, and no new textures need to load there.
+- **High**: per character about 30k triangles in all, up to 4 maps of 2048 for skin and 512 for the eyes, lashes and brows as alpha cut-out cards (no blended transparency), shape keys fine. Skin scattering is one screen-space pass that was already running for the golfer's skin.
+- **Ultra**: the same assets as High; there is no separate Ultra face. If a 4096 skin map is ever wanted, it is Ultra only and Claude would load it there only.
+- **Gallery**: hundreds of people are one mesh each drawn many times, so every triangle counts hundreds of times: keep `*_hi` under about 3k triangles, no per-person textures, one shared face map at most.

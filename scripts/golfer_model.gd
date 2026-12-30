@@ -46,6 +46,25 @@ uniform float anisotropy_amount = 0.0; // stretched highlights along hair strand
 uniform float ao_floor = 1.0;          // darkens creases: vertex colour brightness below this
 
 uniform float fade = 1.0;
+// Round 105: a depth-only nudge toward the camera for the belt and buckle,
+// which sit within millimetres of the trousers' waistband and flickered
+// against it (see shaders/caddy.gdshader). Not in the sun's shadow pass.
+uniform float depth_pull = 0.0;
+
+#ifdef FACE_HQ
+// Round 107: High and Ultra only; see shaders/face_hq.gdshaderinc.
+#include "res://shaders/face_hq.gdshaderinc"
+#endif
+
+void vertex() {
+#ifdef FACE_HQ
+	v_brim = face_brim((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
+#endif
+	if (depth_pull > 0.0 && PROJECTION_MATRIX[3][3] < 0.5) {
+		vec3 cam = inverse(mat3(MODEL_MATRIX)) * (CAMERA_POSITION_WORLD - MODEL_MATRIX[3].xyz);
+		VERTEX = mix(VERTEX, cam, depth_pull);
+	}
+}
 
 void fragment() {
 	// Round 13: fade the golfer in when he steps up to a new ball, with a
@@ -81,26 +100,105 @@ void fragment() {
 		ANISOTROPY = anisotropy_amount;
 		ANISOTROPY_FLOW = vec2(0.0, 1.0);
 	}
+#ifdef FACE_HQ
+#include "res://shaders/face_hq_fragment.gdshaderinc"
+#endif
 }
 """
 
 static var _shader: Shader
 static var _shader_2s: Shader
+static var _shader_hq: Shader
+static var _shader_hq_2s: Shader
 
 
-static func instantiate() -> Node3D:
+## Round 107: the more realistic faces (and skin) are for High and Ultra on
+## the full renderer only; Balanced, laptop mode and the lighter renderer
+## keep the plain shader, unchanged.
+static func faces_hq(quality: int) -> bool:
+	return quality >= 1 and not Perf.laptop and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+## The golfer's model with its materials. `hq` (see faces_hq) picks the High
+## and Ultra skin, eyes and brim shade, and adds a FaceRig that keeps the
+## brim shade on the head.
+static func instantiate(hq := false) -> Node3D:
 	var scene: PackedScene = load(MODEL)
 	var node: Node3D = scene.instantiate()
 	var mi := find_mesh(node)
 	if mi:
+		var sk := find_skeleton(node)
+		var b := brim_of(mi, sk) if hq else Vector4.ZERO
 		for s in mi.mesh.get_surface_count():
 			var name := ""
 			var m := mi.mesh.surface_get_material(s)
 			if m:
 				name = m.resource_name
-			mi.set_surface_override_material(s, material_for(name))
+			var mat := material_for(name, hq)
+			if hq and name in ["Skin", "Eyes"]:
+				if b != Vector4.ZERO:
+					mat.set_shader_parameter("brim", b)
+				else:
+					mat.set_shader_parameter("brim_amount", 0.0)
+			mi.set_surface_override_material(s, mat)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if hq and sk and b != Vector4.ZERO:
+			var rig := FaceRig.new()
+			rig.name = "FaceRig"
+			rig.sk = sk
+			rig.mi = mi
+			rig.head = sk.find_bone("head")
+			node.add_child(rig)
 	return node
+
+
+## Round 107: where the cap's brim is, in the head bone's space (the face is
+## toward -z): x = height of its underside, y = z of its tip, z = its half
+## width, w = z of the forehead under it. Measured once from the model's
+## Cap and Skin surfaces, so a new model or cap from Astra just works.
+## Zero when there is no cap (then there is no brim shade).
+static var _brim_cache := {}
+
+static func brim_of(mi: MeshInstance3D, sk: Skeleton3D) -> Vector4:
+	if mi == null or sk == null or sk.find_bone("head") < 0:
+		return Vector4.ZERO
+	var key := mi.mesh.get_rid().get_id()
+	if _brim_cache.has(key):
+		return _brim_cache[key]
+	var inv := sk.get_bone_global_rest(sk.find_bone("head")).affine_inverse()
+	var cap := PackedVector3Array()
+	var skin := PackedVector3Array()
+	for s in mi.mesh.get_surface_count():
+		var m := mi.mesh.surface_get_material(s)
+		var nm := m.resource_name if m else ""
+		if nm == "Cap" or nm == "Skin":
+			for v: Vector3 in mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
+				var l := inv * v
+				if l.length() < 0.35:
+					(cap if nm == "Cap" else skin).append(l)
+	var r := Vector4.ZERO
+	if cap.size() > 0 and skin.size() > 0:
+		# The forehead: the front-most skin near the middle, at eye height
+		# and above.
+		var cap_low := INF
+		for l in cap:
+			cap_low = minf(cap_low, l.y)
+		var fore := INF
+		for l in skin:
+			if absf(l.x) < 0.03 and l.y > cap_low - 0.03 and l.y < cap_low + 0.03:
+				fore = minf(fore, l.z)
+		var under := INF
+		var tip := INF
+		var half := 0.0
+		for l in cap:
+			if l.z < fore - 0.01:
+				under = minf(under, l.y)
+				tip = minf(tip, l.z)
+				half = maxf(half, absf(l.x))
+		if fore < INF and tip < fore - 0.03:
+			r = Vector4(under, tip, half, fore)
+	_brim_cache[key] = r
+	return r
 
 
 static func find_mesh(n: Node) -> MeshInstance3D:
@@ -125,13 +223,28 @@ static func find_skeleton(n: Node) -> Skeleton3D:
 
 ## The shader, compiled once and shared. Cloth (shirt, trousers, cap) is
 ## drawn from both sides, so a second copy has back-face culling off.
-static func _get_shader(two_sided: bool) -> Shader:
+static func _get_shader(two_sided: bool, hq := false) -> Shader:
 	if not _shader:
 		_shader = Shader.new()
 		_shader.code = SHADER_CODE
 		_shader_2s = Shader.new()
 		_shader_2s.code = SHADER_CODE.replace("cull_back", "cull_disabled")
+	if hq:
+		if not _shader_hq:
+			_shader_hq = Shader.new()
+			_shader_hq.code = hq_code(SHADER_CODE)
+			_shader_hq_2s = Shader.new()
+			_shader_hq_2s.code = hq_code(SHADER_CODE.replace("cull_back", "cull_disabled"))
+		return _shader_hq_2s if two_sided else _shader_hq
 	return _shader_2s if two_sided else _shader
+
+
+## Round 107: a shader's High/Ultra version: FACE_HQ switched on and skin's
+## own scattering profile (red light travels further under the skin than
+## green and blue) in place of the generic one.
+static func hq_code(code: String) -> String:
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n#define FACE_HQ")
+	return code.replace("render_mode cull_", "render_mode sss_mode_skin, cull_")
 
 
 static func _tex(name: String) -> Texture2D:
@@ -155,10 +268,40 @@ const MATTE := {
 }
 
 
-static func material_for(name: String) -> ShaderMaterial:
+## Round 105: how far toward the camera (a fraction of the distance) the
+## belt and the buckle on it are drawn in depth: 0.25% is 1.2 cm at 5 m,
+## enough for a 16-bit depth buffer there, and less than a hand resting on
+## the belt stands off it. The buckle a little more, so it stays on top.
+const BELT_PULL := 0.0025
+const BUCKLE_PULL := 0.0032
+
+
+
+## Round 107: High and Ultra settings on top of the matte finishes, for the
+## surfaces of the face. Skin: Godot's skin scattering, a little more of the
+## soft sheen real skin has (still far from plastic: plastic is a sharp,
+## even highlight), glossier lips and T-zone (from the vertex alpha), light
+## through the ears when the sun is behind, and the brim shade. Eyes: a wet,
+## sharp highlight (the catchlight that makes eyes read as alive) and the
+## brim shade. Balanced never sees these.
+const FACE_HQ := {
+	"Skin": {"roughness_base": 0.62, "specular_amount": 0.3, "shine_amount": 0.2, "sss": 0.55,
+		"transmit": 0.4, "transmit_depth": 0.06, "brim_amount": 0.5},
+	"Eyes": {"roughness_base": 0.1, "specular_amount": 0.5, "clearcoat_amount": 0.6,
+		"clearcoat_rough": 0.04, "brim_amount": 0.55},
+}
+
+## Round 107: optional maps Astra can add next to the other golfer textures,
+## named after the surface in lower case: assets/golfer/skin_albedo.png,
+## skin_normal.png, skin_rough.png, skin_ao.png, skin_sss.png (and the same
+## for eyes_ or hair_). Used on High and Ultra only; see notes/ART_NOTES.md.
+const MAPS := {"albedo": "map_albedo", "normal": "map_normal", "rough": "map_rough", "ao": "map_ao", "sss": "map_sss"}
+
+
+static func material_for(name: String, hq := false) -> ShaderMaterial:
 	var two_sided := name in ["Shirt", "Trousers", "Cap"]
 	var m := ShaderMaterial.new()
-	m.shader = _get_shader(two_sided)
+	m.shader = _get_shader(two_sided, hq)
 	var p := {}
 	match name:
 		"Skin":
@@ -191,7 +334,8 @@ static func material_for(name: String) -> ShaderMaterial:
 				"roughness_base": 0.42, "specular_amount": 0.5, "clearcoat_amount": 0.25}
 		"Belt":
 			p = {"detail_normal": "leather_n.png", "detail_scale": 12.0, "detail_strength": 0.5,
-				"roughness_base": 0.45, "specular_amount": 0.45, "clearcoat_amount": 0.2}
+				"roughness_base": 0.45, "specular_amount": 0.45, "clearcoat_amount": 0.2,
+				"depth_pull": BELT_PULL}
 		"Cap":
 			p = {"detail_normal": "twill_n.png", "detail_scale": 110.0, "detail_strength": 0.5,
 				"roughness_base": 0.85, "specular_amount": 0.3,
@@ -201,7 +345,8 @@ static func material_for(name: String) -> ShaderMaterial:
 				"roughness_base": 0.6, "specular_amount": 0.4, "rim_amount": 0.1}
 		"Metal":
 			p = {"detail_normal": "leather_n.png", "detail_scale": 1.0, "detail_strength": 0.0,
-				"roughness_base": 0.32, "specular_amount": 0.5, "metallic_amount": 0.85}
+				"roughness_base": 0.32, "specular_amount": 0.5, "metallic_amount": 0.85,
+				"depth_pull": BUCKLE_PULL}
 		_:
 			p = {"detail_normal": "twill_n.png", "detail_strength": 0.0, "roughness_base": 0.8}
 	# Round 16: Astra's matte finishes (notes/ART_NOTES.md, "Matte
@@ -212,9 +357,64 @@ static func material_for(name: String) -> ShaderMaterial:
 		if float(matte[k]) == 0.0 and not p.has(k):
 			continue
 		p[k] = matte[k]
+	if hq:
+		var extra: Dictionary = FACE_HQ.get(name, {})
+		for k in extra:
+			p[k] = extra[k]
+		for suffix in MAPS:
+			var path: String = TEX + name.to_lower() + "_" + suffix + ".png"
+			if name != "" and ResourceLoader.exists(path):
+				p[MAPS[suffix]] = path.get_file()
+				m.set_shader_parameter("use_" + MAPS[suffix], true)
 	for k in p:
 		var v: Variant = p[k]
 		if v is String:
 			v = _tex(v)
 		m.set_shader_parameter(k, v)
 	return m
+
+
+## Round 107: tells the High/Ultra face materials where the head is, every
+## frame, for the shade under the cap's brim (a matrix from the world into the
+## head bone's space). Runs after the golfer's or caddie's pose is set
+## (process priority 102: the golfer's late pose catch-up runs at 101), and
+## also while paused (photo mode).
+class FaceRig extends Node:
+	var sk: Skeleton3D
+	var mi: MeshInstance3D
+	var head := -1
+	var _mats: Array[ShaderMaterial] = []
+	var _found := false
+	var _last := Transform3D()
+
+	func _init() -> void:
+		process_priority = 102
+		process_mode = Node.PROCESS_MODE_ALWAYS
+
+	## The materials with brim shade (found on the first frame, after a
+	## caddie has swapped in his own materials).
+	func collect() -> void:
+		_found = true
+		_mats.clear()
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_surface_override_material(s) as ShaderMaterial
+			if m == null:
+				continue
+			var v: Variant = m.get_shader_parameter("brim_amount")
+			if v != null and float(v) > 0.0:
+				_mats.append(m)
+
+	func _process(_dt: float) -> void:
+		if head < 0 or not is_instance_valid(sk) or not is_instance_valid(mi):
+			return
+		if not _found:
+			collect()
+		if _mats.is_empty() or not mi.is_visible_in_tree():
+			return
+		var inv := (sk.global_transform * sk.get_bone_global_pose(head)).affine_inverse()
+		if inv.is_equal_approx(_last):
+			return
+		_last = inv
+		var pj := Projection(inv)
+		for m in _mats:
+			m.set_shader_parameter("head_inv", pj)
