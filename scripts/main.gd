@@ -117,7 +117,7 @@ func _load_settings() -> Dictionary:
 	# Keep every value in range, so a damaged settings file can't break the menu.
 	d["course"] = clampi(d["course"], 0, CourseCatalog.course_count() - 1)
 	d["mode"] = clampi(d["mode"], 0, StartMenu.MODES.size() - 1)
-	d["quality"] = clampi(d["quality"], 0, StartMenu.QUALITY.size() - 1)
+	d["quality"] = clampi(d["quality"], StartMenu.Q_MIN, StartMenu.Q_MAX)
 	d["light"] = clampi(d["light"], 0, StartMenu.LIGHT.size() - 1)
 	d["menu_mode"] = clampi(d["menu_mode"], 0, 1)
 	d["event"] = clampi(c["event"], 0, Championship.EVENTS.size() - 1)
@@ -146,6 +146,9 @@ func show_menu() -> void:
 		game.queue_free()
 		game = null
 	get_tree().paused = false
+	# Round 108: the menu is always drawn at full resolution.
+	Perf.low = false
+	Perf.start_resolution(get_viewport())
 	menu = StartMenu.new()
 	var cfg := _load_settings()
 	menu.course_i = cfg["course"]
@@ -176,7 +179,7 @@ func show_menu() -> void:
 func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	m = clampi(m, 0, StartMenu.MODES.size() - 1)
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
 	_save_settings(c, m, q, l)
 	var party := clampi(int(opts.get("players", Game.load_players() + 1)), 1, Game.PLAYER_COUNTS.size())
@@ -202,7 +205,7 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 ## progress, if any, is kept).
 func start_practice(c: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -222,7 +225,7 @@ func start_practice(c: int, q: int, l: int = 0) -> void:
 ## Round 66: Free roam on a course (nothing saved).
 func start_roam(c: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -242,7 +245,7 @@ func start_roam(c: int, q: int, l: int = 0) -> void:
 ## Round 53: a challenge on a course (nothing saved but the best result).
 func start_challenge(c: int, q: int, l: int, kind: int) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -265,7 +268,7 @@ func start_challenge(c: int, q: int, l: int, kind: int) -> void:
 func start_match(c: int, m: int, q: int, l: int, rival: int) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	m = clampi(m, 0, StartMenu.MODES.size() - 1)
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -288,7 +291,7 @@ func resume_game(kind: String, q: int) -> void:
 	if d.is_empty():
 		show_menu()
 		return
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -320,7 +323,7 @@ func start_championship(ev: int, length: int, level: int, q: int, l: int = 0) ->
 	ev = clampi(ev, 0, Championship.EVENTS.size() - 1)
 	length = clampi(length, 0, Championship.LENGTHS.size() - 1)
 	level = clampi(level, 0, Championship.LEVELS.size() - 1)
-	q = clampi(q, 0, StartMenu.QUALITY.size() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
 	l = clampi(l, 0, StartMenu.LIGHT.size() - 1)
 	_save_values("play", {"quality": q, "light": l, "menu_mode": 1})
 	_save_values("championship", {"event": ev, "length": length, "level": level})

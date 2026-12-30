@@ -18,7 +18,12 @@ signal resume(kind: String, quality: int)   # round 23: carry on the saved round
 signal roam(course: int, quality: int, light: int)   # round 66: Free roam
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
-const QUALITY := ["Balanced", "High", "Ultra"]
+## Round 108: "Low" draws the 3D picture at a lower resolution and scales it
+## up (menus and text stay sharp), for slow laptops; it is quality -1, so
+## QUALITY[quality + 1] names the setting. Balanced, High and Ultra are 0-2.
+const QUALITY := ["Low", "Balanced", "High", "Ultra"]
+const Q_MIN := -1
+const Q_MAX := 2
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
 const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges", "Free roam", "Records"]
@@ -601,7 +606,7 @@ func value_text(key: String) -> String:
 		"mode":
 			return MODES[mode]
 		"quality":
-			return QUALITY[quality]
+			return QUALITY[quality + 1]
 		"light":
 			return LIGHT[light]
 		"swing":
@@ -639,7 +644,7 @@ func change(key: String, step: int) -> void:
 		"mode":
 			mode = (mode + step + MODES.size()) % MODES.size()
 		"quality":
-			quality = (quality + step + QUALITY.size()) % QUALITY.size()
+			quality = (quality + 1 + step + QUALITY.size()) % QUALITY.size() - 1
 		"rival":
 			rival = (rival + step + Game.MATCH_RIVALS.size()) % Game.MATCH_RIVALS.size()
 		"ch_kind":
