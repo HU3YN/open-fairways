@@ -521,7 +521,9 @@ func _bd_apply() -> void:
 		set_meta("bd_msaa", vp.msaa_3d)
 	vp.scaling_3d_scale = float(what.get_slice(":", 1)) if what.begins_with("scale:") else float(get_meta("bd_scale"))
 	vp.msaa_3d = ({0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X}.get(int(what.get_slice(":", 1)), Viewport.MSAA_2X) if what.begins_with("msaa:") else int(get_meta("bd_msaa"))) as Viewport.MSAA
-	RenderingServer.directional_soft_shadow_filter_set_quality((int(what.get_slice(":", 1)) if what.begins_with("filter:") else RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM) as RenderingServer.ShadowQuality)
+	# (Otherwise the game's own filter, as Game sets it.)
+	var own := RenderingServer.SHADOW_QUALITY_SOFT_LOW if Perf.laptop else (RenderingServer.SHADOW_QUALITY_SOFT_HIGH if game.quality >= 2 else RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+	RenderingServer.directional_soft_shadow_filter_set_quality((int(what.get_slice(":", 1)) if what.begins_with("filter:") else own) as RenderingServer.ShadowQuality)
 	if what.contains(":"):
 		what = "all"
 	for n in game.find_children("*", "GeometryInstance3D", true, false):

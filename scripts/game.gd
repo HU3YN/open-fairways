@@ -253,6 +253,11 @@ func _ready() -> void:
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		RenderingServer.directional_shadow_atlas_set_size(4096, true)
+		# Round 106: the lighter shadow filter (5 samples a pixel instead of
+		# 13 on the lighter renderer). Every lit pixel of turf, trees and
+		# people pays for those samples, leaves several times over where
+		# they overlap; the edges stay soft at laptop shadow detail.
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	sfx.set_daypart(light)   # round 96: dawn chorus, midday insects, evening crickets
 	sfx.set_rain(1.0 if weather == 3 else 0.0)
 	sfx.set_ambience(theme["ambience"])
