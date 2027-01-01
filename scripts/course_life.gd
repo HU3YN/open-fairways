@@ -1200,7 +1200,7 @@ func _make_vehicle(mesh_name: String, line: PackedVector2Array, cum: PackedFloat
 
 ## Round 66: the cart the player drives in Free roam, with them at the
 ## wheel. Game moves it (Vehicle.xf) and hides the rider while they play.
-func player_cart(xf: Transform3D) -> Vehicle:
+func player_cart(xf: Transform3D, outfits: Array = []) -> Vehicle:
 	var v := Vehicle.new()
 	v.node = Node3D.new()
 	v.node.name = "PlayerCart"
@@ -1210,12 +1210,56 @@ func player_cart(xf: Transform3D) -> Vehicle:
 	_player_cart = v
 	v.xf = xf
 	v.node.global_transform = xf
-	var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true)
-	pr.vehicle = v
-	pr.seat = CART_SEATS[0]
-	v.riders.append(pr)
+	# Round 111: the riders are dressed as given (the golfer at the wheel,
+	# his caddie beside him in a championship), and get seats of their own
+	# in the seated people's MultiMesh. They used to be added after it was
+	# built and so shared its first seat with another cart's driver: the
+	# two fought over one drawing (a course cart's driver vanished while
+	# the player's empty cart waited, and on a hole with nobody else seated
+	# the player's driver was never drawn at all).
+	if outfits.is_empty():
+		outfits = [Color(-1, 0, 0, 0)]
+	for k in mini(outfits.size(), CART_SEATS.size()):
+		var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true)
+		pr.vehicle = v
+		pr.seat = CART_SEATS[k]
+		var o: Color = outfits[k]
+		if o.r >= 0.0:
+			pr.variant = 0
+			pr.size = 1.0
+			pr.outfit = Color(o.r, o.g, pr.outfit.b, 0.0)
+		v.riders.append(pr)
+	_seat_riders(v.riders)
 	_vehicles.append(v)
 	return v
+
+
+## Round 111: room in the seated MultiMesh for people added after it was
+## built (the player's cart). Resizing clears it, so every seated person is
+## written again on the next update.
+func _seat_riders(riders: Array) -> void:
+	if _mm_seat == null:
+		return
+	var n := _mm_seat.instance_count
+	for pr: Person in riders:
+		pr.index = n
+		n += 1
+	_mm_seat.instance_count = n
+	Perf.white_instances(_mm_seat)
+	for pr: Person in _people:
+		if pr.seated:
+			pr.drawn = false
+	var has_mmi := false
+	for c in get_children():
+		if c is MultiMeshInstance3D and (c as MultiMeshInstance3D).multimesh == _mm_seat:
+			has_mmi = true
+			break
+	if not has_mmi:
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = _mm_seat
+		mmi.material_override = _mat_seat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
 
 
 ## Round 77: would a camera at p be inside the clubhouse or (with `carts`)

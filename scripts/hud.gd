@@ -1023,7 +1023,7 @@ func _build_settings() -> void:
 		set_volume_label(Sfx.VOLUME_KEYS[i], Sfx.load_volume(Sfx.VOLUME_KEYS[i]))
 	v.add_child(_section("GAMEPLAY"))
 	tips_btn = _setting_row(v, "Caddie tips", "tips")          # round 100 (T in free play)
-	rides_btn = _setting_row(v, "Cart rides", "rides")          # round 67: ride the cart between shots
+	rides_btn = _setting_row(v, "Between shots", "rides")       # round 67: ride the cart between shots (round 111: Ride / Walk)
 	highlights_btn = _setting_row(v, "Replays", "highlights")   # round 89: automatic highlight replays
 	putt_aids_btn = _setting_row(v, "Putting aids", "putt_aids")   # round 94: grid, read and putt line
 	v.add_child(_section("DISPLAY AND CONTROLLER"))
@@ -1303,7 +1303,7 @@ func set_practice(on: bool) -> void:
 
 func set_rides_label(on: bool) -> void:
 	if rides_btn:
-		rides_btn.set_value("On" if on else "Off")
+		rides_btn.set_value("Ride" if on else "Walk")
 
 
 func set_highlights_label(v: int) -> void:

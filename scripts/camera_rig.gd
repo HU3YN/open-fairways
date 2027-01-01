@@ -85,6 +85,7 @@ var _fly_snap := false
 # in reverse); the camera sits behind and above, a little further back at
 # speed, and swings round slowly so steering doesn't whip the view.
 var cart_xf := Transform3D()
+var ride_view := false      # round 111: the ride-to-the-ball view (see Mode.DRIVE)
 var cart_speed := 0.0
 var _drive_dir := Vector3.ZERO
 
@@ -844,6 +845,13 @@ func _update_targets(dt: float) -> void:
 			var back := 5.4 + clampf(absf(cart_speed) * 0.25, 0.0, 1.6)
 			target_pos = o - _drive_dir * back + Vector3.UP * 2.35
 			target_look = o + _drive_dir * 7.0 + Vector3.UP * 0.9
+			if ride_view:
+				# Round 111: a ride to the ball is watched from off the
+				# driver's rear quarter, lower, so you see yourself (and
+				# your caddie) in the seats rather than the bags on the back.
+				var side := Vector3(_drive_dir.z, 0.0, -_drive_dir.x)   # the driver's side (the cart's +X)
+				target_pos = o - _drive_dir * (back - 1.2) + side * 2.9 + Vector3.UP * 1.75
+				target_look = o + _drive_dir * 4.5 + side * 0.2 + Vector3.UP * 1.05
 			_anchor = o + Vector3.UP * 1.4
 			target_pos = _clear_of_trees(_anchor, target_pos, 1.8)
 			# Round 77: nor behind the clubhouse wall.
@@ -977,6 +985,7 @@ func _sample_i(pts: Array[Vector3], f: float, lo: int = 0) -> Vector3:
 
 ## Round 66: follow the golf cart (Free roam).
 func start_drive(xf: Transform3D, speed: float) -> void:
+	ride_view = false
 	cart_xf = xf
 	cart_speed = speed
 	_drive_dir = Vector3.ZERO

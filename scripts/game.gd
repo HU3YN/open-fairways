@@ -321,7 +321,9 @@ func _ready() -> void:
 	HoleWorld.read_grid = putt_aids >= 1
 	# Round 67: cart rides between shots (Settings, saved): free play and
 	# match play for one player; the computer player walks unless a test asks.
-	rides = (not autoplay or OS.has_environment("RIDES")) and load_rides() and champ == null and not practice and not roam and party_size <= 1
+	# Round 111: championships too (they had been left out since round 67,
+	# so a championship was always walked), with the caddie riding along.
+	rides = (not autoplay or OS.has_environment("RIDES")) and rides_for_you()
 	hud.set_rides_label(load_rides())
 	wind_level = 1 if autoplay or champ != null else load_wind_level()
 	tee_level = 0 if autoplay or champ != null else load_tee_level()
@@ -3914,7 +3916,7 @@ func _on_menu(id: String) -> void:
 			hud.show_settings(false)
 		"rides":
 			var on := hud.apply_setting(id) == 1
-			if champ == null and not practice and not roam and party_size <= 1 and not autoplay:
+			if rides_for_you() == on and not autoplay:
 				rides = on
 				if rides and cart == null and world != null and state != S.LOADING:
 					_spawn_cart()
@@ -5062,7 +5064,12 @@ func _spawn_cart() -> void:
 	cart.path_line = line
 	cart.more_paths = world.furniture.extra_paths if world.furniture else []
 	cart.extra_block = _cart_extra_block
-	cart_v = _life.player_cart(cart.xf()) if _life else null
+	# Round 111: the golfer at the wheel in his own colours, and his caddie
+	# beside him when he has one (a championship).
+	var outfits := [GOLFER_OUTFIT]
+	if caddy3d and is_instance_valid(caddy3d):
+		outfits.append(CADDIE_OUTFIT)
+	cart_v = _life.player_cart(cart.xf(), outfits) if _life else null
 	_auto_best = 1e9
 	_auto_stuck = 0.0
 	_auto_back = 0.0
@@ -5099,8 +5106,7 @@ func _enter_drive() -> void:
 		hud.dip.visible = true
 		hud.dip.modulate.a = 1.0
 		hud.dip_to(0.0, DIP_IN)
-	if cart_v and not cart_v.riders.is_empty():
-		cart_v.riders[0].hidden = false
+	_cart_riders(true)
 	_roam_hint = ""
 	_roam_hint_t = 0.0
 	_block_input(0.3)
@@ -5280,8 +5286,7 @@ func _leave_cart() -> void:
 	if roam:
 		_minimap_cart()
 	cart.speed = 0.0
-	if cart_v and not cart_v.riders.is_empty():
-		cart_v.riders[0].hidden = true
+	_cart_riders(false)
 	sfx.cart_stop()
 	_cart_seat_sound()
 	golfer.visible = true
@@ -5538,6 +5543,19 @@ func _autopilot(dt: float) -> Vector2:
 
 var rides := false
 var _riding := false
+## Round 111: how much of a ride is shown (the last metres of the route,
+## about eight seconds at the cart's pace; it was 32 m, a glimpse of some
+## six seconds), the longest it may take, and how soon a press skips it (a
+## second tap from hurrying the result on no longer skips it unseen).
+const RIDE_SHOWN := 42.0
+const RIDE_MAX_T := 12.0
+const RIDE_SKIP_AFTER := 0.7
+## Round 111: the seated riders' outfits (people shader palette numbers,
+## see CourseLife._outfit: shirt + 32 * trousers, cap + 32 * skin + 256 *
+## hair): the golfer's teal shirt, stone trousers and navy cap, and the
+## caddie's white bib, khaki trousers and white cap.
+const GOLFER_OUTFIT := Color(10 + 32 * 6, 1 + 32 * 2 + 256 * 0, 0.0, 0.0)
+const CADDIE_OUTFIT := Color(0 + 32 * 0, 0 + 32 * 1 + 256 * 1, 0.0, 0.0)
 var _ride_pts := PackedVector2Array()   # where the ride goes, the last point is where it parks
 var _ride_i := 0
 var _skip_ride := false
@@ -5557,7 +5575,28 @@ static func save_rides(on: bool) -> void:
 	cfg.save(Championship.SETTINGS)
 
 
+## Round 111: would you (not the computer) ride in this round? Free play,
+## match play and championships for one player, when Settings says Ride
+## (the default). Practice, Free roam (its own cart) and party rounds don't.
+func rides_for_you() -> bool:
+	return load_rides() and not practice and not roam and party_size <= 1
+
+
+var rides_taken := 0     # round 111: counted for the tests
+var rides_skipped := 0
+
+
+## Round 111: the people in the cart shown (driving) or not (parked, or
+## the cart waiting while you play).
+func _cart_riders(on: bool) -> void:
+	if cart_v == null:
+		return
+	for pr in cart_v.riders:
+		pr.hidden = not on
+
+
 ## Worth a ride: the ball went far enough from the cart that you'd drive.
+## (Round 111: nearer than this you walk, about 50 yards.)
 func _ride_wanted() -> bool:
 	return pending_result != "holed" and _cart_to_ball() > 45.0
 
@@ -5575,8 +5614,7 @@ func _park_cart_by_ball() -> void:
 		cart.settle_now()
 		if cart_v:
 			cart_v.xf = cart.xf()
-			if not cart_v.riders.is_empty():
-				cart_v.riders[0].hidden = true
+		_cart_riders(false)
 
 
 ## The route for a ride to the ball: along the cart path from the point
@@ -5639,11 +5677,11 @@ func _start_ride() -> void:
 	if plan.size() < 2:
 		_after_result()
 		return
-	# Keep the last ~32 m of the route; the cart starts there.
+	# Keep the last RIDE_SHOWN metres of the route; the cart starts there.
 	var keep := PackedVector2Array([plan[plan.size() - 1]])
 	var run := 0.0
 	var i := plan.size() - 2
-	while i >= 0 and run < 32.0:
+	while i >= 0 and run < RIDE_SHOWN:
 		run += plan[i].distance_to(keep[0])
 		keep.insert(0, plan[i])
 		i -= 1
@@ -5657,8 +5695,12 @@ func _start_ride() -> void:
 	cart.settle_now()
 	_riding = true
 	_skip_ride = false
+	rides_taken += 1
 	golfer.visible = false
+	if caddy3d and is_instance_valid(caddy3d):
+		caddy3d.visible = false     # round 111: he rides beside you
 	_enter_drive()
+	cam.ride_view = true
 	# Cut to it (a dip), not a long camera swoop from where the ball stopped.
 	cam.snap()
 	hud.dip.visible = true
@@ -5684,8 +5726,8 @@ func _ride_pilot(_dt: float) -> Vector2:
 
 func _ride_check(press: bool) -> void:
 	var left := cart.pos.distance_to(_ride_pts[_ride_pts.size() - 1])
-	var done := (left < 1.8 and absf(cart.speed) < 0.4) or cart.blocked_by != "" or state_t > 9.0
-	if press and state_t > 0.3:
+	var done := (left < 1.8 and absf(cart.speed) < 0.4) or cart.blocked_by != "" or state_t > RIDE_MAX_T
+	if press and state_t > RIDE_SKIP_AFTER:
 		_skip_ride = true
 		done = true
 	if not done:
@@ -5693,9 +5735,11 @@ func _ride_check(press: bool) -> void:
 	_riding = false
 	if _skip_ride:
 		_park_cart_by_ball()
+		rides_skipped += 1
 	cart.speed = 0.0
-	if cart_v and not cart_v.riders.is_empty():
-		cart_v.riders[0].hidden = true
+	_cart_riders(false)
+	if caddy3d and is_instance_valid(caddy3d):
+		caddy3d.visible = true
 	sfx.cart_stop()
 	if not _skip_ride:
 		_cart_seat_sound()
