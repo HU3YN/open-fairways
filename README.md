@@ -224,6 +224,15 @@ screen shows which you have won and your best finishes.
   holes and a caddy at your side. Fans drink beer and water, eat hot dogs,
   shuffle about and walk between holes, and marshals raise QUIET signs while
   you set up.
+- **The big moments:** the gallery goes quiet and leans in while a putt
+  tracks at the hole, an "ooooh" building as it closes in; a long putt or
+  chip that drops brings a roar sized to the moment (polite applause for a
+  tap-in par, a big two-wave roar for an eagle), a lip-out an "oh... awww".
+  Your golfer thrusts a fist in the air, points to the gallery or waves; a
+  bogey drops his head. The caddy throws both arms up for an eagle, offers
+  a high five, points out the line before long putts and has a word for you
+  on the next tee. Galleries on other holes roar now and then; in free play
+  other groups' spectators clap far off.
 - **A clean screen:** the panels fade out during the hole flyover, during
   your swing only the club card and power bar stay, and in ball flight the
   screen is clear so you can watch the ball.
@@ -265,6 +274,7 @@ it. Every script has comments. The main pieces:
 | `shaders/` | How the ground, grass, trees, water and sky are drawn. |
 | `tools/make_sounds.py` | Makes every sound effect with maths (Python + numpy). |
 | `tools/make_bird_sounds.py` | Makes the bird calls the same way. |
+| `tools/make_moment_sounds.py` | Makes the gallery's "ooh", roars, lip-out and gasp, the cup rattle and the flushed-strike crack the same way. |
 | `tools/build_golfer.py` | Builds `assets/golfer.glb` (body, skeleton, clothes) from MakeHuman's free base mesh. |
 | `tools/blender_clubs.py` | Blender script that models the smooth club heads in `assets/clubs.glb`. |
 | `tools/autotest.gd` | A computer player that plays every hole to check they work. |

@@ -15,7 +15,10 @@ const NAMES := ["whoosh",
 	"strike_thin", "strike_heavy", "turf_fairway", "turf_rough",
 	"land_fairway", "land_rough", "land_bunker", "land_path", "tree_branch",
 	"cart_brake", "cart_seat", "cart_bump",
-	"cart_horn"]   # round 82: the Free roam cart's horn
+	"cart_horn",   # round 82: the Free roam cart's horn
+	# Round 113 (tools/make_moment_sounds.py): the ball rattling into the
+	# cup, and a crisp layer for a flushed strike.
+	"cup_rattle", "strike_pure"]
 
 ## Ambient bird calls for each course kind (WAVs made by tools/make_bird_sounds.py).
 ## A name listed twice is picked twice as often, a cheap way to weight the choice.
@@ -398,22 +401,35 @@ func play_bird_now() -> void:
 # time they are used, so ordinary rounds load nothing extra.
 # ---------------------------------------------------------------------------
 
-const CROWD_SOUNDS := ["crowd_applause_polite", "crowd_applause_big", "crowd_roar", "crowd_ooh", "crowd_groan"]
+const CROWD_SOUNDS := ["crowd_applause_polite", "crowd_applause_big", "crowd_roar", "crowd_ooh", "crowd_groan",
+	# Round 113 (tools/make_moment_sounds.py).
+	"crowd_aww", "crowd_gasp", "crowd_roar2", "crowd_roar_big", "crowd_applause_warm"]
 ## What the gallery does for each kind of moment: [sound, volume dB, delay s], ...
 ## Kept below the club hits (0 to -4 dB) so the strike still cuts through.
+## Round 113: "a|b" picks one of the two at random, so two birdies in a row
+## don't sound the same; the new kinds scale the noise to the moment:
+## "green" (an approach that finds the green), "par_save" (a par putt of a
+## few feet or more), "birdie_big" (a long birdie putt or a chip-in), and
+## "near_miss" is now the lip-out's "OH... awww".
 const CROWD_REACTIONS := {
 	"tee_off": [["crowd_applause_polite", -17.0, 0.0]],
 	"good": [["crowd_applause_polite", -14.0, 0.0]],
-	"great": [["crowd_applause_big", -12.0, 0.0], ["crowd_roar", -18.0, 0.2]],
+	"green": [["crowd_applause_polite|crowd_applause_warm", -14.0, 0.0]],
+	"great": [["crowd_applause_big|crowd_applause_warm", -12.0, 0.0], ["crowd_roar|crowd_roar2", -18.0, 0.2]],
 	"miss": [["crowd_groan", -19.0, 0.0]],
-	"water": [["crowd_groan", -13.0, 0.0]],
-	"near_miss": [["crowd_ooh", -14.0, 0.0], ["crowd_groan", -15.0, 1.7]],
-	"holed": [["crowd_roar", -11.0, 0.0], ["crowd_applause_big", -13.0, 0.3]],
-	"birdie": [["crowd_roar", -9.5, 0.0], ["crowd_applause_big", -12.0, 0.4]],
-	"eagle": [["crowd_roar", -7.5, 0.0], ["crowd_applause_big", -10.0, 0.3], ["crowd_roar", -12.0, 1.4]],
-	"par": [["crowd_applause_polite", -13.0, 0.0]],
+	"water": [["crowd_gasp", -15.0, 0.0], ["crowd_groan", -13.0, 0.45]],
+	"near_miss": [["crowd_aww", -12.0, 0.0]],
+	"holed": [["crowd_roar|crowd_roar2", -11.0, 0.0], ["crowd_applause_big", -13.0, 0.3]],
+	"birdie": [["crowd_roar|crowd_roar2", -9.5, 0.0], ["crowd_applause_big|crowd_applause_warm", -12.0, 0.4]],
+	"birdie_big": [["crowd_roar_big", -8.0, 0.0], ["crowd_applause_big", -12.5, 0.7]],
+	"eagle": [["crowd_roar_big", -6.5, 0.0], ["crowd_roar|crowd_roar2", -11.0, 0.25], ["crowd_applause_big", -10.0, 0.5]],
+	"par_save": [["crowd_applause_warm", -11.0, 0.0], ["crowd_roar2", -20.0, 0.1]],
+	"par": [["crowd_applause_polite|crowd_applause_warm", -13.0, 0.0]],
 	"bogey": [["crowd_applause_polite", -19.0, 0.0]],
 }
+## Round 113: after these the gallery keeps buzzing for a while (the murmur
+## swells by this many dB and settles over about six seconds).
+const CROWD_BUZZ := {"great": 2.5, "holed": 3.0, "birdie": 4.0, "birdie_big": 6.0, "eagle": 7.5, "par_save": 2.5, "near_miss": 3.0, "water": 2.0}
 const CROWD_MURMUR_DB := -27.0
 
 var crowd_streams := {}
@@ -430,8 +446,9 @@ func _ensure_crowd() -> void:
 		var st: AudioStream = load("res://audio/%s.wav" % n)
 		if st != null:
 			crowd_streams[n] = st
-	## Four players, so a roar and the applause after it can overlap.
-	for i in 4:
+	## Six players, so a roar and the applause after it can overlap
+	## (round 113: six, for the eagle's three layers over a lip-out's tail).
+	for i in 6:
 		var p := AudioStreamPlayer.new()
 		p.bus = "Crowd"
 		add_child(p)
@@ -445,12 +462,17 @@ func _ensure_crowd() -> void:
 ## "near_miss", "holed", "birdie", "eagle", "par", "bogey"). intensity 0..1
 ## scales the volume (a thinner crowd sounds quieter).
 func crowd_react(kind: String, intensity := 1.0) -> void:
+	if log_plays and CROWD_REACTIONS.has(kind):
+		played.append("crowd:" + kind)
 	if muted or intensity <= 0.0 or not CROWD_REACTIONS.has(kind) or not is_inside_tree():
 		return
 	_ensure_crowd()
 	var gain := linear_to_db(clampf(intensity, 0.05, 1.5))
+	if CROWD_BUZZ.has(kind):
+		_crowd_buzz(float(CROWD_BUZZ[kind]) + minf(gain, 0.0))
 	for e in CROWD_REACTIONS[kind]:
-		var n: String = e[0]
+		var alts := String(e[0]).split("|")
+		var n: String = alts[randi() % alts.size()]
 		var vol: float = float(e[1]) + gain
 		var delay: float = e[2]
 		if delay <= 0.0:
@@ -470,6 +492,74 @@ func _crowd_play(n: String, volume_db: float) -> void:
 	p.play()
 
 
+## Round 113: the gallery's "ooooh" building while a putt or a chip tracks
+## at the hole. level 0..1 (how close and how true it is); call it as often
+## as you like (it only sets a volume). crowd_ooh_stop() ends it: quickly
+## when the ball drops (the roar takes over), a little slower otherwise.
+var crowd_ooh_player: AudioStreamPlayer
+var _ooh_tween: Tween
+var ooh_level := 0.0
+
+
+func crowd_ooh(level: float) -> void:
+	if muted or not is_inside_tree():
+		return
+	_ensure_crowd()
+	level = clampf(level, 0.0, 1.0)
+	if crowd_ooh_player == null:
+		crowd_ooh_player = AudioStreamPlayer.new()
+		crowd_ooh_player.bus = "Crowd"
+		add_child(crowd_ooh_player)
+		var st: AudioStream = load("res://audio/crowd_ooh_build.wav")
+		crowd_ooh_player.stream = st
+	if crowd_ooh_player.stream == null:
+		return
+	if not crowd_ooh_player.playing or ooh_level <= 0.0:
+		if level < 0.05:
+			return
+		if _ooh_tween:
+			_ooh_tween.kill()
+		if log_plays:
+			played.append("crowd:ooh_build")
+		crowd_ooh_player.pitch_scale = randf_range(0.97, 1.03)
+		# The file's first second is people only starting to join in.
+		crowd_ooh_player.play(1.1)
+	ooh_level = maxf(ooh_level, level)    # it only builds
+	crowd_ooh_player.volume_db = lerpf(-24.0, -9.5, ooh_level)
+
+
+func crowd_ooh_stop(dropped := false) -> void:
+	if crowd_ooh_player == null or not crowd_ooh_player.playing:
+		ooh_level = 0.0
+		return
+	ooh_level = 0.0
+	if _ooh_tween:
+		_ooh_tween.kill()
+	_ooh_tween = create_tween()
+	_ooh_tween.tween_property(crowd_ooh_player, "volume_db", -60.0, 0.18 if dropped else 0.45)
+	_ooh_tween.tween_callback(crowd_ooh_player.stop)
+
+
+## Round 113: the murmur swells after a big moment and settles again.
+var _buzz_tween: Tween
+var _murmur_db := -80.0
+
+
+func _crowd_buzz(db: float) -> void:
+	if crowd_murmur == null or not crowd_murmur.playing or db <= 0.0:
+		return
+	if _crowd_tween and _crowd_tween.is_running():
+		return     # fading in or out: leave it be
+	if _buzz_tween:
+		_buzz_tween.kill()
+	crowd_murmur.volume_db = _murmur_db
+	_buzz_tween = create_tween()
+	_buzz_tween.tween_interval(1.2)
+	_buzz_tween.tween_property(crowd_murmur, "volume_db", _murmur_db + db, 1.0)
+	_buzz_tween.tween_interval(1.5)
+	_buzz_tween.tween_property(crowd_murmur, "volume_db", _murmur_db, 4.0).set_trans(Tween.TRANS_SINE)
+
+
 ## Low murmur of a gallery under everything else. level 0 = off, 1 = a full
 ## tournament crowd. Fades in and out over a second or so.
 func set_crowd_ambience(level: float) -> void:
@@ -479,12 +569,17 @@ func set_crowd_ambience(level: float) -> void:
 	if _crowd_tween:
 		_crowd_tween.kill()
 	if level <= 0.0:
+		if _buzz_tween:
+			_buzz_tween.kill()
 		if crowd_murmur.playing:
 			_crowd_tween = create_tween()
 			_crowd_tween.tween_property(crowd_murmur, "volume_db", -60.0, 1.2)
 			_crowd_tween.tween_callback(crowd_murmur.stop)
 		return
+	if _buzz_tween:
+		_buzz_tween.kill()
 	var target := CROWD_MURMUR_DB + linear_to_db(clampf(level, 0.05, 1.5))
+	_murmur_db = target
 	if not crowd_murmur.playing:
 		var s := looped(load("res://audio/crowd_murmur.wav"))
 		if s == null:
@@ -862,6 +957,7 @@ func cart_playing() -> Array:
 ## name: [file, bus, volume dB]
 const FAR_SOUNDS := {
 	"cheer": ["far_cheer", "Crowd", -21.0],
+	"applause": ["far_applause", "Crowd", -24.0],   # round 113
 	"plane": ["far_plane", "Nature", -25.0],
 	"bell": ["far_bell", "Nature", -25.0],
 	"woodpecker": ["far_woodpecker", "Nature", -22.0],
@@ -879,6 +975,9 @@ const FAR_GAP := [30.0, 80.0]
 const PLANE_EVERY := 240.0     # at most one jet in four minutes
 ## Set by the game in a championship: other holes' galleries roar now and then.
 var far_cheers := false
+## Round 113: set in free play: now and then another group's few
+## spectators clap a good shot somewhere out on the course, or cheer one.
+var far_life := false
 var far_streams := {}
 var far_players: Array[AudioStreamPlayer3D] = []
 var next_far := 0
@@ -938,7 +1037,9 @@ func _stop_far() -> void:
 func _pick_far() -> String:
 	var choices: Array = FAR_BY_KIND.get(ambience_kind, []).duplicate()
 	if far_cheers:
-		choices.append_array(["cheer", "cheer", "cheer"])
+		choices.append_array(["cheer", "cheer", "cheer", "applause"])
+	elif far_life:
+		choices.append_array(["applause", "applause", "cheer"])
 	var now := Time.get_ticks_msec() * 0.001
 	if now - _last_plane < PLANE_EVERY:
 		choices.erase("plane")

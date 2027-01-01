@@ -202,8 +202,13 @@ var _react_at := 0.0         # _react_t at which the reaction starts
 #  * A pure strike holds the finish until the ball comes down.
 #  * Taking his time over a full shot, he tugs the cuff of his glove with
 #    the trail hand; the lead hand and the club head stay where they are.
-const CELE_LEN := {"pump": 2.9, "cap": 3.3, "touch": 2.0}
-var _cele := ""              # "", "pump", "cap" or "touch"
+## Round 113: "raise" (the fist thrust up high, a shake, then pulled down:
+## an eagle, an ace, a long birdie putt), "point" (the arm straight out to
+## the gallery in front of him, then a fist pump) and "wave" (a raised hand
+## to the gallery, for a long putt holed for par) give the moments some
+## variety.
+const CELE_LEN := {"pump": 2.9, "cap": 3.3, "touch": 2.0, "raise": 3.6, "point": 3.1, "wave": 3.2}
+var _cele := ""              # "", or a key of CELE_LEN
 var _cele_t := 0.0
 var _up_w := 0.0             # 0..1: straightened up after a celebration (until the next address)
 var _hips := false           # the "bad" reaction puts the hands on the hips
@@ -1500,6 +1505,10 @@ func _apply_pose() -> void:
 		if _cele == "pump":
 			var lift := smoothstep(0.1, 0.5, cs) * (1.0 - smoothstep(2.0, 2.8, cs))
 			want = want.slerp((want + Vector3(0, 0.45, 0)).normalized(), 0.6 * lift).normalized()
+		elif _cele == "raise":
+			# Round 113: the chin comes right up with the fist.
+			var lift2 := smoothstep(0.1, 0.45, cs) * (1.0 - smoothstep(2.6, 3.4, cs))
+			want = want.slerp((want + Vector3(0, 0.75, 0)).normalized(), 0.75 * lift2).normalized()
 		else:
 			# He turns to face the gallery in front of him, then nods.
 			var face_w := smoothstep(0.0, 0.5, cs) * (1.0 - smoothstep(float(CELE_LEN[_cele]) - 1.0, float(CELE_LEN[_cele]) - 0.2, cs))
@@ -1622,6 +1631,44 @@ func _trail_gesture() -> void:
 		_arm_w = maxf(_arm_w, w)
 		_arm_wr = up_pos.lerp(down_pos, k)
 		_arm_hd = (Vector3.UP + fwd * lerpf(0.15, 0.55, k)).normalized()
+		return
+	if _cele == "raise":
+		# Round 113: the fist goes straight up beside (never over) the head,
+		# shakes twice at the top, then comes down into a pump at the belt.
+		var wr := smoothstep(0.05, 0.62, cs) * (1.0 - smoothstep(len - 0.8, len, cs))
+		var shake := 0.045 * sin(TAU * 2.4 * cs) * smoothstep(0.45, 0.6, cs) * (1.0 - smoothstep(1.5, 1.8, cs))
+		var high := sh + Vector3(0, 0.5 + shake, 0) - side * 0.15 + fwd * 0.06
+		var low := sh + fwd * 0.2 - side * 0.03 + Vector3(0, -0.37, 0)
+		var kd := smoothstep(1.9, 2.55, cs)
+		# On the way up the hand swings out to his side first, so the elbow
+		# never has to flip over as the hand passes the shoulder.
+		var side_out := sh + Vector3(0, 0.12, 0) - side * 0.3 + fwd * 0.22
+		high = side_out.lerp(high, smoothstep(0.3, 0.75, cs))
+		_arm_w = maxf(_arm_w, wr)
+		_arm_wr = high.lerp(low, kd)
+		_arm_hd = (Vector3.UP + fwd * lerpf(0.05, 0.55, kd)).normalized()
+		return
+	if _cele == "point":
+		# Round 113: the arm out straight to the gallery in front of him
+		# (on his trail side, never across his chest), then a quick pump.
+		var wp := smoothstep(0.1, 0.45, cs) * (1.0 - smoothstep(len - 0.8, len, cs))
+		var d := (fwd * 0.9 - side * 0.3 + Vector3(0, 0.18, 0)).normalized()
+		var out := sh + d * 0.5
+		var pump_pos := sh + fwd * 0.2 - side * 0.03 + Vector3(0, -0.37, 0)
+		var kp := smoothstep(1.55, 1.85, cs) * (1.0 - smoothstep(2.25, 2.55, cs))
+		_arm_w = maxf(_arm_w, wp)
+		_arm_wr = out.lerp(pump_pos, kp)
+		_arm_hd = d.slerp(Vector3.UP, kp).normalized()
+		return
+	if _cele == "wave":
+		# Round 113: an open hand up to the gallery beside the head, waved
+		# side to side twice.
+		var ww2 := smoothstep(0.1, 0.65, cs) * (1.0 - smoothstep(len - 0.9, len - 0.1, cs))
+		var sway := 0.08 * sin(TAU * 1.3 * (cs - 0.5)) * smoothstep(0.5, 0.8, cs) * (1.0 - smoothstep(2.0, 2.4, cs))
+		_arm_w = maxf(_arm_w, ww2)
+		# (Lower and further out to the side than the raised fist.)
+		_arm_wr = sh + Vector3(0, 0.26, 0) - side * (0.3 + sway) + fwd * 0.16
+		_arm_hd = (Vector3.UP + fwd * 0.15 - side * sway).normalized()
 		return
 	# A touch of the cap brim with the fingers, with a nod.
 	var w2 := 0.0
@@ -2067,6 +2114,11 @@ func _solve() -> void:
 					var hint_r := Vector3.DOWN + _r_chest * Vector3(-0.35, 0.0, -0.35)
 					if _hips_w > 0.0:
 						hint_r = hint_r.lerp(_r_chest * Vector3(-1.0, -0.1, -0.7), _hips_w)
+					if _arm_w > 0.0 and (_cele == "raise" or _cele == "wave"):
+						# Round 113: a hand raised high: the elbow out to his
+						# side and a little forward (pointing down, the arm
+						# could flip over as the hand passes the shoulder).
+						hint_r = hint_r.lerp(_r_chest * Vector3(-1.0, -0.3, 0.35), _arm_w)
 					trail_elbow = _ik(carried.origin, _wrist_r_target, len_upper_arm, len_forearm, hint_r)
 					trail_elbow = _clear_elbow("R", carried.origin, trail_elbow, _wrist_r_target, _hand_dir(_fore_r, _cdir))
 					out = _aim(carried, trail_elbow)

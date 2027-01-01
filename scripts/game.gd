@@ -288,6 +288,8 @@ func _ready() -> void:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
 		hud.build_caddie_note()
 		caddie_tips = _load_tips() and not driving_range
+		# Round 113: other groups' few spectators clap or cheer now and then.
+		sfx.far_life = not practice and not driving_range
 	if practice:
 		save_progress = false
 		hud.set_practice(true)
@@ -732,6 +734,8 @@ func _new_shot() -> void:
 			_crowd_new_shot()
 		_crowd_prepped = false
 		_caddy_later()
+		if club == Clubs.PUTTER and dist >= 3.0:
+			_caddy_point_later()
 	elif caddie_tips:
 		_caddy_later()
 
@@ -1453,6 +1457,8 @@ func _on_impact() -> void:
 	shot_from = ball_pos
 	shot_dist0 = _dist_to_pin()
 	min_pin_d = 1e9
+	hush_seen = false
+	_hush_prev_sp = -1.0
 	_hl_pending = ""
 	strokes += 1
 	shot_speed = float(sp["speed"])
@@ -1547,6 +1553,10 @@ func _play_hit_sound() -> void:
 		_:
 			# Longer irons a touch deeper, shorter ones a touch brighter.
 			_esfx("strike_iron", main_vol, jitter * lerpf(0.96, 1.03, clampf((club - 3) / 5.0, 0.0, 1.0)))
+	# Round 113: flushed (well inside the sweet spot, a full swing, off a
+	# good lie): a crisp compressed crack on top of the club's own sound.
+	if off == 0.0 and absf(accuracy) < zone * 0.4 and locked_power > 0.7 and not rough:
+		_esfx("strike_pure", vol - (4.0 if kind == "wood" else 6.0), jitter)
 	if off > 0.05:
 		# (The heavy thump is long and low, so it sits further down to match.)
 		_esfx("strike_thin" if accuracy > 0.0 else "strike_heavy", vol + linear_to_db(off) - (3.0 if accuracy > 0.0 else 9.0), jitter)
@@ -1617,6 +1627,7 @@ func _flight_update(dt: float) -> void:
 	if autoplay and not human_pace:
 		mult = 4.0
 	mult *= _drama_scale(dt, mult)
+	_sim_dt = dt * mult
 	ball.step(dt * mult)
 	_rec_t += dt * mult
 	if not _rec.is_empty() and _rec_p.size() < 6000:
@@ -1624,6 +1635,7 @@ func _flight_update(dt: float) -> void:
 		_rec_ts.append(_rec_t)
 		_rec_fly.append(1 if ball.state == BallPhysics.State.FLYING else 0)
 	_update_roll_sound()
+	_update_hush()
 	cam.ball = ball.pos
 	cam.ball_vel = ball.vel
 	hud.flight_trace.follow(ball.pos, ball.state == BallPhysics.State.FLYING, dt * mult)
@@ -1762,7 +1774,11 @@ func _handle_events() -> void:
 				_rumble(clampf(0.15 + ps * 0.06, 0.15, 0.5), 0.0, 0.08)
 				_esfx("pin", clampf(-14.0 + ps * 1.5, -14.0, -1.0))
 			"holed":
-				_esfx("cup", -2)
+				# Round 113: a firm putt or a dunk hits the back of the cup and
+				# rattles round the bottom; a dying putt just drops.
+				var rattle := float(e.get("speed", 0.0)) > 0.75
+				_esfx("cup_rattle" if rattle else "cup", -3.0 if rattle else -2.0, randf_range(0.96, 1.04))
+				_hush_end(true)
 				_rumble(0.5, 0.35, 0.12)
 				_rumble_later(0.22, 0.75, 0.6, 0.28)
 			"lip":
@@ -1784,6 +1800,7 @@ func _on_paving(p: Vector3) -> bool:
 
 
 func _on_ball_stopped() -> void:
+	_hush_end(ball.state == BallPhysics.State.HOLED)
 	_walked_to = Vector3.INF
 	hud.flight_trace.finish()
 	_track_shot()
@@ -3233,7 +3250,14 @@ func _hole_finished(picked_up: bool) -> void:
 			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
 		hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
 		var cele := holed_celebration(diff, club == Clubs.PUTTER, shot_dist0, strokes)
+		# Round 113: not the same celebration every time.
+		cele = celebration_variant(cele, diff, club == Clubs.PUTTER, shot_dist0, strokes, randf())
 		golfer.celebrate(cele)
+		if cele == "" and diff >= 1 and strokes < MAX_STROKES:
+			# Round 113: a bogey stings: the head drops (a double or worse,
+			# the hands go to the hips too).
+			golfer.react("water" if diff >= 2 else "bad")
+		_caddy_mood = _mood_after(diff, randf())
 		# Round 90: from far off the camera is behind the ball and can't see
 		# him, so cut to him for the celebration, as the broadcast does.
 		if cele != "" and not autoplay and golfer.visible and golfer.phase == Golfer.Phase.FINISH \
@@ -3259,9 +3283,10 @@ func _hole_finished(picked_up: bool) -> void:
 					_say(booth.line("record_putt", {"ft": pft}))
 		if champ:
 			# The crowd and caddy cheer (their scripts play the crowd sound).
-			_react("holed")
+			# Round 113: one reaction sized to the moment (it used to be a
+			# roar for any holed ball with the score's reaction over it).
 			_say(_booth_holed(diff))
-			_react("eagle" if diff <= -2 else ("birdie" if diff == -1 else ("par" if diff == 0 else "bogey")))
+			_react(holed_moment(diff, club == Clubs.PUTTER, shot_dist0, strokes))
 		if diff < 0:
 			sfx.play("clap", -6)
 		else:
@@ -3389,6 +3414,58 @@ static func holed_celebration(diff: int, putt: bool, start_m: float, n: int) -> 
 		return "cap"
 	if putt and diff <= 1 and start_m >= 1.5:
 		return "touch"
+	return ""
+
+
+## Round 113: the celebration picked for the moment, with some variety
+## (r is a random number 0..1): an ace or an eagle or better gets the fist
+## thrust up high; a birdie putt from 20 feet or more is pointed in or
+## pumped; a chip-in is now and then the big one; a long par putt is a cap
+## touch or a wave to the gallery.
+static func celebration_variant(base: String, diff: int, putt: bool, start_m: float, n: int, r: float) -> String:
+	if base == "":
+		return ""
+	if n == 1 or diff <= -2:
+		return "raise"
+	if base == "pump":
+		if putt and start_m >= 6.0:
+			return "point" if r < 0.5 else ("raise" if r < 0.7 else "pump")
+		if not putt:
+			return "raise" if r < 0.35 else "pump"
+		return "point" if r < 0.2 else "pump"
+	if base == "cap":
+		return "wave" if r < 0.5 else "cap"
+	return base
+
+
+## Round 113: how big the gallery's reaction to a holed ball is.
+static func holed_moment(diff: int, putt: bool, start_m: float, n: int) -> String:
+	if n == 1 or diff <= -2:
+		return "eagle"
+	if diff == -1:
+		return "birdie_big" if not putt or start_m >= 6.0 else "birdie"
+	if diff == 0:
+		return "par_save" if not putt or start_m >= 3.0 else "par"
+	return "bogey"
+
+
+## Round 113: what the caddie says on the next tee after a hole (r is a
+## random number 0..1), before his read of the shot. Nothing after most
+## pars, or an ordinary bogey half the time.
+const MOOD_BAD := ["Shake it off. Plenty of golf left.", "Forget that one. Fresh hole.",
+	"Deep breath. Let's go get one back.", "That's behind us. Nice and smooth here."]
+const MOOD_BOGEY := ["No harm done. Good swing here.", "Just one. We'll get it back."]
+const MOOD_GOOD := ["Great stuff. Same again.", "Love it. Keep that rhythm going.", "That's the way. Stay patient."]
+var _caddy_mood := ""
+
+
+static func _mood_after(diff: int, r: float) -> String:
+	if diff >= 2:
+		return MOOD_BAD[int(r * MOOD_BAD.size()) % MOOD_BAD.size()]
+	if diff == 1:
+		return "" if r < 0.5 else MOOD_BOGEY[int((r - 0.5) * 2.0 * MOOD_BOGEY.size()) % MOOD_BOGEY.size()]
+	if diff <= -1:
+		return "" if r < 0.35 else MOOD_GOOD[int((r - 0.35) / 0.65 * MOOD_GOOD.size()) % MOOD_GOOD.size()]
 	return ""
 
 
@@ -4245,9 +4322,82 @@ func _crowd_new_shot() -> void:
 		caddy3d.call("stand_by", spot, Vector3(aim_dir.x, 0.0, aim_dir.y))
 
 
+## Round 113: before a putt of ten feet or more the caddie points out the
+## line once the camera has settled behind it.
+func _caddy_point_later() -> void:
+	var k := hole_k
+	var s0 := strokes
+	await get_tree().create_timer(1.1).timeout
+	if not is_instance_valid(self) or state != S.AIM or hole_k != k or strokes != s0:
+		return
+	if caddy3d and is_instance_valid(caddy3d) and caddy3d.visible and caddy3d.has_method("point_to"):
+		caddy3d.call("point_to", _v3(layout.pin))
+
+
+## Round 113: the hush. While a putt or a chip is rolling on the green at
+## the hole, on a line that will reach it, the gallery holds its breath and
+## an "ooooh" builds the closer it gets; it ends the moment the ball drops
+## (the roar takes over) or slides by (the "awww"). Tournament gallery only.
+const HUSH_FROM := 7.0       # metres from the cup
+var _sim_dt := 0.016
+var _hush_on := false
+var _hush_prev_sp := -1.0
+var _hush_decel := 0.6
+var hush_seen := false       # this shot built an "ooh" (for the tests)
+
+
+func _update_hush() -> void:
+	if gallery == null or not is_instance_valid(gallery) or practice:
+		return
+	if ball.state != BallPhysics.State.ROLLING:
+		_hush_prev_sp = -1.0
+		return
+	var to_cup := Vector2(layout.pin.x - ball.pos.x, layout.pin.y - ball.pos.z)
+	var d := to_cup.length()
+	var v := Vector2(ball.vel.x, ball.vel.z)
+	var sp := v.length()
+	# How fast it is slowing (measured, so it fits this green's speed and slope).
+	if _hush_prev_sp > 0.0 and _sim_dt > 0.0:
+		var a := (_hush_prev_sp - sp) / _sim_dt
+		if a > 0.05 and a < 6.0:
+			_hush_decel = lerpf(_hush_decel, a, 0.15)
+	_hush_prev_sp = sp
+	if _hush_on and v.dot(to_cup) < 0.0 and d > 0.3:
+		_hush_end(false)     # it has run by
+		return
+	var on_green := ball.surface == HoleLayout.Surf.GREEN or ball.surface == HoleLayout.Surf.FRINGE
+	if not on_green or shot_dist0 < 2.5 or d > HUSH_FROM or d < 0.02 or sp < 0.05 or v.dot(to_cup) <= 0.0:
+		return
+	var miss := absf(v.normalized().cross(to_cup))
+	var reach := sp * sp / (2.0 * maxf(_hush_decel, 0.15))
+	var tracking := miss < 0.3 and reach > d - 0.3
+	if not tracking and not _hush_on:
+		return
+	var k := clampf(1.0 - d / HUSH_FROM, 0.0, 1.0) * (1.0 - clampf(miss / 0.3, 0.0, 1.0) * 0.5)
+	if not _hush_on:
+		_hush_on = true
+		hush_seen = true
+		if autoplay:
+			print("HUSH: tracking from %.1f m (putt of %.1f m)" % [d, shot_dist0])
+		gallery.call("set_tension", 0.0, _v3(layout.pin))
+	sfx.crowd_ooh(0.2 + 0.8 * k)
+	gallery.call("set_tension", 0.35 + 0.65 * k)
+
+
+func _hush_end(dropped: bool) -> void:
+	if not _hush_on:
+		return
+	_hush_on = false
+	sfx.crowd_ooh_stop(dropped)
+	if gallery and is_instance_valid(gallery):
+		gallery.call("set_tension", 0.0)
+
+
 func _react(kind: String) -> void:
 	if kind == "":
 		return
+	if autoplay and champ:
+		print("CROWD: ", kind)
 	for n in [gallery, caddy3d]:
 		if n != null and is_instance_valid(n) and n.has_method("react"):
 			n.call("react", kind)
@@ -4280,7 +4430,7 @@ func _shot_reaction() -> String:
 			return "near_miss"
 		if d < 3.0:
 			return "great"
-		return "good" if s == HoleLayout.Surf.GREEN or d < 6.0 else ""
+		return "green" if s == HoleLayout.Surf.GREEN or d < 6.0 else ""
 	if s == HoleLayout.Surf.SAND:
 		return "miss"
 	return ""
@@ -4837,6 +4987,10 @@ func _caddy_later() -> void:
 		return
 	var txt: String = await _caddy_advice()
 	if tok == _caddy_token and is_instance_valid(self) and state <= S.BACKSWING:
+		# Round 113: on the next tee, a word about the last hole first.
+		if strokes == 0 and _caddy_mood != "" and party_size <= 1 and match_level < 0:
+			txt = _caddy_mood + ("  " + txt if txt != "" else "")
+		_caddy_mood = ""
 		_show_caddy(txt)
 
 

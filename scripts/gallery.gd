@@ -321,6 +321,20 @@ func set_focus(p: Vector3) -> void:
 		_focus_init = true
 
 
+## Round 113: the hush while a putt or chip tracks at the hole, 0 (none) to 1.
+## People near the green lean in; some bring their hands up to their chin,
+## others clasp them. It is eased here and only passed to the shaders while
+## it changes, so a still crowd costs nothing.
+var _tension := 0.0
+var _tension_to := 0.0
+
+
+func set_tension(k: float, at := Vector3.INF) -> void:
+	_tension_to = clampf(k, 0.0, 1.0)
+	if at != Vector3.INF and _mats.size() > 0:
+		_set_all("tension_origin", at)
+
+
 ## A crowd reaction that ripples out through nearby spectators, with sound.
 ## kinds: tee_off, good, great, miss, water, near_miss, holed, birdie, eagle,
 ## par, bogey.
@@ -338,10 +352,15 @@ func react(kind: String) -> void:
 		"birdie": [Vector4(0.55, 0.43, 0.0, 0.0), 5.5, 420.0, 1.15, 1.0],
 		"eagle": [Vector4(0.85, 0.15, 0.0, 0.0), 6.5, 650.0, 1.3, 1.0],
 		"par": [Vector4(0.0, 0.75, 0.0, 0.0), 3.5, 300.0, 0.9, 0.8],
+		# Round 113: scaled to the moment.
+		"green": [Vector4(0.0, 0.55, 0.0, 0.0), 3.5, 180.0, 0.85, 0.8],
+		"par_save": [Vector4(0.2, 0.75, 0.0, 0.0), 4.5, 320.0, 1.05, 0.9],
+		"birdie_big": [Vector4(0.75, 0.25, 0.0, 0.0), 7.0, 560.0, 1.3, 1.0],
 		"bogey": [Vector4(0.0, 0.35, 0.0, 0.0), 2.6, 200.0, 0.6, 0.5],
 	}
 	if not table.has(kind):
 		return
+	_tension_to = 0.0     # round 113: the reaction takes over from the hush
 	var e: Array = table[kind]
 	if _mats.size() > 0:
 		var origin := _focus_target if _focus_init else _last_ball
@@ -381,6 +400,10 @@ func _process(dt: float) -> void:
 	_shuffle_now += dt * _move_k
 	_set_all("shuffle_now", _shuffle_now)
 	_set_all("move_k", _move_k)
+	if _tension != _tension_to:
+		# In quickly as the ball closes in, out as fast as a reaction starts.
+		_tension = move_toward(_tension, _tension_to, dt * (2.5 if _tension_to > _tension else 4.0))
+		_set_all("tension", _tension)
 	for f in _followers:
 		if f.get("passer", false):
 			_update_passer(f, dt)
