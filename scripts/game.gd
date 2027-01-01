@@ -3095,6 +3095,7 @@ func _range_result(carry: float, total: float, to_flag: float) -> void:
 		["PEAK", "%d FT" % roundi(shot_apex * 3.281)],
 		["CURVE", "STRAIGHT" if absf(curve) < 1.5 else "%d %s" % [roundi(absf(curve)), "R" if curve > 0.0 else "L"], Hud.DIM],
 		["SIDE", "ON LINE" if absf(off) < 1.5 else "%d %s" % [roundi(absf(off)), "R" if off > 0.0 else "L"], Hud.DIM]]
+	hud.flight_trace.hide_now()     # one card: the read-out has the same numbers and more
 	hud.show_shot_stats(Clubs.get_club(club)["short"], items, 7.0)
 	var t: Dictionary = range_node.targets[_range_t] if range_node else {}
 	var r: float = float(t.get("r", 0.0))
@@ -3408,8 +3409,10 @@ func _start_highlight() -> void:
 
 ## Round 89: the trace card's tag for the shot about to be hit.
 func _trace_tag() -> String:
+	if driving_range:
+		return Clubs.get_club(club)["name"]     # round 112
 	if practice:
-		return "PRACTICE"
+		return "SHORT GAME" if challenge < 0 else "PRACTICE"
 	if lie == HoleLayout.Surf.TEE:
 		return "TEE SHOT"
 	var n := strokes

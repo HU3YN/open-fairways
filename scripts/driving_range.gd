@@ -78,11 +78,12 @@ func _build_greens() -> void:
 		var r: float = targets[i]["r"]
 		# Radii of the rings, and the shade of each (1 = the green's colour).
 		var radii := [0.0, r * 0.3, r * 0.55, r * 0.8, r, r + 1.3]
-		var shade := [1.0, 1.06, 0.95, 1.05, 0.97, 0.0]
+		# (Toned down: flat vertex colour reads brighter than the textured turf.)
+		var shade := [0.8, 0.85, 0.76, 0.84, 0.78, 0.0]
 		var rings: Array = []
 		for k in radii.size():
 			var ring := []
-			var col: Color = gcol * shade[k] if k < radii.size() - 1 else fcol.lerp(gcol, 0.55) * 1.08
+			var col: Color = gcol * shade[k] if k < radii.size() - 1 else fcol.lerp(gcol, 0.5) * 0.9
 			col.a = 1.0
 			for j in seg:
 				var a := TAU * j / seg
