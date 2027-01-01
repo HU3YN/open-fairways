@@ -1912,3 +1912,20 @@ static func _rz(a: float) -> Basis:
 	var c := cos(a)
 	var s := sin(a)
 	return Basis(Vector3(c, s, 0), Vector3(-s, c, 0), Vector3(0, 0, 1))
+
+
+## Round 115: may a TV camera stand at p? Not in a stand, the tower or the
+## board, and on the inside of the rope lines (the crowd is behind them).
+func cam_spot_ok(p: Vector3) -> bool:
+	var q := Vector2(p.x, p.z)
+	if _blocked(q, 1.5):
+		return false
+	for li in lines.size():
+		var u := _project(li, q)
+		var lp := _line_pos(li, u, 0.0)
+		var off := q - lp
+		if off.length() > 45.0:
+			continue
+		if off.dot(_line_pos(li, u, 1.0) - lp) > -1.0:
+			return false
+	return true

@@ -416,7 +416,9 @@ func _process(dt: float) -> void:
 			var st: String = Game.S.keys()[game.state] if game and is_instance_valid(game) else "MENU"
 			if game and is_instance_valid(game) and game.cam and game.cam.gliding():
 				st += "_glide"
-			_save_shot(shot_dir, "shot_%03d_%s" % [shot_n, st])
+			# Round 115 (test only): --shotstates FLIGHT,HOLE_DONE keeps just those.
+			if not opts.has("shotstates") or String(opts["shotstates"]).split(",").has(st.get_slice("_glide", 0)):
+				_save_shot(shot_dir, "shot_%03d_%s" % [shot_n, st])
 
 
 func _save_shot(dir: String, n: String) -> void:
