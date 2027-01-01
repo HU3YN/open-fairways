@@ -389,3 +389,12 @@ The code side can only light the faces well; how real they look now depends most
 - **High**: per character about 30k triangles in all, up to 4 maps of 2048 for skin and 512 for the eyes, lashes and brows as alpha cut-out cards (no blended transparency), shape keys fine. Skin scattering is one screen-space pass that was already running for the golfer's skin.
 - **Ultra**: the same assets as High; there is no separate Ultra face. If a 4096 skin map is ever wanted, it is Ultra only and Claude would load it there only.
 - **Gallery**: hundreds of people are one mesh each drawn many times, so every triangle counts hundreds of times: keep `*_hi` under about 3k triangles, no per-person textures, one shared face map at most.
+
+## Round 111 (Claude)
+
+Cart rides to the ball are back in normal play (free play, match play and now championships). While the cart drives, the golfer and (in a championship) his caddie are shown by the course's seated people mesh (`SEATED_*` in life.glb), dressed in the golfer's teal shirt, stone trousers and navy cap and the caddie's white bib, khaki trousers and white cap (palette numbers in `Game.GOLFER_OUTFIT` and `Game.CADDIE_OUTFIT`). Nothing of the art was changed.
+
+What would make the ride look better (art, optional):
+
+- **A seated golfer**: the golfer model (or a copy with the same skeleton and surface names) posed sitting, hands on a wheel, as a separate mesh, about the size of the golfer's far level of detail. Tell Claude its name and the code will swap it in for the stand-in at the wheel. Same for the caddie (his colours come from `shaders/caddy.gdshader`, so the golfer's seated mesh would do for him too).
+- **A steering wheel that turns** on the player's `GolfCart` (a separate `SteeringWheel` node with its pivot at the column), and front wheels as separate nodes with their pivots at the hubs, so the code can turn them with the steering.
