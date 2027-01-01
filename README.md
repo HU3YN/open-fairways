@@ -15,7 +15,7 @@ The ready-to-play builds are in the [`builds/`](builds) folder:
 
 - **Windows:** [`builds/OpenFairways-windows.zip`](builds/OpenFairways-windows.zip)
 - **Linux:** [`builds/OpenFairways-linux.zip`](builds/OpenFairways-linux.zip)
-- **macOS:** `OpenFairways-macOS.zip` (Apple chip and Intel Macs). At about 104 MB it is over GitHub's 100 MB file limit, so it is not in `builds/`; it is shared beside the other zips.
+- **macOS (Apple chip: M1, M2 and later):** [`builds/OpenFairways-macOS-apple-chip.zip`](builds/OpenFairways-macOS-apple-chip.zip). It doesn't run on older Intel Macs; a version for both kinds of Mac is too big for GitHub's 100 MB file limit, so it isn't in `builds/`.
 
 On GitHub, open the zip and press the download button (the arrow at the top
 right of the file view). More pictures are in [`screenshots/`](screenshots).
@@ -53,7 +53,8 @@ Unzip `OpenFairways-linux.zip`, then run `./OpenFairways.x86_64` (you may need
 
 ### macOS
 
-1. Unzip `OpenFairways-macOS.zip` (double-click it). You get `Open Fairways.app`.
+1. Unzip `OpenFairways-macOS-apple-chip.zip` (double-click it). In the
+   `OpenFairways` folder you get `Open Fairways.app`.
 2. Move it to your Applications folder if you like.
 3. The first time, open it like this, because the app isn't signed by an
    Apple developer account:
