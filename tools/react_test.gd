@@ -99,7 +99,7 @@ func _go() -> void:
 
 func _celebrations() -> void:
 	for club in [13, 9]:
-		for kind in ["pump", "cap", "touch"]:
+		for kind in ["pump", "cap", "touch", "raise", "point", "wave"]:
 			var g := _new_golfer(club)
 			# Not at address: nothing plays.
 			g.celebrate(kind)
@@ -112,6 +112,8 @@ func _celebrations() -> void:
 			_check(g._cele == kind, "club %d %s: starts in the finish" % [club, kind])
 			var peak := 0.0
 			var near_brim := 9.0
+			var reach := 0.0
+			var clear := 9.0
 			var jump := 0.0
 			var t := 0.0
 			var len: float = Golfer.CELE_LEN[kind]
@@ -120,13 +122,27 @@ func _celebrations() -> void:
 				t += DT
 				var wr: Transform3D = _bone(g, "wrist.R")
 				peak = maxf(peak, wr.origin.y - _bone(g, "upperarm01.R").origin.y)
-				if kind != "pump" and g._arm_w > 0.95:
+				if kind in ["raise", "point", "wave"]:
+					reach = maxf(reach, wr.origin.distance_to(_bone(g, "upperarm01.R").origin))
+					if g._arm_w > 0.3:
+						# Round 113: the raised hand never goes through the head or cap.
+						g._update_head_spheres()
+						var tip2 := wr.origin + wr.basis.y.normalized() * Golfer.HAND_LEN
+						for sp in g._spheres:
+							clear = minf(clear, minf(wr.origin.distance_to(sp[0]), tip2.distance_to(sp[0])) - float(sp[1]))
+				elif kind != "pump" and g._arm_w > 0.95:
 					g._update_head_spheres()
 					var tip := wr.origin + wr.basis.y.normalized() * Golfer.HAND_LEN
 					near_brim = minf(near_brim, tip.distance_to(g._spheres[3][0]))
 			var head1: Vector3 = _bone(g, "head").origin
 			if kind == "pump":
 				_check(peak > -0.15, "club %d pump: the fist comes up near the shoulder (%.2f m from it)" % [club, peak])
+			elif kind == "raise" or kind == "wave":
+				_check(peak > (0.3 if kind == "raise" else 0.2), "club %d %s: the hand goes up high (%.2f m above the shoulder)" % [club, kind, peak])
+				_check(clear > 0.03, "club %d %s: the hand stays off the head and cap (%.3f m)" % [club, kind, clear])
+			elif kind == "point":
+				_check(reach > 0.4, "club %d point: the arm reaches out (%.2f m from the shoulder)" % [club, reach])
+				_check(clear > 0.03, "club %d point: the hand stays off the head and cap (%.3f m)" % [club, clear])
 			else:
 				_check(near_brim < 0.11, "club %d %s: fingers reach the cap brim (%.3f m from its middle)" % [club, kind, near_brim])
 			# A fist pump is quick, but nothing may pop (the swing itself moves
@@ -245,6 +261,19 @@ func _mapping() -> void:
 	_check(Game.holed_celebration(0, true, 2.5, 4) == "touch", "8-footer for par: touch of the cap")
 	_check(Game.holed_celebration(0, true, 0.6, 4) == "", "tap-in: nothing")
 	_check(Game.holed_celebration(2, true, 3.0, 6) == "", "double bogey: nothing")
+	# Round 113: variety, and the gallery's reaction sized to the moment.
+	_check(Game.celebration_variant("pump", -2, false, 200.0, 1, 0.9) == "raise", "ace: fist up high")
+	_check(Game.celebration_variant("pump", -1, true, 8.0, 3, 0.1) == "point", "long birdie putt: can point it in")
+	_check(Game.celebration_variant("cap", 0, true, 8.0, 4, 0.2) == "wave", "long par putt: can wave")
+	_check(Game.celebration_variant("", 0, true, 0.6, 4, 0.2) == "", "tap-in: still nothing")
+	_check(Game.celebration_variant("touch", 0, true, 2.5, 4, 0.0) == "touch", "8-footer: touch")
+	_check(Game.holed_moment(-2, true, 5.0, 3) == "eagle", "eagle: the biggest roar")
+	_check(Game.holed_moment(-1, true, 8.0, 3) == "birdie_big", "25-ft birdie: big roar")
+	_check(Game.holed_moment(-1, true, 1.0, 3) == "birdie", "short birdie: roar")
+	_check(Game.holed_moment(0, true, 4.0, 4) == "par_save", "12-ft par: par save")
+	_check(Game.holed_moment(0, true, 0.6, 4) == "par", "tap-in par: polite")
+	_check(Game.holed_moment(1, true, 0.6, 5) == "bogey", "bogey: quiet")
+	_check(Game._mood_after(2, 0.0) != "" and Game._mood_after(0, 0.5) == "", "caddie: a word after a double, none after a par")
 
 
 func _caddie() -> void:
@@ -265,9 +294,34 @@ func _caddie() -> void:
 		peak = maxf(peak, c.sk.get_bone_global_pose(i).origin.y - y0)
 	_check(peak > 0.1, "caddie: lifts a club in the bag on a club change (%.2f m)" % peak)
 	_check(c._gesture == "" and absf(c.sk.get_bone_global_pose(i).origin.y - y0) < 0.01, "caddie: hand back on the bag")
-	c.react("birdie")
+	c.react("great")
 	c.react("bag")
 	_check(c._gesture == "pump", "caddie: a cheer is not cut short by the bag")
+	for f in 240:
+		c._process(DT)
+	# Round 113: both arms up for an eagle, a line pointed out before a putt.
+	var il := c.sk.find_bone("wrist.L")
+	var hd := c.sk.find_bone("head")
+	c.react("eagle")
+	var up := -9.0
+	for f in 90:
+		c._process(DT)
+		var hy := c.sk.get_bone_global_pose(hd).origin.y
+		up = maxf(up, minf(c.sk.get_bone_global_pose(i).origin.y, c.sk.get_bone_global_pose(il).origin.y) - hy)
+	_check(up > 0.1, "caddie: both fists above his head for an eagle (%.2f m)" % up)
+	for f in 240:
+		c._process(DT)
+	_check(c._gesture == "", "caddie: the eagle cheer ends")
+	var sl0 := c.sk.get_bone_global_pose(c.sk.find_bone("upperarm01.L")).origin
+	c.point_to(c.to_global(Vector3(1.5, 0.0, 4.0)))
+	var out := 0.0
+	for f in 90:
+		c._process(DT)
+		out = maxf(out, c.sk.get_bone_global_pose(il).origin.distance_to(sl0))
+	_check(out > 0.45, "caddie: points out the line (wrist %.2f m from the shoulder)" % out)
+	for f in 120:
+		c._process(DT)
+	_check(c._gesture == "", "caddie: the point ends")
 	# Watching the ball: the body turns most of the way after it.
 	var yaw0 := c._yaw
 	c.set_focus(Vector3(40, 10, 0))

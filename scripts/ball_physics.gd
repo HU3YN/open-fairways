@@ -270,10 +270,11 @@ func _land() -> void:
 	# Round 37: dropped straight into the cup (a dunk, or off the pin).
 	if use_trees and Vector2(pos.x - layout.pin.x, pos.z - layout.pin.y).length() < HoleLayout.CUP_RADIUS - RADIUS * 0.25:
 		state = State.HOLED
+		var dunk_sp := vel.length()     # round 113: how hard it went in (the cup sound)
 		pos = Vector3(layout.pin.x, terrain.height(layout.pin.x, layout.pin.y) - 0.07, layout.pin.y)
 		vel = Vector3.ZERO
 		_lip_pending = {}
-		events.append({"type": "holed", "pos": pos})
+		events.append({"type": "holed", "pos": pos, "speed": dunk_sp})
 		return
 	# Round 19: a high, fast shot that drops steeply into a bunker can bury
 	# itself where it lands (a "fried egg"). About one in three of those
@@ -479,7 +480,7 @@ func _check_cup() -> void:
 		pos = Vector3(layout.pin.x, terrain.height(layout.pin.x, layout.pin.y) - 0.07, layout.pin.y)
 		vel = Vector3.ZERO
 		_lip_pending = {}    # it rattled in: the cup sound says it all
-		events.append({"type": "holed", "pos": pos})
+		events.append({"type": "holed", "pos": pos, "speed": speed})
 	elif c < 0.6:
 		# Too fast: it hops the hole and slows down a little.
 		vel *= 0.8
