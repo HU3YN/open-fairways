@@ -114,6 +114,9 @@ var _fly_snap := false
 # speed, and swings round slowly so steering doesn't whip the view.
 var cart_xf := Transform3D()
 var ride_view := false      # round 111: the ride-to-the-ball view (see Mode.DRIVE)
+var crowd_at := Callable()   # round 117: (p) -> true where the gallery stands (championships)
+var _ride_lift := 0.0
+var _ride_fresh := false
 var cart_speed := 0.0
 var _drive_dir := Vector3.ZERO
 
@@ -1126,6 +1129,25 @@ func _update_targets_mode(dt: float) -> void:
 				var side := Vector3(_drive_dir.z, 0.0, -_drive_dir.x)   # the driver's side (the cart's +X)
 				target_pos = o - _drive_dir * (back - 1.2) + side * 2.9 + Vector3.UP * 1.75
 				target_look = o + _drive_dir * 4.5 + side * 0.2 + Vector3.UP * 1.05
+				# Round 117: where the path runs along the gallery that spot
+				# is among the spectators (the camera went through their
+				# heads): rise over them to just off the back of the cart,
+				# and come down again once past.
+				if crowd_at.is_valid():
+					# (Looking a little ahead, so it is up before it gets there;
+					# straight up when the ride opens among them.)
+					var busy: bool = crowd_at.call(target_pos) or crowd_at.call(global_position) \
+						or crowd_at.call(target_pos + _drive_dir * 3.5)
+					_ride_lift = move_toward(_ride_lift, 1.0 if busy else 0.0, dt * (3.0 if busy else 0.8))
+					if busy and _ride_fresh:
+						_ride_lift = 1.0
+				else:
+					_ride_lift = 0.0
+				_ride_fresh = false
+				if _ride_lift > 0.0:
+					var k := smoothstep(0.0, 1.0, _ride_lift)
+					target_pos = target_pos.lerp(o - _drive_dir * (back - 0.4) + side * 1.0 + Vector3.UP * 3.5, k)
+					target_look = target_look.lerp(o + _drive_dir * 5.0 + Vector3.UP * 0.8, k)
 			_anchor = o + Vector3.UP * 1.4
 			target_pos = _clear_of_trees(_anchor, target_pos, 1.8)
 			# Round 77: nor behind the clubhouse wall.
@@ -1366,6 +1388,8 @@ func _sample_i(pts: Array[Vector3], f: float, lo: int = 0) -> Vector3:
 ## Round 66: follow the golf cart (Free roam).
 func start_drive(xf: Transform3D, speed: float) -> void:
 	ride_view = false
+	_ride_lift = 0.0
+	_ride_fresh = true
 	cart_xf = xf
 	cart_speed = speed
 	_drive_dir = Vector3.ZERO

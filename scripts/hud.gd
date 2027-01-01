@@ -175,6 +175,7 @@ func _ready() -> void:
 	stinger.font = f_cond
 	stinger.font_sub = f_cond_semi
 	root.add_child(stinger)
+	stinger.done.connect(_on_stinger_done)
 	_build_hint()
 	_build_shot_strip()
 	_build_flight_trace()
@@ -1479,6 +1480,12 @@ func set_pin_label(screen: Vector2, on: bool, text: String) -> void:
 
 
 func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
+	if stinger and stinger.holding():
+		# Round 117: a toast that comes while the birdie card is up (the
+		# playoff's result, a career best, an achievement) waits for it to
+		# go, instead of wiping it off the screen the moment it appeared.
+		_after_stinger = [title, sub, col, dur]
+		return
 	if stinger:
 		stinger.hide_now()
 	title = title.to_upper()
@@ -1497,6 +1504,25 @@ func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
 	toast_age = TOAST_IN if toast_t > 0.0 and toast_box.modulate.a > 0.5 else 0.0
 	toast_t = dur
 	_toast_anim()
+
+
+## Round 117: the birdie-or-better card, in the toast's place: a toast
+## still showing from before goes first, so the two never sit on top of
+## each other.
+var _after_stinger: Array = []
+
+
+func show_stinger(title: String, sub: String, col: Color) -> void:
+	_after_stinger = []
+	toast_t = minf(toast_t, 0.15)
+	stinger.show_card(title, sub, col)
+
+
+func _on_stinger_done(natural: bool) -> void:
+	var t := _after_stinger
+	_after_stinger = []
+	if natural and t.size() == 4:
+		toast(t[0], t[1], t[2], t[3])
 
 
 ## Round 89: the toast fades out now (a replay is starting over it).
@@ -1678,6 +1704,8 @@ func show_pause(on: bool) -> void:
 		toast_t = 0.0
 		toast_box.modulate.a = 0.0
 		shot_strip.visible = false
+		if stinger:
+			stinger.hide_now()     # round 117: the birdie card too (it kept playing over the menu)
 	hint_bar.visible = not on and _hint_text != "\u0000" and _hint_text != ""
 	if on:
 		# Round 100: up from Resume wraps round to the last button.

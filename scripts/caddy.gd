@@ -482,8 +482,12 @@ func _recolour() -> void:
 				cm.set_shader_parameter("tint", Color(0.1, 0.14, 0.24))
 				cm.set_shader_parameter("tint_mix", 1.0)
 				cm.set_shader_parameter("bib", true)
+				# Round 117: an off-white bib (it was a near-pure white that,
+				# with the khakis, clipped to a glaring band round his belt
+				# whenever he faced a low sun).
+				cm.set_shader_parameter("bib_col", Color(0.82, 0.82, 0.78))
 			"Trousers":
-				cm.set_shader_parameter("tint", Color(0.66, 0.58, 0.43))
+				cm.set_shader_parameter("tint", Color(0.58, 0.51, 0.38))     # round 117: was 0.66, 0.58, 0.43
 				cm.set_shader_parameter("tint_mix", 1.0)
 			"Cap":
 				cm.set_shader_parameter("tint", Color(0.94, 0.94, 0.91))
@@ -510,7 +514,38 @@ func _make_bag() -> Node3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = Gallery.mesh("GolfBag")
 	root.add_child(mi)
+	_tone_bag(mi)
 	return root
+
+
+## Round 117: the brightest thing at his waist was the bag, not a belt:
+## the iron heads (polished chrome, metallic 1.0 at roughness 0.48) caught
+## the sun and the sky and clipped to white, and the cream cuff round the
+## top of the bag (and the crown of the tan head cover) nearly did in full
+## sun. On his bag only (the gallery's bags keep the art as it is): satin
+## heads a little darker, softer shafts, a duller and rougher cream cuff.
+## [share of the art's brightness kept (linear), roughness]. Same cost.
+const BAG_TONE := {
+	"Chrome": [0.6, 0.62],
+	"Shaft": [0.7, 0.58],
+	"BagTrim": [0.5, 0.9],
+	"Cover2": [0.7, 0.93],
+}
+
+
+func _tone_bag(mi: MeshInstance3D) -> void:
+	if mi.mesh == null:
+		return
+	for s in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
+		if src == null or not BAG_TONE.has(src.resource_name):
+			continue
+		var t: Array = BAG_TONE[src.resource_name]
+		var m := src.duplicate() as BaseMaterial3D
+		var lin := src.albedo_color.srgb_to_linear()
+		m.albedo_color = Color(lin.r * t[0], lin.g * t[0], lin.b * t[0], lin.a).linear_to_srgb()
+		m.roughness = maxf(src.roughness, t[1])
+		mi.set_surface_override_material(s, m)
 
 
 # ---------------------------------------------------------------------------

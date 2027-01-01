@@ -12,6 +12,9 @@ const T_HOLD := 1.75
 const T_OUT := 0.4
 const RULE_W := 620.0
 
+## Round 117: gone, by itself at the end (natural) or taken off early.
+signal done(natural: bool)
+
 var font: Font
 var font_sub: Font
 var _t := -1.0
@@ -37,20 +40,28 @@ func show_card(title: String, sub: String, col: Color) -> void:
 	queue_redraw()
 
 
-func hide_now() -> void:
+func hide_now(natural := false) -> void:
+	var was := _t >= 0.0
 	_t = -1.0
 	visible = false
 	set_process(false)
+	if was:
+		done.emit(natural)
 
 
 func showing() -> bool:
 	return _t >= 0.0
 
 
+## Round 117: still up in full (not yet sliding away).
+func holding() -> bool:
+	return _t >= 0.0 and _t < T_IN + T_HOLD
+
+
 func _process(dt: float) -> void:
 	_t += dt
 	if _t > T_IN + T_HOLD + T_OUT:
-		hide_now()
+		hide_now(true)
 		return
 	queue_redraw()
 

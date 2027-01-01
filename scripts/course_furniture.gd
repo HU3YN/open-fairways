@@ -118,6 +118,10 @@ func build() -> void:
 	_build_stakes()
 	_build_cart_path()
 	_build_club_lot()
+	# Round 117: since round 111 the player's cart drives a championship's
+	# path too; the gallery (placed before the path existed) steps off it.
+	if _gallery and is_instance_valid(_gallery) and _gallery.has_method("keep_off_path"):
+		_gallery.call("keep_off_path", [path_line] + extra_paths)
 	_build_practice_green()
 	_purge_stakes_on_paths()
 	_build_rakes()
