@@ -26,6 +26,7 @@ const NET_H := 11.0
 
 var layout: HoleLayout
 var terrain: Terrain
+var quality := 0
 var theme: Dictionary
 ## Every target, nearest first: {"yards", "pos": Vector2 (the flag), "r": green radius}.
 ## The last one is the layout's own green (its pin).
@@ -37,6 +38,7 @@ func setup(world: HoleWorld) -> void:
 	name = "DrivingRange"
 	layout = world.layout
 	terrain = world.terrain
+	quality = world.quality
 	theme = world.theme
 	var fwd := layout.route_dir(0.0)
 	var side := HoleLayout.right_of(fwd)
@@ -265,6 +267,14 @@ func _build_nets(fwd: Vector2, side: Vector2) -> void:
 	nm.roughness = 1.0
 	nm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	nm.uv1_scale = Vector3((z1 - z0) / 0.3, NET_H / 0.3, 1.0)
+	if quality <= 0:
+		# Round 114 (Balanced, Low): the nets cover much of the screen on
+		# both sides of the tee, so every one of their pixels counts. A flat,
+		# matte, near-black mesh lights the same per corner as per pixel, and
+		# the faint shadows of the posts on it don't show: lit per corner,
+		# with no shadow lookups, they look the same for far less work.
+		nm.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+		nm.disable_receive_shadows = true
 	var n := 0
 	for s: float in [-1.0, 1.0]:
 		var a: Vector2 = layout.tee_pos + side * s * x + fwd * z0

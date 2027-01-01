@@ -25,6 +25,8 @@ static var laptop := false
 static var low := false
 ## Why (for the log): "lighter renderer", "built-in graphics", "--laptop".
 static var reason := ""
+## Round 114: the sun's shadow map size the game last set (for the log).
+static var shadow_atlas := 0
 
 const OVERRIDE_MARK := "; Written by Open Fairways (laptop mode)."
 
@@ -181,6 +183,23 @@ static func start_resolution(vp: Viewport) -> void:
 	_raise_wait = 3.0
 
 
+## Round 114: one line with the picture settings in effect (renderer,
+## laptop mode, resolution, edge smoothing, shadow map and the costly
+## full-renderer effects), printed at the start of each game.
+static func settings_line(vp: Viewport, env: Environment) -> String:
+	var s := "Picture: %s%s%s, 3D at %d%%, MSAA %s, FXAA %s, sun shadow map %d" % [RenderingServer.get_current_rendering_method(),
+		", laptop mode" if laptop else "", ", Low" if low else "", roundi(vp.scaling_3d_scale * 100.0),
+		["off", "2x", "4x", "8x"][vp.msaa_3d], "on" if vp.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED else "off", shadow_atlas]
+	if env:
+		s += ", SSAO %s, SSIL %s, SDFGI %s, SSR %s, volumetric fog %s, glow %s" % [_on(env.ssao_enabled), _on(env.ssil_enabled), _on(env.sdfgi_enabled),
+			_on(env.ssr_enabled), _on(env.volumetric_fog_enabled), _on(env.glow_enabled)]
+	return s
+
+
+static func _on(b: bool) -> String:
+	return "on" if b else "off"
+
+
 ## Call once per frame with the frame's real time in seconds.
 static func update_resolution(vp: Viewport, dt: float) -> void:
 	if not (laptop or low) or vp == null:
@@ -229,3 +248,148 @@ static func palette_color(c: Color) -> Color:
 static func white_instances(mm: MultiMesh) -> void:
 	for i in mm.instance_count:
 		mm.set_instance_color(i, Color.WHITE)
+
+
+# ---------------------------------------------------------------------------
+# Round 114: one-draw stand-ins for far props (Balanced and Low)
+# ---------------------------------------------------------------------------
+## A prop made of several plain-coloured parts (a golf cart has 13: body,
+## seats, roof, wheels...) costs the graphics chip one draw for each part,
+## however small it is on screen. Beyond a few dozen metres those parts are
+## a handful of pixels, so the prop switches there to a copy of itself made
+## of one part: the same triangles, each coloured with its part's colour
+## (vertex colours), so it looks the same from that far. Textured,
+## see-through, glowing or custom-shaded parts stay separate parts of the
+## copy, drawn exactly as before.
+
+static var _proxies := {}      # mesh and materials -> ArrayMesh (or null: not suitable)
+## How many stand-ins were added (for tests and the probe).
+static var proxies_added := 0
+
+
+## The one-part copy of the mesh with its materials as drawn, or null.
+static func flat_proxy(mi: MeshInstance3D) -> ArrayMesh:
+	var mesh := mi.mesh
+	if mesh == null:
+		return null
+	var n := mesh.get_surface_count()
+	var mats: Array[Material] = []
+	var key := str(mesh.get_rid().get_id())
+	for s in n:
+		var m := mi.get_active_material(s)
+		mats.append(m)
+		key += ":" + (str(m.get_rid().get_id()) if m else "0")
+	if _proxies.has(key):
+		return _proxies[key]
+	var out: ArrayMesh = _build_proxy(mesh, mats)
+	_proxies[key] = out
+	return out
+
+
+static func _build_proxy(mesh: Mesh, mats: Array[Material]) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var rough := 0.0
+	var metal := 0.0
+	var weight := 0.0
+	var two_sided := false
+	var merged := 0
+	var kept: Array[int] = []      # parts drawn as they are (textured, glowing...)
+	for s in mesh.get_surface_count():
+		if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+			return null
+		var arr := mesh.surface_get_arrays(s)
+		if arr[Mesh.ARRAY_BONES] != null or arr[Mesh.ARRAY_CUSTOM0] != null or arr[Mesh.ARRAY_CUSTOM1] != null:
+			return null
+		var m := mats[s] as BaseMaterial3D
+		var plain := m != null and not (m.normal_enabled or m.emission_enabled or m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+				or m.shading_mode != BaseMaterial3D.SHADING_MODE_PER_PIXEL or m.detail_enabled or m.uv1_triplanar \
+				or m.billboard_mode != BaseMaterial3D.BILLBOARD_DISABLED or m.grow or m.use_point_size or m.next_pass != null)
+		if plain:
+			for t in BaseMaterial3D.TEXTURE_MAX:
+				if m.get_texture(t as BaseMaterial3D.TextureParam) != null:
+					plain = false
+					break
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var nr = arr[Mesh.ARRAY_NORMAL]
+		if not plain or nr == null or (nr as PackedVector3Array).size() != v.size():
+			kept.append(s)
+			continue
+		merged += 1
+		var vc = arr[Mesh.ARRAY_COLOR] if m.vertex_color_use_as_albedo else null
+		var base := m.albedo_color.srgb_to_linear()
+		var first := verts.size()
+		verts.append_array(v)
+		norms.append_array(nr)
+		for i in v.size():
+			var c := base
+			if vc != null and i < (vc as PackedColorArray).size():
+				var vcol: Color = (vc as PackedColorArray)[i]
+				if m.vertex_color_is_srgb:
+					vcol = vcol.srgb_to_linear()
+				c = Color(base.r * vcol.r, base.g * vcol.g, base.b * vcol.b)
+			cols.append(c.linear_to_srgb())
+		var ix = arr[Mesh.ARRAY_INDEX]
+		if ix == null:
+			for i in v.size():
+				idx.append(first + i)
+		else:
+			for i in (ix as PackedInt32Array):
+				idx.append(first + i)
+		var w := float(v.size())
+		rough += m.roughness * w
+		metal += m.metallic * w
+		weight += w
+		if m.cull_mode == BaseMaterial3D.CULL_DISABLED:
+			two_sided = true
+	# Only worth it when at least two draws are saved.
+	if merged < 3:
+		return null
+	var out := ArrayMesh.new()
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = verts
+	a[Mesh.ARRAY_NORMAL] = norms
+	a[Mesh.ARRAY_COLOR] = cols
+	a[Mesh.ARRAY_INDEX] = idx
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	var pm := StandardMaterial3D.new()
+	pm.vertex_color_use_as_albedo = true
+	pm.vertex_color_is_srgb = true
+	pm.roughness = rough / weight
+	pm.metallic = metal / weight
+	if two_sided:
+		pm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	out.surface_set_material(0, pm)
+	# The other parts (a textured wall, a glowing lamp) stay as they are.
+	for s in kept:
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(s))
+		out.surface_set_material(out.get_surface_count() - 1, mats[s])
+	return out
+
+
+## From `dist` metres on, draws mi's one-part copy instead of mi (when it
+## has at least min_parts parts and a copy can be made). The copy is a
+## child of mi, so it moves with it; it keeps mi's own far limit (and fade).
+static func add_far_proxy(mi: MeshInstance3D, dist: float, min_parts := 3) -> void:
+	if mi.mesh == null or mi.mesh.get_surface_count() < min_parts:
+		return
+	if mi.visibility_range_end > 0.0 and mi.visibility_range_end <= dist + 1.0:
+		return
+	var pm := flat_proxy(mi)
+	if pm == null:
+		return
+	var far := MeshInstance3D.new()
+	far.name = "FarProxy"
+	far.mesh = pm
+	far.cast_shadow = mi.cast_shadow
+	far.visibility_range_begin = dist
+	far.visibility_range_end = mi.visibility_range_end
+	far.visibility_range_end_margin = mi.visibility_range_end_margin
+	far.visibility_range_fade_mode = mi.visibility_range_fade_mode
+	mi.visibility_range_end = dist
+	mi.visibility_range_end_margin = 0.0
+	mi.add_child(far)
+	proxies_added += 1
