@@ -619,7 +619,7 @@ func _start_flyover() -> void:
 	cam.start_flyover(plan[0], plan[1], dur, plan[3], plan[4])
 	hud.intro_card.present(layout, world.terrain, holes[hole_k] + 1, champ != null, {"wind": wind_mph, "hold": dur + 1.5, "yards": _hole_yards})
 	_set_state(S.FLYOVER)
-	hud.hint("Space to skip the flyover")
+	hud.hint("Space~A|Skip flyover")
 	golfer.visible = true
 	vis.hide_aim()
 
@@ -947,28 +947,32 @@ func _enter_aim() -> void:
 	cam.mode = CameraRig.Mode.AIM
 	cam.water_y = -1e6
 	cam.set_aim(ball_pos, aim_dir, club == Clubs.PUTTER)
+	# Round 110: no controls card at the start of every round any more;
+	# the very first round shows one short tip that fades by itself.
 	if not help_shown_once and not autoplay:
 		help_shown_once = true
-		_toggle_help(true)
+		if not load_seen_tip():
+			save_seen_tip()
+			hud.show_first_tip()
 	_update_hint()
 	preview_dirty = true
 
 
+## Round 110: only what this moment needs (two or three prompts); every
+## other key is on the controls card (H).
 func _update_hint() -> void:
 	if _can_pick_up():
-		hud.hint("No points left on this hole: K to pick up   ·   or play it out")
+		hud.hint("No points left on this hole   ·   K~|Pick up   ·   Space~A|Play on")
 	elif _can_gimme():
-		hud.hint("Inside 2 feet: G to tap it in (one stroke)   ·   or putt it: click to start, click to set power, click on the line")
+		hud.hint("Inside 2 feet   ·   G~L3|Tap in   ·   Space~A|Putt")
 	elif challenge >= 0:
-		hud.hint("%s   ·   ball %d of %d   ·   click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   H controls" % [CHALLENGES[challenge], mini(_ch_results.size() + 1, CH_BALLS), CH_BALLS])
-	elif club == Clubs.PUTTER and practice:
-		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E putt length   ·   H controls")
-	elif club == Clubs.PUTTER:
-		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   C ball view   ·   H controls")
+		hud.hint("%s   ·   Ball %d of %d   ·   Space~A|Swing   ·   Q/E~LB/RB|Club" % [CHALLENGES[challenge], mini(_ch_results.size() + 1, CH_BALLS), CH_BALLS])
 	elif practice:
-		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E club   ·   F punch or flop   ·   H controls")
+		hud.hint("Practice   ·   Space~A|%s   ·   1-6~|Pick a spot   ·   Q/E~LB/RB|%s" % ["Putt" if club == Clubs.PUTTER else "Swing", "Length" if club == Clubs.PUTTER else "Club"])
+	elif club == Clubs.PUTTER:
+		hud.hint("Space~A|Putt   ·   A/D~Left stick|Aim   ·   Q/E~LB/RB|Length")
 	else:
-		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view, ball view")
+		hud.hint("Space~A|Swing   ·   A/D~Left stick|Aim   ·   Q/E~LB/RB|Club")
 
 
 ## Round 103: the aim's turning speed starts at AIM_FINE of full and
@@ -1277,7 +1281,8 @@ func _start_backswing() -> void:
 	hud.intro_card.dismiss()
 	if bcast:
 		bcast.hide_lower_third()
-	hud.hint("Click to set the power")
+	hud.hint("Space~A|Set power")
+	hud.hide_first_tip()
 	if landing_view or lie_view:
 		var was_lie := lie_view
 		landing_view = false
@@ -1328,7 +1333,7 @@ func _backswing_update(dt: float) -> void:
 		_set_state(S.RETURN)
 		sfx.play("ui_move", -10, 1.25)
 		hud.meter.pulse()
-		hud.hint("Click when the marker hits the line")
+		hud.hint("Space~A|Stop on the line")
 
 
 func _return_update(dt: float) -> void:
@@ -1863,7 +1868,7 @@ func _on_ball_stopped() -> void:
 	if champ:
 		_crowd_prep()
 	result_wait = 1.6 if pending_result == "stopped" else 2.6
-	hud.hint("Space to move on")     # round 103
+	hud.hint("Space~A|Continue")     # round 103
 	if autoplay and not human_pace:
 		result_wait = 0.4
 	_walk_early()
@@ -2574,7 +2579,7 @@ func _start_replay() -> void:
 	_caddy_token += 1
 	_show_caddy("")
 	hud.show_replay(true, _rp_caption if _rp_auto else "")
-	hud.hint("Space or R to skip" if _rp_auto else "Hold Space to speed up   ·   R to skip")
+	hud.hint("Space~A|Skip" if _rp_auto else "Hold Space~Hold A|Speed up   ·   R~B|Skip")
 	# Round 89: the trace card runs again with the replay.
 	if not bool(_replay["putt"]):
 		hud.flight_trace.begin(String(_replay.get("tag", "REPLAY")), float(_replay.get("speed", 0.0)), from)
@@ -2691,7 +2696,7 @@ func _end_replay() -> void:
 		cam.mode = CameraRig.Mode.HOLED
 		cam.ball = ball_pos
 		cam.snap()
-		hud.hint("Space to continue   ·   R to watch it again")
+		hud.hint("Space~A|Continue   ·   R~B|Watch again")
 		# The shot tracker comes back, then the scorecard as usual.
 		_show_tracker(_hole_picked)
 		_scorecard_later()
@@ -3137,7 +3142,7 @@ func _hole_finished(picked_up: bool) -> void:
 		hud.toast("Picked up", match_line, Hud.DIM, 3.6)
 	_update_score_label()
 	_show_tracker(picked_up)
-	hud.hint("Space to continue   ·   R to watch the replay" if _replay_ready() else "Space to continue")
+	hud.hint("Space~A|Continue   ·   R~B|Replay" if _replay_ready() else "Space~A|Continue")
 	if champ:
 		_champ_after_hole()
 	# Round 23: keep the round so far, ready to carry on from the next hole.
@@ -3626,6 +3631,12 @@ func _update_wind_widget() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
 		_pad = event.device
+		# Round 110: the prompts follow the last thing you used (a stick
+		# only counts once it is pushed well over, not for drift).
+		if hud and (event is InputEventJoypadButton or absf((event as InputEventJoypadMotion).axis_value) > 0.6):
+			hud.set_pad(true)
+	elif hud and hud.pad_prompts and (event is InputEventKey or event is InputEventMouseButton):
+		hud.set_pad(false)
 	if not event.is_action_pressed("swing"):
 		return
 	var now := Time.get_ticks_usec()
@@ -3738,8 +3749,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			_roam_next()
 			return
+	# Round 110: tap H to open or close the controls card, or hold it to
+	# look and let go to close it.
 	if event.is_action_pressed("help"):
 		_toggle_help(not help_open)
+		_help_down_us = Time.get_ticks_usec() if help_open else 0
+	elif event.is_action_released("help"):
+		if help_open and _help_down_us > 0 and Time.get_ticks_usec() - _help_down_us > HELP_HOLD_US:
+			_toggle_help(false)
+		_help_down_us = 0
 	elif event.is_action_pressed("scorecard"):
 		_open_scorecard(not scorecard_open)
 	elif help_open and event.is_action_pressed("swing"):
@@ -3753,6 +3771,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		aim_dir = aim_dir.rotated(event.relative.x * rate)
 		preview_dirty = true
 		_place_golfer()
+
+
+const HELP_HOLD_US := 350000
+var _help_down_us := 0
+
+
+## Round 110: whether the first-round tip has been shown (once ever).
+static func load_seen_tip() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(Championship.SETTINGS) != OK:
+		return false
+	return bool(cfg.get_value("play", "first_tip_seen", false))
+
+
+static func save_seen_tip() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(Championship.SETTINGS)
+	cfg.set_value("play", "first_tip_seen", true)
+	cfg.save(Championship.SETTINGS)
 
 
 func _toggle_help(on: bool) -> void:
@@ -5123,7 +5160,7 @@ func _drive_update(dt: float) -> void:
 	_roam_hint_t -= dt
 	if _roam_hint_t <= 0.0:
 		_roam_hint_t = 0.25
-		var t := "Space to skip the ride" if _riding else _drive_hint(near)
+		var t := "Space~A|Skip the ride" if _riding else _drive_hint(near)
 		if t != _roam_hint:
 			_roam_hint = t
 			hud.hint(t)
@@ -5155,33 +5192,36 @@ func _cart_to_ball() -> float:
 	return cart.pos.distance_to(Vector2(ball_pos.x, ball_pos.z))
 
 
+## Round 110: one line of news (why the cart stopped, or how far the
+## ball is) and at most three prompts.
 func _drive_hint(near: bool) -> String:
 	var why := ""
 	match cart.blocked_by:
 		"green", "bunker":
-			why = "Carts stay off the greens and out of the bunkers   ·   "
+			why = "Carts stay off the greens and bunkers"
 		"water":
-			why = "Too wet for the cart   ·   "
+			why = "Too wet for the cart"
 		"tree", "clubhouse", "cart", "person", "bench", "sign", "ball washer", "post":
-			why = "Mind the %s   ·   " % cart.blocked_by
+			why = "Mind the %s" % cart.blocked_by
 		"furniture":
-			why = "Mind the tee furniture   ·   "
+			why = "Mind the tee furniture"
 		"slope":
-			why = "Too steep for the cart   ·   "
+			why = "Too steep for the cart"
 		"edge":
-			why = "That's the edge of the course   ·   "
-	if absf(cart.speed) > 0.4:
-		why = "%d mph   ·   " % roundi(absf(cart.speed) * 2.237) + why
+			why = "That's the edge of the course"
 	if _roam_done:
-		return why + "Hole finished   ·   N for the next hole   ·   M course map   ·   W/S drive, A/D steer"
+		return (why if why != "" else "Hole finished") + "   ·   N~Y|Next hole   ·   M~L3|Course map"
 	if near:
-		return why + ("Space to tee off" if strokes == 0 else "Space to walk to your ball   ·   %s" % _ball_words())
+		var go := "Space~A|Tee off" if strokes == 0 else "Space~A|Walk to your ball"
+		return (why + "   ·   " + go) if why != "" else (go if strokes == 0 else _ball_words() + "   ·   " + go)
 	var d := _cart_to_ball()
 	if _auto_drive:
-		return why + "Driving to your ball, %d yds   ·   let go of G to take the wheel" % roundi(d * ShotMaker.YD)
+		return "Driving to your ball, %d yds   ·   G~RB|Let go to steer" % roundi(d * ShotMaker.YD)
+	var news := why if why != "" else "Ball %d yds" % roundi(d * ShotMaker.YD)
 	# Round 82: the driving keys until you've got going, then the map.
-	var keys := "W/S drive, A/D steer   ·   " if _drove_m < 60.0 else ""
-	return why + "Your ball is %d yds away   ·   hold G to drive there   ·   %sM course map   ·   N next hole" % [roundi(d * ShotMaker.YD), keys]
+	if _drove_m < 60.0:
+		return news + "   ·   W/S~RT/LT|Drive   ·   A/D~Left stick|Steer   ·   Hold G~Hold RB|Drive to ball"
+	return news + "   ·   Hold G~Hold RB|Drive to ball   ·   M~L3|Map   ·   N~Y|Next hole"
 
 
 func _ball_words() -> String:

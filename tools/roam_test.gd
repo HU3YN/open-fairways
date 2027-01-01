@@ -146,7 +146,7 @@ func _run(main: Node) -> void:
 	game.cart.pos = tee + Vector2(3.0, -3.0)
 	game.cart.speed = 0.0
 	await _wait(0.4)
-	_check(game._drive_hint(true).begins_with("Space to tee off") or game._drive_hint(true).contains("Space to tee off"), "by the tee the hint says Space to tee off")
+	_check(game._drive_hint(true).contains("Space~A|Tee off"), "by the tee the prompt says Space: Tee off")     # round 110: prompts are "key~button|word"
 	game._press_us = Time.get_ticks_usec()
 	var aimed := await _until(game, Game.S.AIM, 5.0)
 	_check(aimed and game.golfer.visible and game.cart_v.riders[0].hidden, "Space by the tee: out of the cart and lined up at the ball")
@@ -309,7 +309,7 @@ func _auto(game: Game) -> void:
 	var d1 := game._cart_to_ball()
 	_check(game._auto_parked and d1 < game._reach(), "holding G drives the cart to the ball (%.0f m -> %.1f m in %.0f s, top %.1f m/s, %d%% on the path)" % [d0, d1, took, max_speed, 100 * paved / maxi(frames, 1)])
 	_check(saw_ahead, "the minimap shows the way ahead while it drives itself")
-	_check(game._drive_hint(true).contains("Space to walk to your ball"), "parked by the ball: Space to walk to it")
+	_check(game._drive_hint(true).contains("Space~A|Walk to your ball"), "parked by the ball: Space to walk to it")
 	await _wait(0.3)
 	_check(not game._auto_parked and not game._auto_drive, "letting go of G resets it")
 	# Letting go mid-drive hands the wheel back.

@@ -549,6 +549,7 @@ func _shadowed(l: Label) -> Label:
 ## (broadcast_hud.gd); this is the same card, built only for free play.
 var caddie_panel: PanelContainer
 var caddie_label: Label
+const CADDIE_HOLD := 10.0     # round 110: the caddie's line fades after this many seconds
 
 
 func build_caddie_note() -> void:
@@ -585,21 +586,34 @@ func set_caddie_note(text: String) -> void:
 	if caddie_panel.visible:
 		_place_caddie_note()
 		if changed:
-			_fade_in_parts(caddie_panel)
+			_fade_in_parts(caddie_panel, 0.25, CADDIE_HOLD)
 
 
 ## Round 86: fades a card in without touching its own modulate (the focus
 ## fades own that): the card's box and its contents fade up together.
-func _fade_in_parts(p: Control, t := 0.25) -> void:
+## Round 110: hold > 0 fades the card back out after that many seconds;
+## out_now fades it out at once. Either way it is hidden when it is gone.
+func _fade_in_parts(p: Control, t := 0.25, hold := 0.0, out_now := false) -> void:
 	var tw: Tween = _fades.get(p)
 	if tw and tw.is_valid():
 		tw.kill()
 	var kid := p.get_child(0) as CanvasItem
-	p.self_modulate.a = 0.0
-	kid.modulate.a = 0.0
-	tw = create_tween().set_parallel(true)
-	tw.tween_property(p, "self_modulate:a", 1.0, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.tween_property(kid, "modulate:a", 1.0, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	if not out_now:
+		p.self_modulate.a = 0.0
+		kid.modulate.a = 0.0
+	tw = create_tween()
+	if not out_now:
+		tw.set_parallel(true)
+		tw.tween_property(p, "self_modulate:a", 1.0, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_property(kid, "modulate:a", 1.0, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		if hold <= 0.0:
+			_fades[p] = tw
+			return
+		tw.set_parallel(false)
+		tw.tween_interval(hold)
+	tw.tween_property(p, "self_modulate:a", 0.0, 0.6).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(kid, "modulate:a", 0.0, 0.6).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(p.hide)
 	_fades[p] = tw
 
 
@@ -611,17 +625,26 @@ func _place_caddie_note() -> void:
 	caddie_panel.offset_top = caddie_panel.offset_bottom - caddie_panel.get_combined_minimum_size().y
 
 
-## Round 86: the hint line is a slim bar at the foot of the screen. The
-## first part (what to do now) is bright; the rest (the other keys) is
-## smaller and dimmer, so the eye finds the action first.
+## Round 86: the hint line is a slim bar at the foot of the screen.
+## Round 110: it shows at most three short prompts for this moment, each a
+## key cap and a word ("SPACE Swing"), plus a tiny "H Controls" tag; the
+## full list is behind H (hold or tap). A hint is one string, its parts
+## joined by HINT_SEP: a part "Space~A|Swing" is a prompt (keyboard key,
+## controller button, word; an empty button hides it on a pad), any other
+## part is plain text (the first bright, the rest dim).
 var hint_bar: PanelContainer
 var hint_more: Label
+var controls_tag: Label
+var pad_prompts := false           # show controller buttons (last input was a pad)
+var _hint_text := "\u0000"
+var _chips: Array[HBoxContainer] = []
 const HINT_SEP := "   ·   "
+const MAX_PROMPTS := 3
 
 
 func _build_hint() -> void:
 	hint_bar = PanelContainer.new()
-	var sb := pill_style(Color(PANEL, 0.62), Color(0, 0, 0, 0), 22.0, 5.0)
+	var sb := pill_style(Color(PANEL, 0.55), Color(0, 0, 0, 0), 20.0, 4.0)
 	hint_bar.add_theme_stylebox_override("panel", sb)
 	hint_bar.anchor_left = 0.5
 	hint_bar.anchor_right = 0.5
@@ -629,12 +652,12 @@ func _build_hint() -> void:
 	hint_bar.anchor_bottom = 1.0
 	hint_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	hint_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	hint_bar.offset_bottom = -12
+	hint_bar.offset_bottom = -14
 	hint_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_bar.visible = false
 	play_ui.add_child(hint_bar)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 18)
+	h.add_theme_constant_override("separation", 22)
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	hint_bar.add_child(h)
 	hint_label = label("", f_semi, FS_BODY, TEXT)
@@ -643,6 +666,34 @@ func _build_hint() -> void:
 	hint_more = label("", f_med, 18, DIM)
 	hint_more.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(hint_more)
+	var cap := StyleBoxFlat.new()
+	cap.bg_color = Color(1, 1, 1, 0.13)
+	cap.set_border_width_all(1)
+	cap.border_color = Color(1, 1, 1, 0.3)
+	cap.set_corner_radius_all(RADIUS)
+	cap.content_margin_left = 8
+	cap.content_margin_right = 8
+	cap.content_margin_top = 0
+	cap.content_margin_bottom = 0
+	for i in MAX_PROMPTS:
+		var c := HBoxContainer.new()
+		c.add_theme_constant_override("separation", 8)
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var k := label("", f_cond, 20, TEXT)
+		k.add_theme_stylebox_override("normal", cap)
+		k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		k.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		c.add_child(k)
+		var w := label("", f_semi, FS_BODY, TEXT)
+		w.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		c.add_child(w)
+		c.visible = false
+		h.add_child(c)
+		_chips.append(c)
+	controls_tag = label("", f_cond_semi, 17, DIM)
+	controls_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	controls_tag.visible = false
+	h.add_child(controls_tag)
 	# Round 26: a broadcast-style tag while a shot replays (round 86: a red
 	# tab with white letters, like a live/replay bug).
 	replay_badge = label("REPLAY", f_cond, 26, Color(1, 1, 1))
@@ -1445,19 +1496,115 @@ func clear_toast() -> void:
 
 
 func hint(text: String) -> void:
-	var k := text.find(HINT_SEP)
-	if k < 0:
-		hint_label.text = text
-		hint_more.text = ""
-	else:
-		hint_label.text = text.substr(0, k)
-		hint_more.text = text.substr(k + HINT_SEP.length()).replace(HINT_SEP, "  ·  ")
-	hint_more.visible = hint_more.text != ""
+	if text == _hint_text:
+		return
+	_hint_text = text
+	_render_hint()
+
+
+## Round 110: prompts show controller buttons after a pad was used, and
+## keys again after the keyboard or mouse.
+func set_pad(on: bool) -> void:
+	if on == pad_prompts:
+		return
+	pad_prompts = on
+	_render_hint()
+	if _tip_panel and _tip_panel.visible:
+		_tip_label.text = _tip_words()
+		_place_tip()
+
+
+func _render_hint() -> void:
+	var text := _hint_text if _hint_text != "\u0000" else ""
+	var lead := ""
+	var more := ""
+	var n := 0
+	for part in text.split(HINT_SEP, false):
+		var bar := part.find("|")
+		if bar < 0:
+			if lead == "":
+				lead = part
+			else:
+				more = part if more == "" else more + "  ·  " + part
+			continue
+		if n >= MAX_PROMPTS:
+			continue
+		var keys := part.substr(0, bar)
+		var tilde := keys.find("~")
+		if tilde >= 0:
+			keys = keys.substr(tilde + 1) if pad_prompts else keys.substr(0, tilde)
+		if keys == "":
+			continue
+		var c := _chips[n]
+		(c.get_child(0) as Label).text = keys.to_upper()
+		(c.get_child(1) as Label).text = part.substr(bar + 1)
+		c.visible = true
+		n += 1
+	for i in range(n, MAX_PROMPTS):
+		_chips[i].visible = false
+	hint_label.text = lead
+	hint_label.visible = lead != ""
+	hint_more.text = more
+	hint_more.visible = more != ""
+	controls_tag.visible = n > 0
+	controls_tag.text = "X  CONTROLS" if pad_prompts else "H  CONTROLS"
 	hint_bar.visible = text != ""
 	# Shrink the bar back to its text (it only ever grows by itself).
 	hint_bar.reset_size()
 	hint_bar.offset_left = 0
 	hint_bar.offset_right = 0
+
+
+## Round 110: the first-round tip, once ever: a small card above the
+## prompts that fades by itself (or when the first swing starts). Built
+## only when it is shown.
+var _tip_panel: PanelContainer
+var _tip_label: Label
+
+
+func _tip_words() -> String:
+	if pad_prompts:
+		return "Three presses of A make a swing: start it, stop the power at the flag,\nthen stop the marker on the line.   LB / RB change club.   X shows every control."
+	return "Three presses of Space (or clicks) make a swing: start it, stop the power at the flag,\nthen stop the marker on the line.   Q / E change club.   Hold H to see every control."
+
+
+func show_first_tip(hold := 12.0) -> void:
+	if _tip_panel == null:
+		_tip_panel = panel(PANEL_SOFT, RADIUS, 14)
+		_tip_panel.anchor_left = 0.5
+		_tip_panel.anchor_right = 0.5
+		_tip_panel.anchor_top = 1.0
+		_tip_panel.anchor_bottom = 1.0
+		_tip_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_tip_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_tip_panel.offset_bottom = -78
+		_tip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		play_ui.add_child(_tip_panel)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 14)
+		_tip_panel.add_child(h)
+		var tag := label("FIRST ROUND", f_cond, 22, ACCENT)
+		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		h.add_child(tag)
+		_tip_label = label("", f_med, 20, TEXT)
+		h.add_child(_tip_label)
+	_tip_label.text = _tip_words()
+	_tip_panel.visible = true
+	_place_tip()
+	_fade_in_parts(_tip_panel, 0.35, hold)
+
+
+func _place_tip() -> void:
+	var sz := _tip_panel.get_combined_minimum_size()
+	_tip_panel.offset_bottom = -80
+	_tip_panel.offset_top = -80 - sz.y
+	_tip_panel.offset_left = -sz.x * 0.5
+	_tip_panel.offset_right = sz.x * 0.5
+
+
+func hide_first_tip() -> void:
+	if _tip_panel and _tip_panel.visible:
+		_fade_in_parts(_tip_panel, 0.0, 0.0, true)
 
 
 func show_loading(top: String, title: String, info: String) -> void:
@@ -1513,6 +1660,14 @@ func show_pause(on: bool) -> void:
 	settings_open = false
 	settings_box.visible = false
 	pause_box.visible = true
+	# Round 110: nothing of play's shows through the pause menu: a message
+	# and the shot's stat line go, and the prompt bar steps aside until
+	# play resumes.
+	if on:
+		toast_t = 0.0
+		toast_box.modulate.a = 0.0
+		shot_strip.visible = false
+	hint_bar.visible = not on and _hint_text != "\u0000" and _hint_text != ""
 	if on:
 		# Round 100: up from Resume wraps round to the last button.
 		var shown: Array[Control] = []

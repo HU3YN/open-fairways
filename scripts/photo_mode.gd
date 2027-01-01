@@ -31,6 +31,10 @@ var _fov0 := 52.0
 var _xf0 := Transform3D.IDENTITY
 var _layer: CanvasLayer
 var _hint: PanelContainer
+var _keys: Label
+const KEYS_SHORT := "WASD  move   ·   drag  look   ·   Esc  back   ·   H  more"
+const KEYS_PAD := "Sticks  move, look   ·   LB/RB  zoom   ·   B  back"
+const KEYS_ALL := "WASD move  ·  drag to look  ·  Q/E down and up  ·  wheel zoom  ·  Shift faster  ·  H hide this  ·  Esc back"
 var _drag := false
 
 
@@ -63,12 +67,13 @@ func _ready() -> void:
 	t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(t)
 	var k := Label.new()
-	k.text = "WASD move  ·  drag to look  ·  Q/E down and up  ·  wheel zoom  ·  Shift faster  ·  H hide this  ·  Esc back"
+	k.text = KEYS_SHORT
 	k.add_theme_font_override("font", load("res://fonts/Barlow-Medium.ttf"))
 	k.add_theme_font_size_override("font_size", 18)
 	k.add_theme_color_override("font_color", Color(Hud.TEXT, 0.88))
 	k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(k)
+	_keys = k
 	_layer.add_child(_hint)
 
 
@@ -88,6 +93,10 @@ func start(p_cam: Camera3D, p_terrain: Terrain, p_hud: Hud) -> void:
 	hud.visible = false
 	_layer.visible = true
 	_hint.visible = true
+	_keys.text = KEYS_PAD if hud.pad_prompts else KEYS_SHORT     # round 110
+	_hint.reset_size()
+	_hint.offset_left = 0
+	_hint.offset_right = 0
 	_apply()
 
 
@@ -128,7 +137,18 @@ func _unhandled_input(e: InputEvent) -> void:
 		_apply()
 		get_viewport().set_input_as_handled()
 	elif e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).physical_keycode == KEY_H:
-		_hint.visible = not _hint.visible
+		# Round 110: H steps from the short line to every key, then to
+		# nothing, then back.
+		if not _hint.visible:
+			_hint.visible = true
+			_keys.text = KEYS_SHORT
+		elif _keys.text == KEYS_SHORT:
+			_keys.text = KEYS_ALL
+		else:
+			_hint.visible = false
+		_hint.reset_size()
+		_hint.offset_left = 0
+		_hint.offset_right = 0
 		get_viewport().set_input_as_handled()
 	elif e is InputEventKey or e is InputEventJoypadButton:
 		get_viewport().set_input_as_handled()     # nothing else reacts while it's up
