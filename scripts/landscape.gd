@@ -466,6 +466,9 @@ func _rock_mesh(col: Color, seed_v: int) -> ArrayMesh:
 ## their MultiMesh (CourseLife hides the ones standing where it builds).
 var shrubs: Array = []
 var shrub_mm: MultiMesh
+## Round 118: where each shrub is drawn, [MultiMesh, index], when the shrubs
+## are split into squares (Low and Balanced in laptop mode); else empty.
+var shrub_at: Array = []
 
 ## Real tree lines have an understorey: bushes in front of the trunks.
 ## These sit out of bounds, so they need no collision.
@@ -506,6 +509,10 @@ func _build_edge_shrubs() -> void:
 	if list.is_empty():
 		return
 	var mesh := TreeFactory.build_mesh(shrub, 1, leaf.lerp(Color(0.3, 0.35, 0.15), 0.15), bark, false)
+	shrubs = list
+	if Perf.laptop and world.quality <= 0:
+		_plant_shrub_squares(mesh, list)
+		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -517,12 +524,47 @@ func _build_edge_shrubs() -> void:
 		var t: float = it[3]
 		mm.set_instance_color(i, Color(t, t * 1.02, t * 0.95, 1.0))
 	shrub_mm = mm
-	shrubs = list
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = world.foliage_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+
+
+## Round 118 (Low and Balanced in laptop mode): the edge shrubs in 400 m
+## squares instead of one MultiMesh for the whole course, which was drawn
+## whole (every shrub, behind the camera too) in every frame. The same
+## shrubs; only the squares the camera can see are drawn. shrub_at[i] is
+## [MultiMesh, index] of shrubs[i]; shrub_mm is the first square's.
+func _plant_shrub_squares(mesh: Mesh, list: Array) -> void:
+	var cells := {}
+	for i in list.size():
+		var o: Vector3 = list[i][0]
+		var ck := Vector2i(floori(o.x / 400.0), floori(o.z / 400.0))
+		if not cells.has(ck):
+			cells[ck] = []
+		cells[ck].append(i)
+	shrub_at.resize(list.size())
+	for ck in cells:
+		var ids: Array = cells[ck]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh
+		mm.instance_count = ids.size()
+		for j in ids.size():
+			var it: Array = list[ids[j]]
+			mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, it[2]).scaled(Vector3.ONE * float(it[1])), it[0]))
+			var t: float = it[3]
+			mm.set_instance_color(j, Color(t, t * 1.02, t * 0.95, 1.0))
+			shrub_at[ids[j]] = [mm, j]
+		if shrub_mm == null:
+			shrub_mm = mm
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = world.foliage_mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
 
 
 # ---------------------------------------------------------------------------

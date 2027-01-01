@@ -129,7 +129,11 @@ static func collision(type: String) -> Dictionary:
 ## lite_core (round 106, laptop mode): the detailed tree with the twin's
 ## simpler solid core (a quarter of its triangles) under all of the leaf
 ## cards, which make the crown's outline, so it reads the same.
-static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool, far_twin := false, lite_core := false) -> ArrayMesh:
+## shadow_core (round 118, with far_twin): the light twin with the plainest
+## solid core (20 triangles a crown instead of 80) for the sun-shadow
+## stand-in on Low and Balanced; the leaf cards, which make the outline of
+## the shadow, are the twin's.
+static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi: bool, far_twin := false, lite_core := false, shadow_core := false) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(type) + variant * 977
 	var st := SurfaceTool.new()
@@ -176,7 +180,9 @@ static func build_mesh(type: String, variant: int, leaf: Color, bark: Color, hi:
 		# A darker solid core so you can't see through the crown, then
 		# many small leaf cards around it for a leafy outline.
 		var core := tone * 0.78
-		_add_blob(st, c, r * 0.84, Color(core.r, core.g, core.b, 1.0), 1 if (far_twin or lite_core or not hi) else 2, rng, 0.2 if hi else 0.12)
+		# (The plain 20-sided core sits a little further out, so its flat faces
+		# fill about as much of the crown as the rounder one.)
+		_add_blob(st, c, r * (0.9 if shadow_core else 0.84), Color(core.r, core.g, core.b, 1.0), 0 if shadow_core else (1 if (far_twin or lite_core or not hi) else 2), rng, 0.2 if hi else 0.12)
 		_add_leaf_cards(st, c, r, Color(tone.r, tone.g, tone.b, 1.0), 70 if hi else 26, rng, 3 if far_twin else 1)
 	return st.commit()
 

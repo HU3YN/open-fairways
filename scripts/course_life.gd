@@ -448,6 +448,7 @@ func _index_shrubs() -> void:
 		var smm: MultiMesh = ls.get("shrub_mm")
 		var sab := smm.mesh.get_aabb() if smm.mesh else AABB(Vector3(-1, 0, -1), Vector3(2, 1.5, 2))
 		var sl: Array = ls.get("shrubs")
+		var at: Array = ls.get("shrub_at") if "shrub_at" in ls else []
 		for i in sl.size():
 			var it: Array = sl[i]
 			var o: Vector3 = it[0]
@@ -456,7 +457,7 @@ func _index_shrubs() -> void:
 			if not _tree_cells.has(ck):
 				_tree_cells[ck] = []
 			_tree_cells[ck].append({"x": o.x, "z": o.z, "y": o.y, "r": maxf(sab.size.x, sab.size.z) * 0.5 * sc,
-				"h": sab.end.y * sc, "mm": smm, "i": i, "s": sc, "outer": true})
+				"h": sab.end.y * sc, "mm": at[i][0] if i < at.size() else smm, "i": at[i][1] if i < at.size() else i, "s": sc, "outer": true})
 
 
 ## Old way (kept as a fallback): match the rebuilt list to the MultiMeshes.
@@ -527,7 +528,9 @@ func _hide_tree(e: Dictionary) -> void:
 	var gone := Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(e["x"], e["y"] - 60.0, e["z"]))
 	(e["mm"] as MultiMesh).set_instance_transform(e["i"], gone)
 	if e.has("twin_mm"):   # laptop mode's lighter twin of the same tree
-		(e["twin_mm"] as MultiMesh).set_instance_transform(e["i"], gone)
+		(e["twin_mm"] as MultiMesh).set_instance_transform(e.get("twin_i", e["i"]), gone)
+	if e.has("shadow_mm"):   # round 118: its shadow-only stand-in (Low, Balanced)
+		(e["shadow_mm"] as MultiMesh).set_instance_transform(e["shadow_i"], gone)
 	e["hidden"] = true
 
 
