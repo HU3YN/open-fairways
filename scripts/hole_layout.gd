@@ -133,13 +133,25 @@ var waste := false
 var bbox := Rect2()          # area covered by the detailed terrain
 var trees: Array = []        # [{type, pos: Vector2, scale, rot, tint}]
 
+## Round 112: the driving range. A straight, wide practice field in the
+## course's own colours: a long grass tee line at the near end, the whole
+## field mown, no bunkers or water, tree lines down both sides and a big
+## target green 300 yards out (driving_range.gd adds the nearer target
+## greens, flags, boards and mats). Built like a hole so the swing, ball,
+## camera and renderer all work on it unchanged.
+const RANGE_SPEC := {"n": "Driving range", "p": 5, "y": 300, "d": 0.0}
+const RANGE_HW := 40.0       # half width of the mown field (m)
+const RANGE_TEE_HALF := Vector2(26.0, 6.5)   # the grass tee line: half width, half depth (m)
+var is_range := false
 
-func _init(p_course: int, p_hole: int) -> void:
+
+func _init(p_course: int, p_hole: int, p_range := false) -> void:
 	course_index = p_course
 	hole_index = p_hole
+	is_range = p_range
 	course = CourseCatalog.get_course(p_course)
 	theme = course["theme"]
-	spec = course["holes"][p_hole]
+	spec = RANGE_SPEC if is_range else course["holes"][p_hole]
 	hole_name = spec["n"]
 	par = spec["p"]
 	yards = spec["y"]
@@ -157,6 +169,15 @@ func _init(p_course: int, p_hole: int) -> void:
 	pots = theme.get("pots", false)
 
 	rng.seed = int(course["seed"]) * 1000 + p_hole * 7919 + 13
+	if is_range:
+		rng.seed = int(course["seed"]) * 1000 + 777
+		# A flat field with the wide fairway and its out-of-bounds line well
+		# beyond the tree lines.
+		amp *= 0.35
+		amp2 *= 0.4
+		valley = 0.0
+		hw = RANGE_HW + 4.0
+		oob = hw + 40.0
 	noise.seed = rng.randi()
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	noise.frequency = theme["freq"]
@@ -176,15 +197,20 @@ func _init(p_course: int, p_hole: int) -> void:
 	_build_fairway()
 	_build_green()
 	_build_tee()
-	_build_sea()
-	_build_water()
-	_build_tee_pads()
-	_build_bunkers()
-	_build_surrounds()
+	if is_range:
+		has_sea = false      # no sea, ponds, extra tees, bunkers or chipping areas
+	else:
+		_build_sea()
+		_build_water()
+		_build_tee_pads()
+		_build_bunkers()
+		_build_surrounds()
 	_sort_bunkers()
 	_compute_levels()
 	_compute_bbox()
 	_pick_pin()
+	if is_range:
+		pin = green_c      # the 300-yard flag stands in the middle of its green
 	_place_trees()
 
 
@@ -618,7 +644,10 @@ func _build_route() -> void:
 	var dog: float = spec.get("d", 0.0)
 	var dog2: float = spec.get("d2", 0.0)
 	route = PackedVector2Array([Vector2.ZERO])
-	if par == 3:
+	if is_range:
+		route.append(d * L * 0.5)
+		route.append(d * L)
+	elif par == 3:
 		d = d.rotated(rng.randf_range(-0.07, 0.07))
 		route.append(d * L)
 	elif par == 5 and absf(dog2) > 0.01:
@@ -654,6 +683,16 @@ func _build_fairway() -> void:
 	var L := length_m
 	var s0: float
 	var s1: float
+	if is_range:
+		# Mown from just in front of the tee line to the far green.
+		var sr := 12.0
+		while true:
+			var wr := RANGE_HW * (1.0 + noise2.get_noise_2d(sr * 0.4, 91.0) * 0.08)
+			fair.append(Vector3(0.0, sr, wr))
+			if sr >= L - 6.0:
+				break
+			sr = minf(sr + 22.0, L - 6.0)
+		return
 	if par == 3:
 		if spec.get("w", "") == "carry" or spec.get("s", "") in ["carry", "inlet"] or green_tpl == "island":
 			return
@@ -893,6 +932,8 @@ func _build_tee() -> void:
 	tee_angle = atan2(across.y, across.x)
 	var c := -d * 3.0
 	tee_box = Vector4(c.x, c.y, 5.5, 11.0)
+	if is_range:
+		tee_box = Vector4(c.x, c.y, RANGE_TEE_HALF.x, RANGE_TEE_HALF.y)
 	tee_pos = Vector2.ZERO
 	pad_box = [tee_box]
 	pad_ang = PackedFloat32Array([tee_angle])

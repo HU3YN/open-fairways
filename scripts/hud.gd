@@ -832,7 +832,8 @@ const HELP_RIGHT := [
 		["Controls", "H or F1", "X"],
 		["Pause", "Esc or P  (back out of menus with Esc)", "Start  (back: B)"],
 		["Photo mode", "From the pause menu: WASD, Q / E, drag, wheel", "Sticks, LT / RT, LB / RB"],
-		["Practice", "1 to 6 pick a spot, N next hole", "Pause menu"],
+		["Short game", "1 to 4 pick a spot, N next hole", "Pause menu"],
+		["Driving range", "N next target", "Left stick click"],
 		["Fullscreen", "F11  (also in Settings)", "-"],
 	]],
 ]

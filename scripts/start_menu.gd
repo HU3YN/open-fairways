@@ -16,6 +16,7 @@ signal match_play(course: int, mode: int, quality: int, light: int, rival: int) 
 signal play_championship(event: int, length: int, level: int, quality: int, light: int)
 signal resume(kind: String, quality: int)   # round 23: carry on the saved round
 signal roam(course: int, quality: int, light: int)   # round 66: Free roam
+signal driving_range(course: int, quality: int, light: int)   # round 112
 
 const MODES := ["18 holes", "Front 9", "Back 9"]
 ## Round 108: "Low" draws the 3D picture at a lower resolution and scales it
@@ -26,9 +27,29 @@ const Q_MIN := -1
 const Q_MAX := 2
 const LIGHT := WorldEnv.LIGHTS   # Midday, Morning, Golden hour
 
-const MENU_MODES := ["Free play", "Championship", "Practice", "Match play", "Challenges", "Free roam", "Records"]
-const ROAM_PAGE := 5         # round 66
-const RECORDS_PAGE := 6
+## Round 112: the pages, in the order the MODE row steps through them.
+## Free play is named for what it is (a round); the Driving range (long
+## game) and Short game (100 yards and in) are the two practice pages.
+const MENU_MODES := ["Free play: play a round", "Championship", "Driving range", "Short game", "Match play", "Challenges", "Free roam", "Records"]
+const PLAY_PAGE := 0
+const CHAMP_PAGE := 1
+const RANGE_PAGE := 2        # round 112
+const SHORT_PAGE := 3        # round 43's Practice, now the short game only
+const MATCH_PAGE := 4
+const CHALLENGE_PAGE := 5
+const ROAM_PAGE := 6         # round 66
+const RECORDS_PAGE := 7
+## One short line under the MODE row saying what the page's mode is.
+const MODE_INFO := [
+	"A round of 9 or 18 holes on any course, for 1 to 4 players. Scored for your records.",
+	"Win the Four Crowns: four championships against a full field.",
+	"Long game: hit as many balls as you like, any club, at targets 50 to 300 yards out.",
+	"Chips, pitches and putts from 100 yards in, around any green on the course.",
+	"One against one, hole by hole, with a computer rival.",
+	"Five balls at one target: closest to the pin or the longest drive.",
+	"Drive a cart round the course and play any hole you like. Nothing is scored.",
+	"Your bests on every course, your career, the championships and achievements.",
+]
 
 var course_i := 0
 var mode := 0
@@ -48,6 +69,7 @@ var players := 0              # round 50: 1 to 4 players taking turns (free play
 var ch_kind := 0              # round 53: which challenge
 var progress := {}            # championship progress, see Championship.load_progress
 var detail: Label
+var mode_info: Label            # round 112: what the chosen mode is, under the MODE row
 var crowns_panel: PanelContainer
 var crowns_view: CrownsCard
 var quit_btn: Button
@@ -157,10 +179,6 @@ func _build_ui() -> void:
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(740, 0)
 	v.add_child(detail)
-	var gap2 := Control.new()
-	gap2.custom_minimum_size = Vector2(0, 8)
-	v.add_child(gap2)
-
 	for spec in [["MODE", "menu_mode"], ["COURSE", "course"], ["RIVAL", "rival"], ["CHALLENGE", "ch_kind"], ["HOLES", "mode"], ["PLAYERS", "players"], ["SCORING", "scoring"], ["EVENT", "event"], ["LENGTH", "length"], ["FIELD", "level"], ["TIME OF DAY", "light"], ["WEATHER", "weather"], ["TEES", "tees"], ["WIND", "wind"], ["SWING", "swing"], ["GRAPHICS", "quality"]]:
 		var r := MenuRow.new()
 		r.menu = self
@@ -171,12 +189,21 @@ func _build_ui() -> void:
 		v.add_child(r)
 		r.setup()
 		rows.append(r)
+		if spec[1] == "menu_mode":
+			# Round 112: one line saying what this mode is, right under it.
+			mode_info = hud.label("", hud.f_med, 19, Color(Hud.ACCENT, 0.92))
+			mode_info.custom_minimum_size = Vector2(740, 26)
+			mode_info.clip_text = true
+			var mpad := MarginContainer.new()
+			mpad.add_theme_constant_override("margin_left", 24)
+			mpad.add_child(mode_info)
+			v.add_child(mpad)
 
 	_build_names(v)
 	v.move_child(names_box, rows[5].get_index() + 1)     # right under PLAYERS
 
 	var gap3 := Control.new()
-	gap3.custom_minimum_size = Vector2(0, 8)
+	gap3.custom_minimum_size = Vector2(0, 4)
 	v.add_child(gap3)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 14)
@@ -271,13 +298,13 @@ func _build_info_card() -> void:
 func _refresh_info() -> void:
 	if info_panel == null:
 		return
-	var page_has := menu_mode in [0, 1, 2, 3]
+	var page_has := menu_mode in [PLAY_PAGE, CHAMP_PAGE, SHORT_PAGE, MATCH_PAGE]
 	var recs := records_label.visible and records_label.text != "" and records_label.text != _tips_text
 	var res := resume_label.visible and resume_label.text != ""
 	if not page_has:
 		info_panel.visible = false
 		return
-	if not recs and not res and Records.career_line(_records) == "" and menu_mode != 1:
+	if not recs and not res and Records.career_line(_records) == "" and menu_mode != CHAMP_PAGE:
 		# No rounds yet: what to know for the first one.
 		info_title.text = "YOUR FIRST ROUND"
 		var tips: Array = []
@@ -289,7 +316,7 @@ func _refresh_info() -> void:
 		info_panel.visible = true
 		return
 	info_title.text = "YOUR RECORDS" if recs else "ROUND IN PROGRESS"
-	if menu_mode == 1 and recs:
+	if menu_mode == CHAMP_PAGE and recs:
 		info_title.text = "YOUR CAREER"
 	info_panel.visible = recs or res
 
@@ -353,20 +380,23 @@ func _row_visible(key: String) -> bool:
 	if menu_mode == RECORDS_PAGE:
 		return key == "menu_mode"     # round 56: the Records page only reads
 	match key:
-		"course", "wind", "tees":
-			return menu_mode == 0 or menu_mode >= 2
+		"course", "wind":
+			return menu_mode != CHAMP_PAGE
+		"tees":
+			# Round 112: the range has its own tee line; the short game never uses a tee.
+			return menu_mode in [PLAY_PAGE, MATCH_PAGE, CHALLENGE_PAGE, ROAM_PAGE]
 		"mode":
-			return menu_mode == 0 or menu_mode == 3
+			return menu_mode == PLAY_PAGE or menu_mode == MATCH_PAGE
 		"rival":
-			return menu_mode == 3
+			return menu_mode == MATCH_PAGE
 		"ch_kind":
-			return menu_mode == 4
+			return menu_mode == CHALLENGE_PAGE
 		"players":
-			return menu_mode == 0
+			return menu_mode == PLAY_PAGE
 		"scoring":
-			return menu_mode == 0 and players == 0     # Stableford is for one player
+			return menu_mode == PLAY_PAGE and players == 0     # Stableford is for one player
 		"event", "length", "level":
-			return menu_mode == 1
+			return menu_mode == CHAMP_PAGE
 	return true
 
 
@@ -378,7 +408,7 @@ func _update_focus() -> void:
 			vis.append(r)
 	play_btn.visible = menu_mode != RECORDS_PAGE
 	var first_btn: Control = play_btn if play_btn.visible else settings_btn
-	names_box.visible = menu_mode == 0 and players > 0
+	names_box.visible = menu_mode == PLAY_PAGE and players > 0
 	for i in name_edits.size():
 		name_edits[i].visible = i <= players
 		if not name_edits[i].visible and name_edits[i].has_focus():
@@ -420,14 +450,16 @@ func _update_focus() -> void:
 		btns[i].focus_neighbor_left = btns[i].get_path_to(btns[i - 1])
 		btns[i].focus_neighbor_right = btns[i].get_path_to(btns[(i + 1) % btns.size()])
 	quit_btn.focus_neighbor_bottom = quit_btn.get_path_to(vis[0])
-	crowns_panel.visible = menu_mode == 1
+	crowns_panel.visible = menu_mode == CHAMP_PAGE
+	if mode_info:
+		mode_info.text = MODE_INFO[menu_mode]
 	_refresh_resume()
 
 
 ## Round 23: a Resume button and a line about the round when one is saved
 ## for this page (free play or championship).
 func _refresh_resume() -> void:
-	var d: Dictionary = {} if menu_mode >= 2 else _saved.get("champ" if menu_mode == 1 else "play", {})
+	var d: Dictionary = {} if menu_mode > CHAMP_PAGE else _saved.get("champ" if menu_mode == CHAMP_PAGE else "play", {})
 	resume_btn.visible = not d.is_empty()
 	resume_label.visible = not d.is_empty()
 	if not d.is_empty():
@@ -444,7 +476,7 @@ func _bg_weather() -> int:
 
 ## The course shown behind the menu.
 func _bg_course() -> int:
-	if menu_mode == 1:
+	if menu_mode == CHAMP_PAGE:
 		return int(Championship.EVENTS[champ_event]["course"])
 	return course_i
 
@@ -455,7 +487,7 @@ func _refresh() -> void:
 
 
 func _refresh_page() -> void:
-	if menu_mode == 1:
+	if menu_mode == CHAMP_PAGE:
 		_refresh_championship()
 		return
 	if menu_mode == RECORDS_PAGE:
@@ -484,12 +516,23 @@ func _refresh_page() -> void:
 			y18 += int(hh["y"])
 		course_info.text = "PAR %d  ·  %s YARDS  ·  18 HOLES" % [p18, _thousands(y18)]
 		detail.visible = true
-		detail.text = "Drive the course in a golf cart. Pull up at the tee to play the hole, drive to your ball between shots (hold G and the cart drives itself there), and move on whenever you like: M opens the course map to pick any hole, B sounds the horn. Nothing is scored for your records."
+		detail.text = "Pull up at a tee to play the hole. Hold G and the cart drives itself to your ball; M opens the map to pick any hole."
 		records_label.visible = false
 		for r in rows:
 			r.queue_redraw()
 		return
-	if menu_mode == 4:
+	if menu_mode == RANGE_PAGE:
+		# Round 112: the course's practice range.
+		course_title.text = "DRIVING RANGE"
+		course_tag.text = "%s practice ground" % c["name"]
+		course_info.text = "TARGETS AT 50, 100, 150, 200, 250 AND 300 YARDS"
+		records_label.visible = false
+		for r in rows:
+			r.queue_redraw()
+		return
+	if menu_mode == SHORT_PAGE:
+		course_info.text = "100 YARDS  ·  50 YARDS  ·  CHIP  ·  PUTT  ·  ANY HOLE"
+	if menu_mode == CHALLENGE_PAGE:
 		# Round 53: the challenge's hole and your best there.
 		var hk := Game.challenge_hole(c, ch_kind)
 		course_info.text = ("Hole %d  ·  %s  ·  par %d  ·  %d yards" % [hk + 1, hs[hk]["n"], int(hs[hk]["p"]), int(hs[hk]["y"])]).to_upper()
@@ -531,6 +574,9 @@ func _refresh_records() -> void:
 			if cb >= 0:
 				bits.append("%s: %s" % [Game.CHALLENGES[k], Records.challenge_text(k, cb)])
 		lines.append("%s:  %s" % [c["name"], "  ·  ".join(bits) if not bits.is_empty() else "nothing yet"])
+	var rb := Records.range_best()     # round 112
+	if rb > 0:
+		lines.append("Driving range:  longest carry %d yds" % rb)
 	lines.append("")
 	var won: Array = progress.get("won", [])
 	var best: Array = progress.get("best", [])
@@ -712,13 +758,15 @@ func _on_action(id: String) -> void:
 		if menu_mode == RECORDS_PAGE:
 			return
 		sfx.play("ui_select", -4)
-		if menu_mode == 1:
+		if menu_mode == CHAMP_PAGE:
 			play_championship.emit(champ_event, champ_length, champ_level, quality, light)
-		elif menu_mode == 2:
+		elif menu_mode == RANGE_PAGE:
+			driving_range.emit(course_i, quality, light)
+		elif menu_mode == SHORT_PAGE:
 			practice.emit(course_i, quality, light)
-		elif menu_mode == 3:
+		elif menu_mode == MATCH_PAGE:
 			match_play.emit(course_i, mode, quality, light, rival)
-		elif menu_mode == 4:
+		elif menu_mode == CHALLENGE_PAGE:
 			challenge.emit(course_i, quality, light, ch_kind)
 		elif menu_mode == ROAM_PAGE:
 			roam.emit(course_i, quality, light)
@@ -726,7 +774,7 @@ func _on_action(id: String) -> void:
 			play.emit(course_i, mode, quality, light)
 	elif id == "resume":
 		sfx.play("ui_select", -4)
-		resume.emit("champ" if menu_mode == 1 else "play", quality)
+		resume.emit("champ" if menu_mode == CHAMP_PAGE else "play", quality)
 	elif id == "quit":
 		get_tree().quit()
 	elif id == "settings":
