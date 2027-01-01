@@ -8,6 +8,12 @@ extends SceneTree
 ## range (the driving range's tee). With --bd it also hides one group of
 ## things at a time (by shader) and prints what each group adds:
 ##   PARTS <view> <group> draws=.. prims=..k
+## With --trees it splits the course's trees the same way (drawn trees,
+## shadow-only stand-ins, edge shrubs):
+##   TREES <view> <part> nodes=.. draws=.. prims=..k
+## --shot <dir> saves a picture of each view; with --still it is taken
+## from a fixed camera with the clouds and leaves held still, for before
+## and after comparisons.
 ## Draw counts need a real renderer (run under xvfb with
 ## --rendering-method gl_compatibility); headless gives script time only.
 ## Examples:
@@ -141,7 +147,7 @@ func _sample(game: Game, view: String) -> void:
 	print("PROBE %-8s draws=%4.0f (scene %4.0f / shadow %4.0f) objects=%4.0f (shadow %4.0f) prims=%6.0fk (shadow %5.0fk) script=%.2fms (median %.2f, worst %.2f) physics=%.2fms scale=%.2f msaa=%d proxies=%d" % [
 		view, (sum[0] + sum[3]) / k, sum[0] / k, sum[3] / k, sum[1] / k, sum[4] / k, (sum[2] + sum[5]) / k / 1000.0, sum[5] / k / 1000.0,
 		_mean(proc_us), _median(proc_us), _max(proc_us), _mean(phys_us), vp.scaling_3d_scale, vp.msaa_3d, Perf.proxies_added])
-	if opts.has("shot"):
+	if opts.has("shot") and not opts.has("still"):
 		var img := vp.get_texture().get_image()
 		if img:
 			DirAccess.make_dir_recursive_absolute(str(opts["shot"]))
@@ -150,6 +156,95 @@ func _sample(game: Game, view: String) -> void:
 		await _parts(game, view)
 	if opts.has("sd"):
 		await _script_parts(game, view)
+	if opts.has("trees"):
+		await _tree_parts(game, view)
+	if opts.has("shot") and opts.has("still"):
+		await _still_shot(game, view)
+
+
+## Round 118 (--still with --shot): a picture that two builds can be
+## compared by: a fixed camera behind the ball looking at the pin (not the
+## aim, which follows the random wind), no HUD, the cloud shadows held in
+## one place and the leaves still. Taken after the counts.
+func _still_shot(game: Game, view: String) -> void:
+	var w = game.world
+	var mats: Array = [w.terrain_mat, w.foliage_mat, w.grass_mat]
+	if w.landscape:
+		mats.append_array([w.landscape.fescue_mat, w.landscape.flower_mat])
+	for m in mats:
+		if m:
+			m.set_shader_parameter("cloud_shadow_vel", Vector2.ZERO)
+			m.set_shader_parameter("cloud_shadow_amount", 0.0)
+	w.foliage_mat.set_shader_parameter("wind_strength", 0.0)
+	var pin := Vector3(w.layout.pin.x, 0.0, w.layout.pin.y)
+	var b := game.ball_pos
+	var d := Vector3(pin.x - b.x, 0.0, pin.z - b.z).normalized()
+	var cam := Camera3D.new()
+	cam.fov = 60.0
+	cam.far = 7000.0
+	game.add_child(cam)
+	cam.look_at_from_position(b - d * 7.0 + Vector3(0, 2.4, 0), b + d * 60.0 + Vector3(0, 1.0, 0), Vector3.UP)
+	cam.make_current()
+	var hv = game.hud.visible
+	game.hud.visible = false
+	paused = true
+	for i in 6:
+		await process_frame
+	var img := root.get_viewport().get_texture().get_image()
+	if img:
+		DirAccess.make_dir_recursive_absolute(str(opts["shot"]))
+		img.save_png("%s/%s.png" % [opts["shot"], view])
+	paused = false
+	game.hud.visible = hv
+	cam.queue_free()
+	game.cam.make_current()
+
+
+## Round 118 (--trees): what the course's trees cost, split into the
+## trees that are drawn and their shadow-only stand-ins:
+##   TREES <view> <part> nodes=.. draws=.. (scene/shadow) prims=..k (scene/shadow)
+func _tree_parts(game: Game, view: String) -> void:
+	var vp := root.get_viewport()
+	var w = game.world
+	if w == null or not ("foliage_mat" in w):
+		return
+	var parts := {"drawn": [], "shadow-only": [], "shrubs": []}
+	var order := ["all trees", "drawn", "shadow-only", "shrubs"]
+	for n in w.find_children("*", "MultiMeshInstance3D", true, false):
+		var g := n as MultiMeshInstance3D
+		if g.material_override != w.foliage_mat or not g.is_visible_in_tree():
+			continue
+		if g.get_parent() != w:
+			parts["shrubs"].append(g)
+		elif g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			parts["shadow-only"].append(g)
+		else:
+			parts["drawn"].append(g)
+		if g.has_meta("tree_part"):
+			var tp := "part:" + str(g.get_meta("tree_part"))
+			if not parts.has(tp):
+				parts[tp] = []
+				order.append(tp)
+			parts[tp].append(g)
+	parts["all trees"] = parts["drawn"] + parts["shadow-only"]
+	paused = true
+	await process_frame
+	await process_frame
+	var base := _info(vp)
+	for key in order:
+		for g in parts[key]:
+			g.visible = false
+		await process_frame
+		await process_frame
+		await process_frame
+		var r := _info(vp)
+		for g in parts[key]:
+			g.visible = true
+		print("TREES %-8s %-12s nodes=%4d draws=%4d (scene %4d / shadow %4d) prims=%7.1fk (scene %7.1fk / shadow %6.1fk)" % [view, key, parts[key].size(),
+			(base[0] + base[3]) - (r[0] + r[3]), base[0] - r[0], base[3] - r[3],
+			((base[2] + base[5]) - (r[2] + r[5])) / 1000.0, (base[2] - r[2]) / 1000.0, (base[5] - r[5]) / 1000.0])
+	paused = false
+	await process_frame
 
 
 ## Switches off one node's processing at a time (its whole subtree) and

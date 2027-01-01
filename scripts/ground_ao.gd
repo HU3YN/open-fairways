@@ -231,11 +231,14 @@ func _paint_shrubs() -> int:
 	var n := 0
 	var t := world.terrain
 	var list: Array = ls.get("shrubs")
-	for i in mini(list.size(), smm.instance_count):
+	var at: Array = ls.get("shrub_at") if "shrub_at" in ls else []
+	for i in (list.size() if not at.is_empty() else mini(list.size(), smm.instance_count)):
 		var o: Vector3 = list[i][0]
 		if not t.in_grid(o.x, o.z):
 			continue
-		if smm.get_instance_transform(i).basis.get_scale().x < 0.01:
+		# Round 118: in squares on Low and Balanced (Landscape.shrub_at).
+		var xf: Transform3D = (at[i][0] as MultiMesh).get_instance_transform(at[i][1]) if not at.is_empty() else smm.get_instance_transform(i)
+		if xf.basis.get_scale().x < 0.01:
 			continue
 		var r := r0 * float(list[i][1])
 		_stamp(_static, Vector2(o.x, o.z), r * 0.55, r * 0.55, 0.0, 0.4 + r * 0.4, 0.3)
