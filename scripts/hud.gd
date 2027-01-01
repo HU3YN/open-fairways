@@ -131,6 +131,7 @@ var intro_card: HoleIntroCard
 var shot_strip: ShotStrip
 var flight_trace: FlightTrace     # round 89: live ball speed, height and carry in the air
 var replay_caption: Label         # round 89: what a highlight replay is showing
+var stinger: ScoreStinger         # round 115: the card for a birdie or better
 
 
 func _ready() -> void:
@@ -169,6 +170,11 @@ func _ready() -> void:
 	_build_minimap()
 	_build_pin_label()
 	_build_toast()
+	# Round 115: the birdie-or-better card (in the toast's place, over the 3D view).
+	stinger = ScoreStinger.new()
+	stinger.font = f_cond
+	stinger.font_sub = f_cond_semi
+	root.add_child(stinger)
 	_build_hint()
 	_build_shot_strip()
 	_build_flight_trace()
@@ -1473,6 +1479,8 @@ func set_pin_label(screen: Vector2, on: bool, text: String) -> void:
 
 
 func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
+	if stinger:
+		stinger.hide_now()
 	title = title.to_upper()
 	toast_title.text = title
 	toast_title.add_theme_color_override("font_color", col)
@@ -1494,6 +1502,8 @@ func toast(title: String, sub := "", col := TEXT, dur := 2.6) -> void:
 ## Round 89: the toast fades out now (a replay is starting over it).
 func clear_toast() -> void:
 	toast_t = minf(toast_t, TOAST_OUT)
+	if stinger:
+		stinger.hide_now()
 
 
 func hint(text: String) -> void:

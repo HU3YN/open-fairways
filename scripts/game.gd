@@ -1525,6 +1525,8 @@ func _on_impact() -> void:
 	cam.ball = ball.pos
 	cam.putting = club == Clubs.PUTTER
 	cam.start_flight(ball.pos, dir)
+	# Round 115: where it should come down, for the landing camera.
+	cam.plan_from_launch(world, ball_pos, dir, sp, ball.wind, _v3(layout.pin))
 	flight_track = PackedVector2Array([Vector2(ball_pos.x, ball_pos.z)])
 	hud.minimap.show_land = false
 	_update_score_label()
@@ -1644,6 +1646,8 @@ func _flight_update(dt: float) -> void:
 	_sim_dt = dt * mult
 	ball.step(dt * mult)
 	_rec_t += dt * mult
+	cam.ball_t = _rec_t
+	cam.drama = (1.0 - drama_k) / (1.0 - DRAMA_SLOW)
 	if not _rec.is_empty() and _rec_p.size() < 6000:
 		_rec_p.append(ball.pos)
 		_rec_ts.append(_rec_t)
@@ -3149,17 +3153,31 @@ func _range_result(carry: float, total: float, to_flag: float) -> void:
 
 
 func _after_result() -> void:
+	var from_shot_view := cam.in_shot_view()
+	var far := cam.global_position.distance_to(ball_pos) > 60.0
+	var came := cam.chase_dir
 	_new_shot()
 	if practice:
 		_practice_restore()
 	_enter_aim()
-	if _dipping:
+	if _dipping and (far or not from_shot_view):
 		# A drop or re-tee far away: the screen is dark, so cut and fade in.
 		_dipping = false
 		golfer.finish_walk()
 		cam.snap()
 		hud.dip_to(0.0, DIP_IN)
 	else:
+		if from_shot_view:
+			# Round 115: from the landing or green-side camera, which looks
+			# back up the line: through dark to just behind the ball, the
+			# way the chase used to finish, then the usual glide in while
+			# he walks up (never a half-circle swing round him).
+			cam.place_behind(ball_pos, came)
+			if not _dipping:
+				hud.dip.visible = true
+				hud.dip.modulate.a = 1.0
+			_dipping = false
+			hud.dip_to(0.0, DIP_IN)
 		# Round 13: ease round to the spot behind the golfer on one steady
 		# side, while he fades in at the ball, instead of a dip and a cut.
 		var dur := cam.glide_to_aim()
@@ -3218,7 +3236,9 @@ func _concede_wait() -> void:
 func _next_shot_needs_cut() -> bool:
 	# Round 13: only a drop or re-tee far from where the camera is gets a
 	# dip and a cut; every other move into the stance is an eased glide.
-	return cam.global_position.distance_to(ball_pos) > 60.0
+	# Round 115: and from the landing or green-side camera, which looks back
+	# up the line: a cut rather than a half-circle swing round the golfer.
+	return cam.global_position.distance_to(ball_pos) > 60.0 or cam.in_shot_view()
 
 
 ## Where to drop after the ball went in the water: near where it last
@@ -3262,7 +3282,11 @@ func _hole_finished(picked_up: bool) -> void:
 		if stableford:
 			var pts := points_for(strokes, par)
 			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
-		hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
+		if (diff <= -1 or strokes == 1) and match_line == "":
+			# Round 115: a birdie or better gets its own card as it drops.
+			hud.stinger.show_card(title, sub, col)
+		else:
+			hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
 		var cele := holed_celebration(diff, club == Clubs.PUTTER, shot_dist0, strokes)
 		# Round 113: not the same celebration every time.
 		cele = celebration_variant(cele, diff, club == Clubs.PUTTER, shot_dist0, strokes, randf())
@@ -3556,6 +3580,7 @@ func _show_tracker(picked_up: bool) -> void:
 
 
 func _next_hole() -> void:
+	hud.stinger.hide_now()
 	_open_scorecard(false)
 	hud.intro_card.dismiss()
 	if party_size > 1:
@@ -4254,6 +4279,8 @@ func _spawn_crowd() -> void:
 		add_child(gallery)
 		if gallery.has_method("setup"):
 			gallery.call("setup", world, quality, sfx, 1.0)
+		# Round 115: the landing cameras stand inside the ropes.
+		cam.crowd_ok = Callable(gallery, "cam_spot_ok") if gallery.has_method("cam_spot_ok") else Callable()
 	caddy3d = _load_node3d(CADDY_PATH)
 	if caddy3d:
 		caddy3d.name = "Caddy"
@@ -4278,6 +4305,8 @@ func _free_crowd() -> void:
 			n.queue_free()
 	gallery = null
 	caddy3d = null
+	if cam:
+		cam.crowd_ok = Callable()
 
 
 ## Round 13: people only walk while the ball is in the air or settling, never
@@ -5407,7 +5436,7 @@ func _enter_drive() -> void:
 	vis.tracer_alpha = 0.0
 	hud.set_focus(Hud.Focus.DRIVE)
 	cam.water_y = -1e6
-	var far := cam.global_position.distance_to(cart.pos3()) > 60.0
+	var far := cam.global_position.distance_to(cart.pos3()) > 60.0 or cam.in_shot_view()
 	cam.start_drive(cart.xf(), cart.speed)
 	if far and state_t >= 0.0 and world != null:
 		# Back to a cart far from where the ball finished: cut, don't swoop.
@@ -6105,8 +6134,8 @@ func _walk_early() -> void:
 		return
 	if rides and cart != null and _ride_wanted():
 		return
-	if _next_shot_needs_cut():
-		return
+	if cam.global_position.distance_to(ball_pos) > 60.0:
+		return      # (round 115: from the landing camera he still walks up)
 	var keep := [club, lie, aim_dir, lie_mod]
 	lie = ball.surface_at(ball_pos)
 	if lie == HoleLayout.Surf.OOB or lie == HoleLayout.Surf.WATER:
