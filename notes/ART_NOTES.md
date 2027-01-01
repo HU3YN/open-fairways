@@ -389,3 +389,37 @@ The code side can only light the faces well; how real they look now depends most
 - **High**: per character about 30k triangles in all, up to 4 maps of 2048 for skin and 512 for the eyes, lashes and brows as alpha cut-out cards (no blended transparency), shape keys fine. Skin scattering is one screen-space pass that was already running for the golfer's skin.
 - **Ultra**: the same assets as High; there is no separate Ultra face. If a 4096 skin map is ever wanted, it is Ultra only and Claude would load it there only.
 - **Gallery**: hundreds of people are one mesh each drawn many times, so every triangle counts hundreds of times: keep `*_hi` under about 3k triangles, no per-person textures, one shared face map at most.
+
+## Round 109 (Claude)
+
+- The player still saw a **blinding, flashing belt**. Cause in `assets/golfer.glb`: the belt's six loops (keepers) have their UVs projected flat from above (`uv = (x, z)`), so on the loops' left and right side faces the UVs collapse to a line and Godot's import makes a tangent that points straight along the face normal (24 vertices, tangent = -normal, on the faces that look sideways). Godot's own vertex shader then takes `normalize(cross(normal, tangent))` for the third axis of the tangent frame, which is `normalize(0)`: undefined in GLSL, NaN on most real GPUs (llvmpipe here happens not to show it). Because the golfer/caddie shader uses a normal map and anisotropy, that NaN goes straight into the lighting of the loops: white or flickering pixels that the bloom then spreads. Same mesh, so the golfer's belt had it too; Balanced, Low, High and Ultra alike.
+- Fixed in code (`GolferModel.frame_fixed`, once per run when the model loads): a tangent at right angles to the normal replaces each broken one; only that surface's vertex buffer is rewritten, nothing else changes. Nothing in `assets/` was edited.
+- Request, if you rebuild the golfer: give the belt (and its loops and buckle) proper UVs, unwrapped along the strap, with no faces whose UVs collapse to a line or a point; and, as in round 105, tuck the trousers' waistband and the shirt hem 4 to 5 mm inside the belt. Then check in Godot that no vertex's tangent is parallel to its normal (Claude can run the check).
+
+## Round 111 (Claude)
+
+Cart rides to the ball are back in normal play (free play, match play and now championships). While the cart drives, the golfer and (in a championship) his caddie are shown by the course's seated people mesh (`SEATED_*` in life.glb), dressed in the golfer's teal shirt, stone trousers and navy cap and the caddie's white bib, khaki trousers and white cap (palette numbers in `Game.GOLFER_OUTFIT` and `Game.CADDIE_OUTFIT`). Nothing of the art was changed.
+
+What would make the ride look better (art, optional):
+
+- **A seated golfer**: the golfer model (or a copy with the same skeleton and surface names) posed sitting, hands on a wheel, as a separate mesh, about the size of the golfer's far level of detail. Tell Claude its name and the code will swap it in for the stand-in at the wheel. Same for the caddie (his colours come from `shaders/caddy.gdshader`, so the golfer's seated mesh would do for him too).
+- **A steering wheel that turns** on the player's `GolfCart` (a separate `SteeringWheel` node with its pivot at the column), and front wheels as separate nodes with their pivots at the hubs, so the code can turn them with the steering.
+
+## Round 112 (Claude)
+
+### Driving range (new mode): optional art that would lift it
+
+The range is built in code from simple shapes for now (`scripts/driving_range.gd`): coloured box mats, plain white ball spheres, box distance boards with a text label, a flat vertex-coloured disc for each target green and a generated net texture. All of it works without art; any of these would make it look better, and the code will swap them in if you push them (tell Claude the file and surface names):
+
+- **Hitting mat**: a 1.5 m square artificial-turf mat with a rubber tee and a thin raised rubber edge (about 500 triangles), with a tiling turf texture (base colour, normal, roughness at 512). One mesh, drawn many times.
+- **Range ball and basket**: a range ball (white with a coloured stripe, about 80 triangles) and a wire basket or a plastic bucket (under 1k triangles) that the pyramid can sit beside.
+- **Distance board**: a painted wooden or metal board on two posts, about 3.4 m wide and 1.7 m tall, with a blank front face (the yardage is drawn on top as text), under 500 triangles.
+- **Target green edge**: a 512 tiling texture of close-mown green turf with a soft circular mowing pattern, so the target discs match the course greens' look.
+- **Net**: a 256 tileable net texture with alpha (knotted strands), used as alpha cut-out.
+- **Performance**: all of it is drawn on Balanced on the player's laptop; keep each mesh small and use at most one 512 texture set per item.
+
+## Round 117 (Claude)
+
+The player still called the caddie's belt "blinding" after round 109's tangent fix. Measured on Balanced at golden hour, the clipped pixels round his waist were not the belt (it is black) but the pale things framing it: the white bib (it ends right at the belt line), the khaki trousers, the bag's cream top cuff, its chrome iron heads (metallic 1.0, roughness 0.48) and the crown of the tan head cover. Toned in code only, on the caddie alone (`scripts/caddy.gd`: `BAG_TONE`, and the bib and trouser colours in `_recolour`); the gallery's bags and every file in `assets/` are unchanged. Cart riders still use the white bib palette entry.
+
+If you rework the caddie or his bag: keep the bag's chrome satin (roughness about 0.6 or more, albedo about 0.6 linear) and the cuff an off-white (about 0.35 linear) so they stay under white in low sun; the code overrides by material name (`Chrome`, `Shaft`, `BagTrim`, `Cover2`), so tell Claude if those names change.

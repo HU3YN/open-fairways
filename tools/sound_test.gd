@@ -91,26 +91,29 @@ func _run(main: Node) -> void:
 	game.locked_power = 0.9
 	game.accuracy = 0.0
 	var cases := [
-		[0, HoleLayout.Surf.TEE, 0.0, ["strike_driver"], "driver off the tee"],
-		[1, HoleLayout.Surf.FAIRWAY, 0.0, ["strike_wood", "turf_fairway"], "3 wood off the fairway (and a brush of turf)"],
-		[6, HoleLayout.Surf.FAIRWAY, 0.0, ["strike_iron", "turf_fairway"], "7 iron off the fairway takes a divot"],
-		[6, HoleLayout.Surf.TEE, 0.0, ["strike_iron", "turf_fairway"], "7 iron off a tee nicks the turf"],
+		[0, HoleLayout.Surf.TEE, 0.0, ["strike_driver", "strike_pure"], "driver off the tee (flushed: round 113's crisp layer)"],
+		[1, HoleLayout.Surf.FAIRWAY, 0.0, ["strike_wood", "strike_pure", "turf_fairway"], "3 wood off the fairway (and a brush of turf)"],
+		[6, HoleLayout.Surf.FAIRWAY, 0.0, ["strike_iron", "strike_pure", "turf_fairway"], "7 iron off the fairway takes a divot"],
+		[6, HoleLayout.Surf.TEE, 0.0, ["strike_iron", "strike_pure", "turf_fairway"], "7 iron off a tee nicks the turf"],
 		[10, HoleLayout.Surf.ROUGH, 0.0, ["strike_wedge", "turf_rough"], "wedge from the rough rips the grass"],
 		[11, HoleLayout.Surf.SAND, 0.0, ["strike_sand"], "sand wedge from a bunker"],
 		[13, HoleLayout.Surf.GREEN, 0.0, ["strike_putt"], "putter"],
 		[6, HoleLayout.Surf.FAIRWAY, 0.2, ["strike_iron", "strike_thin", "turf_fairway"], "early mishit: thin"],
 		[6, HoleLayout.Surf.FAIRWAY, -0.2, ["strike_iron", "strike_heavy", "turf_fairway"], "late mishit: heavy"],
+		[6, HoleLayout.Surf.FAIRWAY, 0.0, ["strike_iron", "turf_fairway"], "a soft half swing is not 'flushed'", 0.5],
 	]
 	for c in cases:
 		game.club = c[0]
 		game.lie = c[1]
 		game.accuracy = c[2]
+		game.locked_power = c[5] if c.size() > 5 else 0.9
 		_took(sfx)
 		game._play_hit_sound()
 		var got := _took(sfx)
 		var want: Array = c[3]
 		_check(got == Array(want, TYPE_STRING, "", null), "%s: %s" % [c[4], ", ".join(got)])
 	game.accuracy = 0.0
+	game.locked_power = 0.9
 
 	# --- Landings ---------------------------------------------------------
 	var land := [
@@ -250,6 +253,30 @@ func _run(main: Node) -> void:
 		_check(not early and late, "a strike 240 m off is heard about 0.7 s after it is seen (by 0.35 s: %s, by 1.05 s: %s)" % [early, late])
 	else:
 		print("SKIP no course life on this quality")
+
+	# --- Round 113: the moments ----------------------------------------------
+	var cup_at := Vector3(game.layout.pin.x, 0.0, game.layout.pin.y)
+	_took(sfx)
+	game.ball.events = [{"type": "holed", "pos": cup_at, "speed": 1.3}]
+	game._handle_events()
+	var firm := _took(sfx)
+	game.ball.events = [{"type": "holed", "pos": cup_at, "speed": 0.3}]
+	game._handle_events()
+	var soft := _took(sfx)
+	_check(firm.has("cup_rattle") and soft.has("cup") and not soft.has("cup_rattle"), "a firm putt rattles in, a dying one drops (%s / %s)" % [", ".join(firm), ", ".join(soft)])
+	var picks := {}
+	for i in 300:
+		picks[sfx._pick_far()] = true
+	_check(sfx.far_life and picks.has("applause") and picks.has("cheer"), "free play: other groups clap and cheer far off now and then (%s)" % ", ".join(picks.keys()))
+	sfx.crowd_react("birdie_big", 1.0)
+	sfx.crowd_ooh(0.6)
+	sfx.crowd_ooh(0.9)
+	var crowd := _took(sfx)
+	_check(crowd.has("crowd:birdie_big") and crowd.count("crowd:ooh_build") == 1, "the gallery's sounds: a big roar, one building ooh (%s)" % ", ".join(crowd))
+	_check(sfx.crowd_ooh_player != null and sfx.crowd_ooh_player.volume_db > -15.0, "the ooh grows louder as the ball closes in (%.1f dB)" % (sfx.crowd_ooh_player.volume_db if sfx.crowd_ooh_player else -80.0))
+	sfx.crowd_ooh_stop(true)
+	await _wait(0.4)
+	_check(not sfx.crowd_ooh_player.playing, "the ooh stops when the ball drops")
 	print("SOUND TEST DONE, fails: %d" % fails)
 	quit(1 if fails > 0 else 0)
 

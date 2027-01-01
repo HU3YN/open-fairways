@@ -250,22 +250,46 @@ func set_focus(p: Vector3) -> void:
 ## drops, hands on hips), "near_miss" (hands on head).
 ## Round 90: "bag" (the club changed: his hand on the bag lifts a club and
 ## slides it back in, and he glances down at it).
+## Round 113: "eagle" and "birdie_big" put both arms up; a birdie is a fist
+## pump or a raised hand held up for a high five; "bogey" is two slow claps
+## and a nod ("come on"), "green" and "par_save" clap; "point" (see
+## point_to) points the line of a putt.
 func react(kind: String) -> void:
 	match kind:
 		"bag":
 			if _gesture != "" and _gesture != "bag":
 				return   # a cheer or a groan carries on
 			_gesture = "bag"
-		"great", "birdie", "eagle", "holed":
+		"eagle", "birdie_big":
+			_gesture = "arms"
+		"birdie":
+			_gesture = "pump" if randf() < 0.5 else "high5"
+		"great", "holed":
 			_gesture = "pump"
-		"good", "par", "tee_off":
+		"good", "par", "tee_off", "green", "par_save":
 			_gesture = "clap"
-		"miss", "water", "bogey":
+		"bogey":
+			_gesture = "encourage"
+		"miss", "water":
 			_gesture = "drop"
 		"near_miss":
 			_gesture = "head"
 		_:
 			return
+	_gesture_t = 0.0
+
+
+## Round 113: before a long putt he points out the line: his left arm out
+## toward p (the hole), and he looks along it. Only while nothing else is
+## showing.
+var _point_at := Vector3.INF
+
+
+func point_to(p: Vector3) -> void:
+	if _gesture != "" or _walking:
+		return
+	_point_at = p
+	_gesture = "point"
 	_gesture_t = 0.0
 
 
@@ -275,7 +299,7 @@ func _process(dt: float) -> void:
 	_idle_t += dt
 	if _gesture != "":
 		_gesture_t += dt
-		if _gesture_t > (1.7 if _gesture == "bag" else 3.2):
+		if _gesture_t > (1.7 if _gesture == "bag" else (2.4 if _gesture == "point" else 3.2)):
 			_gesture = ""
 	_move_k = move_toward(_move_k, 0.0 if _still else 1.0, dt * 3.0)
 	if _walking and _move_k <= 0.0:
@@ -458,8 +482,12 @@ func _recolour() -> void:
 				cm.set_shader_parameter("tint", Color(0.1, 0.14, 0.24))
 				cm.set_shader_parameter("tint_mix", 1.0)
 				cm.set_shader_parameter("bib", true)
+				# Round 117: an off-white bib (it was a near-pure white that,
+				# with the khakis, clipped to a glaring band round his belt
+				# whenever he faced a low sun).
+				cm.set_shader_parameter("bib_col", Color(0.82, 0.82, 0.78))
 			"Trousers":
-				cm.set_shader_parameter("tint", Color(0.66, 0.58, 0.43))
+				cm.set_shader_parameter("tint", Color(0.58, 0.51, 0.38))     # round 117: was 0.66, 0.58, 0.43
 				cm.set_shader_parameter("tint_mix", 1.0)
 			"Cap":
 				cm.set_shader_parameter("tint", Color(0.94, 0.94, 0.91))
@@ -486,7 +514,38 @@ func _make_bag() -> Node3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = Gallery.mesh("GolfBag")
 	root.add_child(mi)
+	_tone_bag(mi)
 	return root
+
+
+## Round 117: the brightest thing at his waist was the bag, not a belt:
+## the iron heads (polished chrome, metallic 1.0 at roughness 0.48) caught
+## the sun and the sky and clipped to white, and the cream cuff round the
+## top of the bag (and the crown of the tan head cover) nearly did in full
+## sun. On his bag only (the gallery's bags keep the art as it is): satin
+## heads a little darker, softer shafts, a duller and rougher cream cuff.
+## [share of the art's brightness kept (linear), roughness]. Same cost.
+const BAG_TONE := {
+	"Chrome": [0.6, 0.62],
+	"Shaft": [0.7, 0.58],
+	"BagTrim": [0.5, 0.9],
+	"Cover2": [0.7, 0.93],
+}
+
+
+func _tone_bag(mi: MeshInstance3D) -> void:
+	if mi.mesh == null:
+		return
+	for s in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
+		if src == null or not BAG_TONE.has(src.resource_name):
+			continue
+		var t: Array = BAG_TONE[src.resource_name]
+		var m := src.duplicate() as BaseMaterial3D
+		var lin := src.albedo_color.srgb_to_linear()
+		m.albedo_color = Color(lin.r * t[0], lin.g * t[0], lin.b * t[0], lin.a).linear_to_srgb()
+		m.roughness = maxf(src.roughness, t[1])
+		mi.set_surface_override_material(s, m)
 
 
 # ---------------------------------------------------------------------------
@@ -537,6 +596,8 @@ func _apply() -> void:
 	var gw := 0.0
 	if _gesture == "bag":
 		gw = smoothstep(0.0, 0.3, _gesture_t) * (1.0 - smoothstep(1.15, 1.65, _gesture_t)) * (1.0 - w)
+	elif _gesture == "point":
+		gw = smoothstep(0.0, 0.35, _gesture_t) * (1.0 - smoothstep(1.8, 2.35, _gesture_t)) * (1.0 - w)
 	elif _gesture != "":
 		gw = smoothstep(0.0, 0.25, _gesture_t) * (1.0 - smoothstep(2.6, 3.2, _gesture_t)) * (1.0 - w)
 	if gw > 0.0:
@@ -570,6 +631,52 @@ func _apply() -> void:
 				el_r = el_r.lerp(Vector3(-0.36, 1.18, -0.08), gw)
 				head_pitch = lerpf(0.0, 0.55, gw)
 				torso_turn = 0.0
+			"arms":
+				# Round 113: both fists up high, bouncing, then a clap.
+				var bob := 0.04 * sin(_gesture_t * 2.2 * TAU)
+				var down := smoothstep(1.9, 2.3, _gesture_t)
+				var c2 := 0.5 + 0.5 * sin(_gesture_t * 5.0 * TAU)
+				wr_l = wr_l.lerp(Vector3(0.3, 2.02 + bob, 0.12).lerp(Vector3(0.03 + 0.05 * c2, 1.2, 0.3), down), gw)
+				wr_r = wr_r.lerp(Vector3(-0.3, 2.02 - bob, 0.12).lerp(Vector3(-0.03 - 0.05 * c2, 1.2, 0.3), down), gw)
+				el_l = el_l.lerp(Vector3(0.36, 1.72, 0.02).lerp(Vector3(0.26, 1.12, 0.06), down), gw)
+				el_r = el_r.lerp(Vector3(-0.36, 1.72, 0.02).lerp(Vector3(-0.26, 1.12, 0.06), down), gw)
+				fist_l = lerpf(fist_l, lerpf(1.0, 0.05, down), gw)
+				fist_r = lerpf(fist_r, lerpf(1.0, 0.05, down), gw)
+				head_pitch = lerpf(0.0, -0.2 * (1.0 - down), gw)
+			"high5":
+				# Round 113: an open right hand held up toward the golfer.
+				var push := smoothstep(0.35, 0.6, _gesture_t) * (1.0 - smoothstep(0.75, 1.1, _gesture_t))
+				wr_r = wr_r.lerp(Vector3(-0.27, 1.9, 0.28 + 0.08 * push), gw)
+				el_r = el_r.lerp(Vector3(-0.36, 1.58, 0.1), gw)
+				fist_r = lerpf(fist_r, 0.0, gw)
+				head_pitch = lerpf(0.0, -0.08, gw)
+			"encourage":
+				# Round 113: two slow claps and a nod: "come on, next one".
+				var c3 := 0.5 + 0.5 * cos(clampf(_gesture_t - 0.3, 0.0, 1.2) * 1.7 * TAU)
+				wr_l = wr_l.lerp(Vector3(0.03 + 0.07 * c3, 1.17, 0.28), gw)
+				wr_r = wr_r.lerp(Vector3(-0.03 - 0.07 * c3, 1.17, 0.28), gw)
+				el_l = el_l.lerp(Vector3(0.26, 1.1, 0.05), gw)
+				el_r = el_r.lerp(Vector3(-0.26, 1.1, 0.05), gw)
+				fist_l = lerpf(fist_l, 0.05, gw)
+				fist_r = lerpf(fist_r, 0.05, gw)
+				head_pitch = lerpf(0.0, 0.18 * smoothstep(1.4, 1.7, _gesture_t) * (1.0 - smoothstep(1.9, 2.3, _gesture_t)), gw)
+			"point":
+				# Round 113: the left arm out along the line of the putt.
+				var dl := Vector3(0, -0.15, 1)
+				if _point_at != Vector3.INF and is_inside_tree():
+					var lp2 := to_local(_point_at) - sh_l
+					lp2.y = clampf(lp2.y, -1.2, 0.2)
+					if lp2.length() > 0.5:
+						dl = lp2.normalized()
+				# Keep it on his left and in front of him (no reaching across).
+				if dl.x < 0.05:
+					dl.x = 0.05
+				if dl.z < 0.1:
+					dl.z = 0.1
+				dl = dl.normalized()
+				wr_l = wr_l.lerp(sh_l + dl * 0.55, gw)
+				el_l = el_l.lerp(sh_l + dl * 0.27 + Vector3(0, -0.03, 0), gw)
+				fist_l = lerpf(fist_l, 0.6, gw)
 			"head":
 				wr_l = wr_l.lerp(Vector3(0.08, 1.78, 0.02), gw)
 				wr_r = wr_r.lerp(Vector3(-0.08, 1.78, 0.02), gw)
@@ -579,6 +686,8 @@ func _apply() -> void:
 	# Where to look: the golfer (or what set_focus gave), in his own frame.
 	var look := Vector3(0, -0.2, 1)
 	var lp := to_local(look_at_point) if is_inside_tree() else Vector3(0, 1.2, 3)
+	if _gesture == "point" and _point_at != Vector3.INF and is_inside_tree():
+		lp = lp.lerp(to_local(_point_at), gw)   # round 113: he looks along the line
 	var head_pos := Vector3(0, 1.65, 0.05)
 	if (lp - head_pos).length() > 0.3:
 		look = (lp - head_pos).normalized()

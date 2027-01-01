@@ -121,6 +121,8 @@ func _process(dt: float) -> void:
 	if mover_t > 0.0:
 		mover_t -= dt
 		mover.modulate.a = clampf(minf(mover_t, 4.6 - mover_t) / 0.35, 0.0, 1.0)
+		if mover_t > 3.7:
+			mover.queue_redraw()     # round 115: the flash across it as it comes in
 		if mover_t <= 0.0:
 			board.player_arrow = 0
 			board.queue_redraw()
@@ -223,9 +225,18 @@ func _draw_mover() -> void:
 	sb.bg_color = Hud.PANEL
 	sb.set_corner_radius_all(Hud.RADIUS)
 	mover.draw_style_box(sb, Rect2(0, 0, w, 40))
-	mover.draw_rect(Rect2(0, 0, 4, 40), col)
+	# Round 115: the move flashes in: the edge in its colour swells and a
+	# soft band of light runs across the strip once.
+	var fl := clampf((4.6 - mover_t) / 0.9, 0.0, 1.0)
+	mover.draw_rect(Rect2(0, 0, lerpf(10.0, 4.0, fl), 40), col)
 	BroadcastHud.draw_arrow(mover, Vector2(24, 20), mover_up, col, 9.0)
 	mover.draw_string(hud.f_cond, Vector2(44, 29), mover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Hud.TEXT)
+	if fl < 1.0:
+		var sx := lerpf(-40.0, w + 10.0, fl)
+		var x0 := clampf(sx, 0.0, w)
+		var x1 := clampf(sx + 40.0, 0.0, w)
+		if x1 > x0:
+			mover.draw_rect(Rect2(x0, 0, x1 - x0, 40), Color(col.lerp(Color.WHITE, 0.6), 0.28 * (1.0 - fl)))
 
 
 # ---------------------------------------------------------------------------

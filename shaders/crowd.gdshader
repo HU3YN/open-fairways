@@ -32,6 +32,10 @@
 //    idle sway, glances and weight shifts, their own reaction time (most
 //    react at once, a few are late), clap speed and how hard they clap,
 //    and some follow the ball a beat behind the rest.
+//  * Round 113: the hush. While a putt tracks at the hole the game raises
+//    `tension`: people within about 70 m of the cup lean in, each joining
+//    at their own moment; some bring their hands up to the chin, some clasp
+//    them. It gives way at once to the reaction that follows.
 //  * Round 8: shuffling. With shuffle > 0 about half the people take a small
 //    step to a new spot every 9 to 18 seconds, so the crowd is never frozen.
 shader_type spatial;
@@ -58,6 +62,8 @@ uniform float react_dur = 4.0;
 uniform float react_radius = 200.0;    // people further away don't react
 uniform float react_speed = 45.0;      // ripple speed (m/s)
 uniform float react_energy = 1.0;      // how hard they clap / jump
+uniform float tension = 0.0;           // round 113: 0..1, the hush as a putt tracks
+uniform vec3 tension_origin = vec3(0.0);
 
 uniform vec3 shirt_pal[16];
 uniform vec3 pants_pal[8];
@@ -91,6 +97,7 @@ mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0, -s), 
 mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0), vec3(-s, c, 0), vec3(0, 0, 1)); }
 
 float hash1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+float walk_free(float w) { return 1.0 - clamp(w * 2.0, 0.0, 1.0); }
 
 // Arm poses in degrees: forward raise, sideways raise, elbow bend, forearm turn-in.
 const vec4 P_REST  = vec4(3.0, 4.0, 8.0, 0.0);
@@ -220,7 +227,16 @@ void vertex() {
 	cheer.z += 12.0 * (0.5 + 0.5 * sin(tt * 4.5));
 
 	float w_idle = 1.0 - clamp(w_cheer + w_clap + w_groan + w_face, 0.0, 1.0);
+	// Round 113: the hush (each person joins at their own level of it).
+	float ten = 0.0;
+	if (tension > 0.0 && !marshal) {
+		ten = smoothstep(0.45 * rt, 0.45 * rt + 0.35, tension) * w_idle * walk_free(walk);
+		ten *= 1.0 - smoothstep(50.0, 75.0, length(origin.xz - tension_origin.xz));
+	}
+	float tp = hash1(seed * 5.3);
+	vec4 tpose = tp < 0.3 ? mix(idle, P_FACE, 0.8) : (tp < 0.55 ? P_CLASP : idle);
 	vec4 pose_l = idle * w_idle + clap * w_clap + cheer * w_cheer + P_HEAD * w_groan + P_FACE * w_face;
+	pose_l = mix(pose_l, tpose, ten);
 	vec4 pose_r = pose_l;
 	pose_l.x -= 18.0 * swing;   // arms swing against the legs when walking
 	pose_r.x += 18.0 * swing;
@@ -304,6 +320,12 @@ void vertex() {
 		mat3 rh = rot_y(head_yaw) * rot_x(-nod);
 		v = nk + rh * (v - nk);
 		n = rh * n;
+	}
+	// Round 113: leaning in during the hush (seated people only a little).
+	if (ten > 0.0) {
+		mat3 rl = rot_x(0.11 * ten * (body_drop > 0.01 ? 0.35 : 1.0));
+		v = rl * v;
+		n = rl * n;
 	}
 	// Whole body: turn, weight shift, little bounce when cheering or walking.
 	mat3 rb = rot_y(body_yaw) * rot_z(0.018 * sin(ti * 0.45) * (1.0 - walk) * (marshal ? 0.0 : 1.0));

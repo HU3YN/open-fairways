@@ -321,6 +321,20 @@ func set_focus(p: Vector3) -> void:
 		_focus_init = true
 
 
+## Round 113: the hush while a putt or chip tracks at the hole, 0 (none) to 1.
+## People near the green lean in; some bring their hands up to their chin,
+## others clasp them. It is eased here and only passed to the shaders while
+## it changes, so a still crowd costs nothing.
+var _tension := 0.0
+var _tension_to := 0.0
+
+
+func set_tension(k: float, at := Vector3.INF) -> void:
+	_tension_to = clampf(k, 0.0, 1.0)
+	if at != Vector3.INF and _mats.size() > 0:
+		_set_all("tension_origin", at)
+
+
 ## A crowd reaction that ripples out through nearby spectators, with sound.
 ## kinds: tee_off, good, great, miss, water, near_miss, holed, birdie, eagle,
 ## par, bogey.
@@ -338,10 +352,15 @@ func react(kind: String) -> void:
 		"birdie": [Vector4(0.55, 0.43, 0.0, 0.0), 5.5, 420.0, 1.15, 1.0],
 		"eagle": [Vector4(0.85, 0.15, 0.0, 0.0), 6.5, 650.0, 1.3, 1.0],
 		"par": [Vector4(0.0, 0.75, 0.0, 0.0), 3.5, 300.0, 0.9, 0.8],
+		# Round 113: scaled to the moment.
+		"green": [Vector4(0.0, 0.55, 0.0, 0.0), 3.5, 180.0, 0.85, 0.8],
+		"par_save": [Vector4(0.2, 0.75, 0.0, 0.0), 4.5, 320.0, 1.05, 0.9],
+		"birdie_big": [Vector4(0.75, 0.25, 0.0, 0.0), 7.0, 560.0, 1.3, 1.0],
 		"bogey": [Vector4(0.0, 0.35, 0.0, 0.0), 2.6, 200.0, 0.6, 0.5],
 	}
 	if not table.has(kind):
 		return
+	_tension_to = 0.0     # round 113: the reaction takes over from the hush
 	var e: Array = table[kind]
 	if _mats.size() > 0:
 		var origin := _focus_target if _focus_init else _last_ball
@@ -381,6 +400,10 @@ func _process(dt: float) -> void:
 	_shuffle_now += dt * _move_k
 	_set_all("shuffle_now", _shuffle_now)
 	_set_all("move_k", _move_k)
+	if _tension != _tension_to:
+		# In quickly as the ball closes in, out as fast as a reaction starts.
+		_tension = move_toward(_tension, _tension_to, dt * (2.5 if _tension_to > _tension else 4.0))
+		_set_all("tension", _tension)
 	for f in _followers:
 		if f.get("passer", false):
 			_update_passer(f, dt)
@@ -739,6 +762,8 @@ func _spot_ok(p: Vector2, trunk_r: float) -> bool:
 		return false
 	if _blocked(p, 0.6):
 		return false
+	if _on_path(p):
+		return false
 	return true
 
 
@@ -965,6 +990,10 @@ func _prop(name: String) -> Node3D:
 	mi.mesh = _meshes.get(name)
 	if quality == 0:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if name != "Stake" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Round 114 (Balanced, Low): stands, camera towers and boards of
+		# several parts are drawn as one part from a distance (by size).
+		if mi.mesh:
+			Perf.add_far_proxy(mi, clampf(mi.mesh.get_aabb().size.length() * 20.0, 60.0, 160.0))
 	return mi
 
 
@@ -1912,3 +1941,123 @@ static func _rz(a: float) -> Basis:
 	var c := cos(a)
 	var s := sin(a)
 	return Basis(Vector3(c, s, 0), Vector3(-s, c, 0), Vector3(0, 0, 1))
+
+
+## Round 115: may a TV camera stand at p? Not in a stand, the tower or the
+## board, and on the inside of the rope lines (the crowd is behind them).
+func cam_spot_ok(p: Vector3) -> bool:
+	var q := Vector2(p.x, p.z)
+	if _blocked(q, 1.5):
+		return false
+	for li in lines.size():
+		var u := _project(li, q)
+		var lp := _line_pos(li, u, 0.0)
+		var off := q - lp
+		if off.length() > 45.0:
+			continue
+		if off.dot(_line_pos(li, u, 1.0) - lp) > -1.0:
+			return false
+	return true
+
+
+## Round 117: is anyone of the gallery (standing, following, passing, a
+## marshal) or a stand within about a metre of p? For the ride camera, which
+## sweeps along beside the cart path and went straight through the people
+## lining it.
+func crowd_at(p: Vector3, r := 0.9) -> bool:
+	var q := Vector2(p.x, p.z)
+	if _crowded(_stand_taken, q, r) or _blocked(q, 0.4):
+		return true
+	var r2 := r * r
+	for f in _followers:
+		if _line_pos(f["line"], f["u"], f["d"]).distance_squared_to(q) < r2:
+			return true
+	for m in _marshals:
+		var o: Vector3 = (m["xf"] as Transform3D).origin
+		if o.y > -100.0 and Vector2(o.x, o.z).distance_squared_to(q) < r2:
+			return true
+	return false
+
+
+## Round 117: the paved cart ways, which nobody stands on (see keep_off_path).
+var _path_segs: Array = []          # [a, b] pairs
+var _path_cells := {}               # 1 m cell -> indices into _path_segs
+const PATH_CLEAR := 1.7             # metres from the path's centre line
+
+
+func _on_path(p: Vector2) -> bool:
+	var cell: Array = _path_cells.get(Vector2i(floori(p.x), floori(p.y)), [])
+	for si in cell:
+		var a: Vector2 = _path_segs[si][0]
+		var b: Vector2 = _path_segs[si][1]
+		var ab := b - a
+		var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+		if (a + ab * t).distance_to(p) < PATH_CLEAR:
+			return true
+	return false
+
+
+## Round 117: the course furniture lays the cart paths after the gallery is
+## placed. Since round 111 the player's cart drives them in a championship
+## too, and it drove straight through the spectators standing on them (and
+## the ride camera through their heads). Called once, as the hole loads:
+## anyone standing on a path is left out, a follower on one moves along
+## the rope, and no one walks onto a path afterwards (_spot_ok).
+func keep_off_path(paths: Array) -> void:
+	for line in paths:
+		var l: PackedVector2Array = line
+		for i in l.size() - 1:
+			var a := l[i]
+			var b := l[i + 1]
+			var si := _path_segs.size()
+			_path_segs.append([a, b])
+			var lo := Vector2i(floori(minf(a.x, b.x) - PATH_CLEAR - 1.0), floori(minf(a.y, b.y) - PATH_CLEAR - 1.0))
+			var hi := Vector2i(floori(maxf(a.x, b.x) + PATH_CLEAR + 1.0), floori(maxf(a.y, b.y) + PATH_CLEAR + 1.0))
+			var ab := b - a
+			for cx in range(lo.x, hi.x + 1):
+				for cz in range(lo.y, hi.y + 1):
+					var c := Vector2(cx + 0.5, cz + 0.5)
+					var t := clampf((c - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+					if (a + ab * t).distance_to(c) < PATH_CLEAR + 0.75:
+						var k := Vector2i(cx, cz)
+						if not _path_cells.has(k):
+							_path_cells[k] = []
+						_path_cells[k].append(si)
+	if _path_segs.is_empty():
+		return
+	var gone := 0
+	for g in _groups:
+		var xf: Array = g["xf"]
+		for i in xf.size():
+			var o: Vector3 = (xf[i] as Transform3D).origin
+			if absf(o.y - terrain.height(o.x, o.z)) > 0.5 or not _on_path(Vector2(o.x, o.z)):
+				continue     # seated in a stand, or off the path
+			var z := Transform3D(Basis().scaled(Vector3.ZERO), Vector3(o.x, -500.0, o.z))
+			xf[i] = z
+			for mm in g["mms"]:
+				(mm as MultiMesh).set_instance_transform(i, z)
+			for it in g.get("items", []):
+				if it["map"].has(i):
+					(it["mm"] as MultiMesh).set_instance_transform(it["map"][i], z)
+			gone += 1
+	for k in _stand_taken:
+		var keep := []
+		for q in _stand_taken[k]:
+			if not _on_path(q):
+				keep.append(q)
+		_stand_taken[k] = keep
+	for f in _followers:
+		if f.get("passer", false) or not _on_path(_line_pos(f["line"], f["u"], f["d"])):
+			continue
+		var umax: float = lines[f["line"]]["u"][lines[f["line"]]["u"].size() - 1]
+		for k in 16:
+			var u := clampf(float(f["u"]) + (floorf(k * 0.5) + 1.0) * 2.0 * (1.0 if k % 2 == 0 else -1.0), 0.0, umax)
+			var d: float = FRONT_MAX if k % 4 < 2 else FRONT_MIN
+			if not _on_path(_line_pos(f["line"], u, d)):
+				f["u"] = u
+				f["target"] = u
+				f["d"] = d
+				f.erase("d_to")
+				_update_follower(f, 0.0)
+				break
+	stats["off_path"] = gone

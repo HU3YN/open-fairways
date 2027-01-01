@@ -10,7 +10,8 @@ extends Node3D
 ##   --match R            match play against rival R (0 weekend golfer, 1 club champion, 2 tour pro; round 47)
 ##   --players N          free play for N players taking turns (1 to 4; round 50)
 ##   --challenge K        challenge K on the course (0 closest to the pin, 1 long drive; round 53)
-##   --practice           practice mode on the course (no score; round 43)
+##   --practice           short game practice on the course (no score; round 43)
+##   --range              the course's driving range (round 112)
 ##   --roam               Free roam on the course: drive a cart, play any hole (round 66)
 ##   --championship N     play championship N instead of free play (skips the menu):
 ##                        0 Founders Invitational, 1 Summit Championship,
@@ -26,7 +27,8 @@ extends Node3D
 ##   --shots DIR          save a screenshot every few seconds into DIR
 ##   --every S            seconds between those screenshots (default 3)
 ##   --menu-shot DIR      save a picture of the start menu and quit
-##   --menu-mode M        start menu page: 0 free play, 1 championship, 2 practice, 3 match play, 4 challenges, 5 free roam, 6 records
+##   --menu-mode M        start menu page: 0 free play, 1 championship, 2 driving range, 3 short game,
+##                        4 match play, 5 challenges, 6 free roam, 7 records (round 112 order)
 ##   --seconds S          quit after S seconds
 ##   --frametimes         print frame times and draw counts (by game state) at quit
 ##   --audit              print AUDIT lines for things that look wrong (tests)
@@ -77,6 +79,8 @@ func _ready() -> void:
 		start_challenge(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])), int(opts["challenge"]))
 	elif opts.has("roam"):
 		start_roam(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
+	elif opts.has("range"):
+		start_range(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("practice"):
 		start_practice(int(opts.get("course", cfg["course"])), int(opts.get("quality", cfg["quality"])), int(opts.get("light", cfg["light"])))
 	elif opts.has("quick") or opts.has("autoplay"):
@@ -119,7 +123,7 @@ func _load_settings() -> Dictionary:
 	d["mode"] = clampi(d["mode"], 0, StartMenu.MODES.size() - 1)
 	d["quality"] = clampi(d["quality"], StartMenu.Q_MIN, StartMenu.Q_MAX)
 	d["light"] = clampi(d["light"], 0, StartMenu.LIGHT.size() - 1)
-	d["menu_mode"] = clampi(d["menu_mode"], 0, 1)
+	d["menu_mode"] = clampi(d["menu_mode"], 0, StartMenu.MENU_MODES.size() - 1)
 	d["event"] = clampi(c["event"], 0, Championship.EVENTS.size() - 1)
 	d["length"] = clampi(c["length"], 0, Championship.LENGTHS.size() - 1)
 	d["level"] = clampi(c["level"], 0, Championship.LEVELS.size() - 1)
@@ -166,6 +170,7 @@ func show_menu() -> void:
 	menu.play.connect(start_game)
 	menu.practice.connect(start_practice)
 	menu.roam.connect(start_roam)
+	menu.driving_range.connect(start_range)
 	menu.challenge.connect(start_challenge)
 	menu.match_play.connect(start_match)
 	menu.play_championship.connect(start_championship)
@@ -206,6 +211,8 @@ func start_game(c: int, m: int, q: int, l: int = 0) -> void:
 func start_practice(c: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.SHORT_PAGE})     # round 112: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -222,10 +229,37 @@ func start_practice(c: int, q: int, l: int = 0) -> void:
 	game.exit_to_menu.connect(show_menu)
 
 
+## Round 112: the driving range of a course (nothing saved; the round in
+## progress, if any, is kept). It plays like practice: one spot, the ball
+## comes back.
+func start_range(c: int, q: int, l: int = 0) -> void:
+	c = clampi(c, 0, CourseCatalog.course_count() - 1)
+	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.RANGE_PAGE})     # back on the range page afterwards
+	if menu:
+		menu.queue_free()
+		menu = null
+	game = Game.new()
+	game.practice = true
+	game.driving_range = true
+	game.setup(c, 0, q, l)
+	game.autoplay = opts.has("autoplay")
+	game.weather_choice = int(opts.get("weather", -1))
+	game.hold_aim = opts.has("hold")
+	game.human_pace = opts.has("human")
+	game.save_progress = false
+	add_child(game)
+	_add_audit()
+	game.exit_to_menu.connect(show_menu)
+
+
 ## Round 66: Free roam on a course (nothing saved).
 func start_roam(c: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.ROAM_PAGE})     # round 117: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -246,6 +280,8 @@ func start_roam(c: int, q: int, l: int = 0) -> void:
 func start_challenge(c: int, q: int, l: int, kind: int) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.CHALLENGE_PAGE})     # round 117: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -269,6 +305,8 @@ func start_match(c: int, m: int, q: int, l: int, rival: int) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	m = clampi(m, 0, StartMenu.MODES.size() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.MATCH_PAGE})     # round 117: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -384,7 +422,9 @@ func _process(dt: float) -> void:
 			var st: String = Game.S.keys()[game.state] if game and is_instance_valid(game) else "MENU"
 			if game and is_instance_valid(game) and game.cam and game.cam.gliding():
 				st += "_glide"
-			_save_shot(shot_dir, "shot_%03d_%s" % [shot_n, st])
+			# Round 115 (test only): --shotstates FLIGHT,HOLE_DONE keeps just those.
+			if not opts.has("shotstates") or String(opts["shotstates"]).split(",").has(st.get_slice("_glide", 0)):
+				_save_shot(shot_dir, "shot_%03d_%s" % [shot_n, st])
 
 
 func _save_shot(dir: String, n: String) -> void:

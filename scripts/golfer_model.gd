@@ -127,6 +127,7 @@ static func instantiate(hq := false) -> Node3D:
 	var node: Node3D = scene.instantiate()
 	var mi := find_mesh(node)
 	if mi:
+		mi.mesh = frame_fixed(mi.mesh)
 		var sk := find_skeleton(node)
 		var b := brim_of(mi, sk) if hq else Vector4.ZERO
 		for s in mi.mesh.get_surface_count():
@@ -150,6 +151,71 @@ static func instantiate(hq := false) -> Node3D:
 			rig.head = sk.find_bone("head")
 			node.add_child(rig)
 	return node
+
+
+## Round 109: the model with every vertex's tangent at right angles to its
+## normal. The belt's loops in assets/golfer.glb have UVs projected flat
+## from above, so on their left and right side faces the UVs collapse to a
+## line and the import makes a tangent pointing straight along the normal
+## (24 vertices). Godot's own vertex shader takes
+## normalize(cross(normal, tangent)) for the tangent frame's third axis:
+## normalize(0), undefined in GLSL and NaN on most real GPUs, and since this
+## shader uses a normal map and anisotropy the NaN goes into the lighting:
+## white or flickering pixels on the belt that the bloom spreads, the
+## "blinding" belt the player saw on the caddie (and the golfer, same mesh),
+## on every graphics setting. Such a tangent is replaced by one at right
+## angles to the normal (round the body, as the belt runs), once per run
+## when the model first loads. Only the packed position/normal/tangent
+## buffer of the surfaces concerned is rewritten, so every other vertex,
+## the LODs, colours, UVs and skinning stay exactly as they were.
+static var _frames_fixed := {}
+
+static func frame_fixed(mesh: Mesh) -> Mesh:
+	var am := mesh as ArrayMesh
+	if am == null or _frames_fixed.has(am.get_rid().get_id()):
+		return mesh
+	_frames_fixed[am.get_rid().get_id()] = true
+	for s in am.get_surface_count():
+		var arr := am.surface_get_arrays(s)
+		var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		if arr[Mesh.ARRAY_TANGENT] == null:
+			continue
+		var t: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+		if t.size() != n.size() * 4:
+			continue
+		var changed := 0
+		for i in n.size():
+			var nv := n[i]
+			var tv := Vector3(t[i * 4], t[i * 4 + 1], t[i * 4 + 2])
+			if tv.is_finite() and (tv - nv * nv.dot(tv)).length_squared() > 0.0004:
+				continue
+			# A tangent round the body: across the up axis and the normal.
+			var o := (Vector3.UP.cross(nv) if absf(nv.y) < 0.95 else Vector3.RIGHT.cross(nv)).normalized()
+			t[i * 4] = o.x
+			t[i * 4 + 1] = o.y
+			t[i * 4 + 2] = o.z
+			t[i * 4 + 3] = -1.0 if t[i * 4 + 3] < 0.0 else 1.0
+			changed += 1
+		if changed == 0:
+			continue
+		arr[Mesh.ARRAY_TANGENT] = t
+		# Let the engine pack the repaired arrays in the surface's own format,
+		# then copy just that packed vertex buffer over the old one.
+		var flags := am.surface_get_format(s) & ~(Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL
+			| Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV
+			| Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_BONES | Mesh.ARRAY_FORMAT_WEIGHTS
+			| Mesh.ARRAY_FORMAT_INDEX)
+		var tmp := ArrayMesh.new()
+		tmp.add_surface_from_arrays(am.surface_get_primitive_type(s), arr, [], {}, flags)
+		var src := RenderingServer.mesh_get_surface(am.get_rid(), s)
+		var dst := RenderingServer.mesh_get_surface(tmp.get_rid(), 0)
+		var sv: PackedByteArray = src.get("vertex_data", PackedByteArray())
+		var dv: PackedByteArray = dst.get("vertex_data", PackedByteArray())
+		if src.get("format") == dst.get("format") and sv.size() == dv.size() and src.get("aabb") == dst.get("aabb"):
+			am.surface_update_vertex_region(s, 0, dv)
+		else:
+			push_warning("GolferModel: could not repair the tangents of surface %d" % s)
+	return mesh
 
 
 ## Round 107: where the cap's brim is, in the head bone's space (the face is

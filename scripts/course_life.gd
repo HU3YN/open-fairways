@@ -314,6 +314,11 @@ func _mesh_node(mesh_name: String) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _meshes.get(mesh_name)
 	mi.name = mesh_name
+	if quality <= 0 and mi.mesh:
+		# Round 114 (Balanced, Low): carts, the mower, houses and the like
+		# switch to a one-draw copy of themselves from a distance that
+		# grows with their size (a cart at about 65 m, a house at 160 m).
+		Perf.add_far_proxy(mi, clampf(mi.mesh.get_aabb().size.length() * 20.0, 60.0, 160.0))
 	return mi
 
 
@@ -443,6 +448,7 @@ func _index_shrubs() -> void:
 		var smm: MultiMesh = ls.get("shrub_mm")
 		var sab := smm.mesh.get_aabb() if smm.mesh else AABB(Vector3(-1, 0, -1), Vector3(2, 1.5, 2))
 		var sl: Array = ls.get("shrubs")
+		var at: Array = ls.get("shrub_at") if "shrub_at" in ls else []
 		for i in sl.size():
 			var it: Array = sl[i]
 			var o: Vector3 = it[0]
@@ -451,7 +457,7 @@ func _index_shrubs() -> void:
 			if not _tree_cells.has(ck):
 				_tree_cells[ck] = []
 			_tree_cells[ck].append({"x": o.x, "z": o.z, "y": o.y, "r": maxf(sab.size.x, sab.size.z) * 0.5 * sc,
-				"h": sab.end.y * sc, "mm": smm, "i": i, "s": sc, "outer": true})
+				"h": sab.end.y * sc, "mm": at[i][0] if i < at.size() else smm, "i": at[i][1] if i < at.size() else i, "s": sc, "outer": true})
 
 
 ## Old way (kept as a fallback): match the rebuilt list to the MultiMeshes.
@@ -522,7 +528,9 @@ func _hide_tree(e: Dictionary) -> void:
 	var gone := Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3(e["x"], e["y"] - 60.0, e["z"]))
 	(e["mm"] as MultiMesh).set_instance_transform(e["i"], gone)
 	if e.has("twin_mm"):   # laptop mode's lighter twin of the same tree
-		(e["twin_mm"] as MultiMesh).set_instance_transform(e["i"], gone)
+		(e["twin_mm"] as MultiMesh).set_instance_transform(e.get("twin_i", e["i"]), gone)
+	if e.has("shadow_mm"):   # round 118: its shadow-only stand-in (Low, Balanced)
+		(e["shadow_mm"] as MultiMesh).set_instance_transform(e["shadow_i"], gone)
 	e["hidden"] = true
 
 
@@ -1200,7 +1208,7 @@ func _make_vehicle(mesh_name: String, line: PackedVector2Array, cum: PackedFloat
 
 ## Round 66: the cart the player drives in Free roam, with them at the
 ## wheel. Game moves it (Vehicle.xf) and hides the rider while they play.
-func player_cart(xf: Transform3D) -> Vehicle:
+func player_cart(xf: Transform3D, outfits: Array = []) -> Vehicle:
 	var v := Vehicle.new()
 	v.node = Node3D.new()
 	v.node.name = "PlayerCart"
@@ -1210,12 +1218,56 @@ func player_cart(xf: Transform3D) -> Vehicle:
 	_player_cart = v
 	v.xf = xf
 	v.node.global_transform = xf
-	var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true)
-	pr.vehicle = v
-	pr.seat = CART_SEATS[0]
-	v.riders.append(pr)
+	# Round 111: the riders are dressed as given (the golfer at the wheel,
+	# his caddie beside him in a championship), and get seats of their own
+	# in the seated people's MultiMesh. They used to be added after it was
+	# built and so shared its first seat with another cart's driver: the
+	# two fought over one drawing (a course cart's driver vanished while
+	# the player's empty cart waited, and on a hole with nobody else seated
+	# the player's driver was never drawn at all).
+	if outfits.is_empty():
+		outfits = [Color(-1, 0, 0, 0)]
+	for k in mini(outfits.size(), CART_SEATS.size()):
+		var pr := _new_person(Vector2.ZERO, Vector2(0, 1), true)
+		pr.vehicle = v
+		pr.seat = CART_SEATS[k]
+		var o: Color = outfits[k]
+		if o.r >= 0.0:
+			pr.variant = 0
+			pr.size = 1.0
+			pr.outfit = Color(o.r, o.g, pr.outfit.b, 0.0)
+		v.riders.append(pr)
+	_seat_riders(v.riders)
 	_vehicles.append(v)
 	return v
+
+
+## Round 111: room in the seated MultiMesh for people added after it was
+## built (the player's cart). Resizing clears it, so every seated person is
+## written again on the next update.
+func _seat_riders(riders: Array) -> void:
+	if _mm_seat == null:
+		return
+	var n := _mm_seat.instance_count
+	for pr: Person in riders:
+		pr.index = n
+		n += 1
+	_mm_seat.instance_count = n
+	Perf.white_instances(_mm_seat)
+	for pr: Person in _people:
+		if pr.seated:
+			pr.drawn = false
+	var has_mmi := false
+	for c in get_children():
+		if c is MultiMeshInstance3D and (c as MultiMeshInstance3D).multimesh == _mm_seat:
+			has_mmi = true
+			break
+	if not has_mmi:
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = _mm_seat
+		mmi.material_override = _mat_seat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
 
 
 ## Round 77: would a camera at p be inside the clubhouse or (with `carts`)

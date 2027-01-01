@@ -8,6 +8,11 @@ extends Camera3D
 ##   ORBIT   - slow circle used behind the start menu
 ##   REPLAY  - round 26: fixed broadcast-style cameras for a shot replay
 ##   DRIVE   - round 66: behind the golf cart in Free roam
+## Round 115: the flight is directed like a broadcast (see plan_shot): a
+## chase that holds a high ball against the sky, then a cut to a camera by
+## where the ball will come down so you see it land, bounce and check up; a
+## low camera at the green for a chip that runs up near the hole; a low
+## camera behind a putt that stops short of the cup and watches it drop.
 
 enum Mode { AIM, LANDING, FLIGHT, FLYOVER, ORBIT, HOLED, REPLAY, LIE, DRIVE }
 
@@ -41,6 +46,7 @@ const LENS_FAR := 175.0      # this far or more: the wide lens
 const FOV_FLIGHT_MIN := 34.0
 var pin2 := Vector2.INF       # the hole's pin (set by the game)
 var solid := Callable()       # (p, carts) -> true inside the clubhouse or (carts) a parked cart (Free roam)
+var crowd_ok := Callable()    # round 115: (p) -> true where a camera may stand clear of the gallery (championships)
 var _lens := BASE_FOV         # the lens now (before the impact punch)
 var _lens_vel := 0.0
 var _lens_target := BASE_FOV
@@ -64,6 +70,28 @@ var chase_dir := Vector3.FORWARD
 var flight_t := 0.0
 var shot_start := Vector3.ZERO
 
+# Round 115: the shot director (set by plan_shot when the ball is struck).
+enum View { CHASE, LANDING, GREENSIDE }
+var ball_t := 0.0             # seconds since the strike in game time (set by the game each frame)
+var drama := 0.0              # 0..1 how far into the putt slow motion the game is
+var cut_count := 0            # one more at every deliberate cut (snap), for the tests
+var _fl_view := View.CHASE
+var _plan_kind := 0           # 0 none, 1 landing camera, 2 green-side camera
+var _plan_cam := Vector3.INF  # where the landing / green-side camera stands
+var _plan_carry := Vector3.ZERO
+var _plan_t := 0.0            # seconds from the strike to the first landing
+var _plan_lead := 1.0         # cut this long before the landing
+var _plan_half := 9.0         # metres from the middle to the top of the picture at the ball
+var _plan_pin := Vector3.INF
+var _cut_now := false
+var _putt_hold := Vector3.INF # a putt's camera stops here short of the cup
+var _last_mode := -1
+var _holed_t := 0.0
+var _holed_at := Vector3.INF  # the cup view chosen as the ball dropped (INF: the usual)
+var _holed_look := Vector3.ZERO
+var _holed_cut := false       # that view is cut to, after a beat
+var _in_snap := false
+
 # Round 90: the reaction shot after a long holed ball (game.gd cuts to it
 # with snap()): framed from in front of the golfer and toward the hole, so
 # his celebration is seen. INF = none.
@@ -85,6 +113,10 @@ var _fly_snap := false
 # in reverse); the camera sits behind and above, a little further back at
 # speed, and swings round slowly so steering doesn't whip the view.
 var cart_xf := Transform3D()
+var ride_view := false      # round 111: the ride-to-the-ball view (see Mode.DRIVE)
+var crowd_at := Callable()   # round 117: (p) -> true where the gallery stands (championships)
+var _ride_lift := 0.0
+var _ride_fresh := false
 var cart_speed := 0.0
 var _drive_dir := Vector3.ZERO
 
@@ -108,8 +140,11 @@ func _ready() -> void:
 
 
 func snap() -> void:
+	cut_count += 1
 	_glide_t = -1.0
+	_in_snap = true
 	_update_targets(0.0)
+	_in_snap = false
 	global_position = target_pos
 	look = target_look
 	_pos_vel = Vector3.ZERO
@@ -270,6 +305,147 @@ func start_flight(p_ball: Vector3, dir: Vector2) -> void:
 	water_y = -1e6
 	shot_start = p_ball
 	chase_dir = Vector3(dir.x, 0.0, dir.y)
+	ball_t = 0.0
+	drama = 0.0
+	_fl_view = View.CHASE
+	_plan_kind = 0
+	_plan_pin = Vector3.INF
+	_putt_hold = Vector3.INF
+	_holed_at = Vector3.INF
+
+
+## Round 115: plans the live cameras for a shot just struck from `from`
+## along `dir` with ShotMaker params `sp` (the same ball the game launched):
+## flies it once without trees to see where it should land and stop. Call
+## after start_flight.
+func plan_from_launch(p_world: HoleWorld, from: Vector3, dir: Vector2, sp: Dictionary, p_wind: Vector3, pin3: Vector3) -> void:
+	_plan_pin = pin3
+	if putting or float(sp.get("launch", 0.0)) < 1.0:
+		return
+	var r := BallPhysics.predict(p_world, from, dir, sp["speed"], sp["launch"], sp["spin"], sp["side"], p_wind, 8.0)
+	var pts: PackedVector3Array = r["points"]
+	plan_shot(r["carry"], r["rest"], float(pts.size()) / 30.0, pin3)
+
+
+## Round 115: where the ball should first land (`carry`, `t_carry` seconds
+## after the strike) and come to rest. A full shot of 30 m or more gets a
+## camera off to the side beyond where it stops, looking back up the line
+## (on the same side as the camera behind the golfer, so the picture never
+## crosses the line); a chip that should finish near the hole gets a low
+## one just past the cup. Both are only used if they stand clear of trees,
+## the clubhouse and water.
+func plan_shot(carry: Vector3, rest: Vector3, t_carry: float, pin3: Vector3) -> void:
+	_plan_kind = 0
+	_plan_pin = pin3
+	if putting or terrain == null:
+		return
+	var se := Vector3(carry.x - shot_start.x, 0.0, carry.z - shot_start.z)
+	var span := se.length()
+	if span < 6.0:
+		return
+	var de := se / span
+	var r3 := Vector3(-de.z, 0.0, de.x)
+	var run := (rest - carry).dot(de)
+	var near_pin := pin3 != Vector3.INF and Vector2(rest.x - pin3.x, rest.z - pin3.z).length() < 9.0
+	var kind := 0
+	var cam_p := Vector3.ZERO
+	var focus := Vector3.ZERO
+	if span >= 30.0:
+		kind = 1
+		var back := clampf(span * 0.05, 3.0, 10.0) + maxf(run, 0.0) * 0.5
+		var side := clampf(span * 0.16, 10.0, 34.0)
+		focus = carry.lerp(rest, 0.5) if run > 0.0 else carry
+		cam_p = carry + de * back + r3 * side
+		cam_p.y = terrain.height(cam_p.x, cam_p.z) + clampf(span * 0.015, 1.8, 4.5)
+		cam_p.y = maxf(cam_p.y, focus.y + 1.2)
+		_plan_lead = clampf(0.9 + span / 220.0, 1.1, 1.9)
+		_plan_half = clampf(span * 0.05, 5.0, 11.0)
+	elif near_pin and span >= 8.0:
+		kind = 2
+		var past := clampf((rest - pin3).dot(de) + 1.2, 0.0, 3.0)
+		focus = pin3
+		cam_p = pin3 + de * past + r3 * 2.8
+		cam_p.y = terrain.height(cam_p.x, cam_p.z) + 0.8
+		_plan_lead = 0.35
+		_plan_half = 2.6
+	else:
+		return
+	# Clear of trees, the clubhouse and water; failing that the other side,
+	# failing that no cut at all (the chase carries on).
+	var anchor := focus + Vector3.UP * 1.0
+	var ok := false
+	for flip in [1.0, -1.0]:
+		var q := cam_p
+		if flip < 0.0:
+			q = cam_p - r3 * 2.0 * (cam_p - carry).dot(r3)
+			q.y = terrain.height(q.x, q.z) + (cam_p.y - terrain.height(cam_p.x, cam_p.z))
+		if _spot_ok(anchor, q):
+			cam_p = q
+			ok = true
+			break
+	if not ok:
+		return
+	_plan_kind = kind
+	_plan_cam = cam_p
+	_plan_carry = carry
+	_plan_t = t_carry
+
+
+## Round 115: a camera spot the live director may use: out of the leaves
+## with a clear view to `anchor` (no trees or rise of the ground between),
+## not in the clubhouse or the gallery, not over water.
+func _spot_ok(anchor: Vector3, q: Vector3) -> bool:
+	if world != null and is_instance_valid(world):
+		if not world.tree_hit(q).is_empty() or _clear_of_trees(anchor, q, 1.0) != q:
+			return false
+		if world.layout != null:
+			var lay: HoleLayout = world.layout
+			var g := terrain.height(q.x, q.z)
+			if lay.water_level_at(Vector2(q.x, q.z), g) > -1e8:
+				return false
+	if terrain != null:
+		# Nor with a rise of the ground between it and what it watches.
+		for i in range(1, 10):
+			var m := q.lerp(anchor, i / 10.0)
+			if terrain.height(m.x, m.z) > m.y - 0.15:
+				return false
+	if solid.is_valid() and solid.call(q):
+		return false
+	if crowd_ok.is_valid() and not crowd_ok.call(q):
+		return false
+	return true
+
+
+## Round 115: puts the camera (a cut) where the chase would have come to
+## rest behind a ball at `p_ball` that travelled along `dir`, clear of trees,
+## so the glide into the stance starts from there.
+func place_behind(p_ball: Vector3, dir: Vector3) -> void:
+	var d := Vector3(dir.x, 0.0, dir.z)
+	d = d.normalized() if d.length() > 0.01 else Vector3(aim_dir.x, 0.0, aim_dir.y)
+	var a := p_ball + Vector3.UP * 1.2
+	var p := _clear_of_trees(a, p_ball - d * 7.5 + Vector3.UP * 2.6, 2.0)
+	if world != null and is_instance_valid(world) and not world.tree_hit(p).is_empty():
+		p = world.tree_push_out(p, 0.3, 1.2)
+	if terrain != null:
+		p.y = maxf(p.y, terrain.height(p.x, p.z) + 1.2)
+	cut_count += 1
+	_glide_t = -1.0
+	global_position = p
+	look = p_ball + d * 10.0 + Vector3.UP * 1.0
+	_pos_vel = Vector3.ZERO
+	_look_vel = Vector3.ZERO
+	_fl_view = View.CHASE
+	_lens = BASE_FOV
+	_lens_vel = 0.0
+	if not frozen:
+		fov = _lens
+	_look()
+
+
+## Round 115: the flight is being watched from the landing or green-side
+## camera (it looks back up the line, so the move to the next shot is a cut).
+func in_shot_view() -> bool:
+	return mode == Mode.FLIGHT and _fl_view != View.CHASE
 
 
 ## Round 26: a replay is shown from fixed cameras, the way a broadcast
@@ -484,13 +660,66 @@ func set_frozen(on: bool) -> void:
 	frozen = on
 
 
+## Round 116: a film camera's depth of field on High (1) and Ultra (2) on a
+## gaming card (set by the game; 0 elsewhere: never used). Only in the shot
+## replays, where the long lens keeps the ball sharp while the ground in
+## front and the land far behind soften, and in the hole flyover, where the
+## far hills and sky behind the hole soften a touch. It eases in and out
+## (no pop when the view cuts back to the player).
+var cine_dof := 0
+var _dof: CameraAttributesPractical
+var _dof_k := 0.0
+
+
+func _update_dof(dt: float) -> void:
+	var want := 1.0 if mode == Mode.REPLAY or mode == Mode.FLYOVER else 0.0
+	_dof_k = move_toward(_dof_k, want, dt * 1.6)
+	if _dof_k <= 0.0:
+		if attributes != null:
+			attributes = null
+		return
+	if _dof == null:
+		_dof = CameraAttributesPractical.new()
+		_dof.dof_blur_far_enabled = true
+	var amount := (0.05 if cine_dof >= 2 else 0.04) * smoothstep(0.0, 1.0, _dof_k)
+	if mode == Mode.REPLAY:
+		var d := maxf(global_position.distance_to(ball), 1.0)
+		_dof.dof_blur_far_distance = d + maxf(8.0, d * 0.6)
+		_dof.dof_blur_far_transition = maxf(25.0, d * 1.5)
+		# The ground between the lens and a ball well away from it.
+		_dof.dof_blur_near_enabled = d > 8.0
+		_dof.dof_blur_near_distance = d * 0.4
+		_dof.dof_blur_near_transition = d * 0.3
+	elif mode == Mode.FLYOVER:
+		var f := global_position.distance_to(look)
+		_dof.dof_blur_far_distance = f + 160.0
+		_dof.dof_blur_far_transition = 450.0
+		_dof.dof_blur_near_enabled = false
+		amount *= 0.7
+	_dof.dof_blur_amount = amount
+	if attributes != _dof:
+		attributes = _dof
+
+
 func _process(dt: float) -> void:
 	if frozen:
 		return
 	_update_targets(dt)
+	if _cut_now:
+		# Round 115: the cut to the landing or green-side camera, or to the cup.
+		_cut_now = false
+		_fly_snap = false
+		cut_count += 1
+		global_position = target_pos
+		look = target_look
+		_pos_vel = Vector3.ZERO
+		_look_vel = Vector3.ZERO
+		_lens = _lens_target
+		_lens_vel = 0.0
 	if _fly_snap:
 		# Round 105: the cut in a championship flyover is a cut.
 		_fly_snap = false
+		cut_count += 1
 		global_position = target_pos
 		look = target_look
 		_pos_vel = Vector3.ZERO
@@ -501,6 +730,8 @@ func _process(dt: float) -> void:
 	# one going into water).
 	if terrain != null and mode != Mode.ORBIT:
 		var gmin := terrain.height(target_pos.x, target_pos.z) + (0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.6)
+		if _low_ok():
+			gmin = terrain.height(target_pos.x, target_pos.z) + 0.45     # round 115: the low putt and chip cameras
 		if mode == Mode.LIE:
 			gmin = terrain.height(target_pos.x, target_pos.z) + 0.12     # round 55: down at the ball
 		target_pos.y = maxf(target_pos.y, gmin)
@@ -603,6 +834,8 @@ func _process(dt: float) -> void:
 		_kick = 0.0
 		fov = base
 	_look()
+	if cine_dof > 0:
+		_update_dof(dt)
 
 
 ## The same spring for one number. Returns (new value, new velocity).
@@ -626,6 +859,8 @@ func _keep_out() -> Vector3:
 		var min_h := 0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.2
 		if mode == Mode.LIE:
 			min_h = 0.12
+		elif _low_ok():
+			min_h = 0.42
 		var p := world.tree_push_out(global_position, 0.3, min_h)
 		if p != global_position:
 			# Out at a brisk but bounded speed: a small step out of the edge
@@ -677,9 +912,16 @@ func _keep_above_ground() -> void:
 	var min_h := 0.6 if mode == Mode.AIM or mode == Mode.REPLAY else 1.2
 	if mode == Mode.LIE:
 		min_h = 0.12
+	elif _low_ok():
+		min_h = 0.42
 	if global_position.y < g + min_h:
 		global_position.y = g + min_h
 		_pos_vel.y = maxf(_pos_vel.y, 0.0)
+
+
+## Round 115: the putt's camera, the green-side one and the cup view may sit low.
+func _low_ok() -> bool:
+	return (mode == Mode.FLIGHT and (putting or _fl_view == View.GREENSIDE)) or (mode == Mode.HOLED and react_at == Vector3.INF)
 
 
 ## Round 77: the lens for the aim view of a ball at p_ball.
@@ -758,6 +1000,11 @@ func _aim_spot(p_ball: Vector3, p_dir: Vector2, p_putting: bool) -> Array:
 
 
 func _update_targets(dt: float) -> void:
+	_update_targets_mode(dt)
+	_last_mode = mode
+
+
+func _update_targets_mode(dt: float) -> void:
 	var d3 := Vector3(aim_dir.x, 0.0, aim_dir.y)
 	_anchor = Vector3.INF
 	_lens_target = BASE_FOV
@@ -785,6 +1032,12 @@ func _update_targets(dt: float) -> void:
 			var hv := Vector3(ball_vel.x, 0.0, ball_vel.z)
 			if hv.length() > 1.0:
 				chase_dir = chase_dir.lerp(hv.normalized(), 1.0 - exp(-dt * 1.5)).normalized()
+			if _fl_view == View.CHASE and _plan_kind != 0 and _want_cut():
+				_fl_view = View.LANDING if _plan_kind == 1 else View.GREENSIDE
+				_cut_now = true
+			if _fl_view != View.CHASE:
+				_shot_view_targets(dt)
+				return
 			var speed := ball_vel.length()
 			var back := 7.0 + clampf(speed * 0.12, 0.0, 6.0)
 			var up := 2.2 + clampf(speed * 0.03, 0.0, 2.0)
@@ -793,11 +1046,28 @@ func _update_targets(dt: float) -> void:
 				up = 1.0
 			target_pos = ball - chase_dir * back + Vector3.UP * up
 			target_look = ball + chase_dir * (2.0 if putting else 6.0)
+			if not putting and terrain != null:
+				# Round 115: a high ball is held against the sky: the chase
+				# stays lower than the ball and looks up at it, so it climbs
+				# across the sky with the horizon low in the picture.
+				var hb := ball.y - terrain.height(ball.x, ball.z)
+				var k := smoothstep(3.0, 14.0, hb) * smoothstep(0.0, 0.6, flight_t)
+				if k > 0.0:
+					var gc := terrain.height(target_pos.x, target_pos.z)
+					var low := maxf(gc + up + hb * 0.45, ball.y - hb * 0.6 + up)
+					# Never more than about 10 degrees below the ball, so the
+					# horizon stays in the bottom of the picture.
+					var dh := Vector2(ball.x - target_pos.x, ball.z - target_pos.z).length()
+					low = maxf(low, ball.y - dh * 0.18)
+					target_pos.y = lerpf(target_pos.y, minf(target_pos.y, low), k)
+			if putting:
+				_putt_targets()
 			_anchor = ball + Vector3.UP * 0.5
 			target_pos = _clear_of_trees(_anchor, target_pos, 2.0)
 			if putting:
 				# Round 77: a putt keeps the long lens while it rolls.
-				_lens_target = FOV_PUTT
+				# Round 115: and draws in a touch as it slows toward the cup.
+				_lens_target = FOV_PUTT - 7.0 * clampf(drama, 0.0, 1.0)
 			else:
 				# Round 77: zoom in as the ball gets away from the camera,
 				# the way a broadcast camera holds a drive in the frame.
@@ -809,17 +1079,25 @@ func _update_targets(dt: float) -> void:
 			# into the chase in one smooth build-up.
 			follow_speed = lerpf(0.8, 3.2, smoothstep(0.1, 1.2, flight_t)) if not putting else 4.0
 		Mode.HOLED:
+			if _last_mode != Mode.HOLED:
+				_holed_begin()
+			_holed_t += dt
 			follow_speed = 1.5
 			target_pos = ball - chase_dir * 2.2 + Vector3.UP * 0.9
 			target_look = ball
-			# Round 12: after a short putt the golfer is still standing by
-			# the hole, and the camera behind the ball ended up in their
-			# back (a screen full of shirt). Look back from beyond the cup
-			# instead, with the golfer in the picture.
-			var near := Vector2(shot_start.x - ball.x, shot_start.z - ball.z).length()
-			if near < 6.0:
-				target_pos = ball + chase_dir * 2.8 + Vector3.UP * 1.2
-				target_look = ball + Vector3.UP * 0.35
+			if _holed_at != Vector3.INF:
+				# Round 115: the cup view chosen as it dropped: a push in along
+				# the way the camera already looked, or a cut after a beat.
+				follow_speed = 2.6
+				if not _holed_cut or _holed_t >= HOLED_CUT_AFTER or _in_snap:
+					if _holed_cut:
+						_holed_cut = false
+						_cut_now = not _in_snap
+					target_pos = _holed_at
+					target_look = _holed_look
+				else:
+					target_pos = global_position
+					target_look = look
 			if react_at != Vector3.INF:
 				follow_speed = 3.0
 				var rs := Vector3(-react_dir.z, 0.0, react_dir.x)
@@ -844,6 +1122,32 @@ func _update_targets(dt: float) -> void:
 			var back := 5.4 + clampf(absf(cart_speed) * 0.25, 0.0, 1.6)
 			target_pos = o - _drive_dir * back + Vector3.UP * 2.35
 			target_look = o + _drive_dir * 7.0 + Vector3.UP * 0.9
+			if ride_view:
+				# Round 111: a ride to the ball is watched from off the
+				# driver's rear quarter, lower, so you see yourself (and
+				# your caddie) in the seats rather than the bags on the back.
+				var side := Vector3(_drive_dir.z, 0.0, -_drive_dir.x)   # the driver's side (the cart's +X)
+				target_pos = o - _drive_dir * (back - 1.2) + side * 2.9 + Vector3.UP * 1.75
+				target_look = o + _drive_dir * 4.5 + side * 0.2 + Vector3.UP * 1.05
+				# Round 117: where the path runs along the gallery that spot
+				# is among the spectators (the camera went through their
+				# heads): rise over them to just off the back of the cart,
+				# and come down again once past.
+				if crowd_at.is_valid():
+					# (Looking a little ahead, so it is up before it gets there;
+					# straight up when the ride opens among them.)
+					var busy: bool = crowd_at.call(target_pos) or crowd_at.call(global_position) \
+						or crowd_at.call(target_pos + _drive_dir * 3.5)
+					_ride_lift = move_toward(_ride_lift, 1.0 if busy else 0.0, dt * (3.0 if busy else 0.8))
+					if busy and _ride_fresh:
+						_ride_lift = 1.0
+				else:
+					_ride_lift = 0.0
+				_ride_fresh = false
+				if _ride_lift > 0.0:
+					var k := smoothstep(0.0, 1.0, _ride_lift)
+					target_pos = target_pos.lerp(o - _drive_dir * (back - 0.4) + side * 1.0 + Vector3.UP * 3.5, k)
+					target_look = target_look.lerp(o + _drive_dir * 5.0 + Vector3.UP * 0.8, k)
 			_anchor = o + Vector3.UP * 1.4
 			target_pos = _clear_of_trees(_anchor, target_pos, 1.8)
 			# Round 77: nor behind the clubhouse wall.
@@ -901,6 +1205,112 @@ func _update_targets(dt: float) -> void:
 			target_pos = _clear_of_trees(_anchor, lifted, 3.0)
 			follow_speed = 2.0
 
+
+
+## Round 115: time to cut from the chase to the planned landing or
+## green-side camera? Shortly before the ball comes down where it was meant
+## to (not if a tree knocked it off course), and only if the camera can see
+## it from there.
+func _want_cut() -> bool:
+	var t_left := _plan_t - ball_t
+	if t_left > _plan_lead:
+		return false
+	var late := -0.5 if _plan_kind == 1 else -2.5
+	var hv := Vector2(ball_vel.x, ball_vel.z).length()
+	if t_left < late or (_plan_kind == 2 and Vector2(ball.x - _plan_pin.x, ball.z - _plan_pin.z).length() < 1.5) or hv < 0.4:
+		_plan_kind = 0          # too late now: it stays on the chase
+		return false
+	if _plan_kind == 1 and t_left > 0.0 and ball_vel.y > 0.0:
+		return false
+	var off := Vector2(ball.x - _plan_carry.x, ball.z - _plan_carry.z).length()
+	if off > hv * absf(t_left) * 1.5 + 8.0:
+		_plan_kind = 0          # off its line (a tree): no cut
+		return false
+	# Never a cut that turns the view right round: wait until the ball has
+	# come far enough in that the new view is at most CUT_MAX_DEG from this one.
+	var f := -global_transform.basis.z
+	var to_b := ball - _plan_cam
+	if Vector2(f.x, f.z).length() > 0.1 and Vector2(to_b.x, to_b.z).length() > 0.1:
+		if absf(Vector2(f.x, f.z).angle_to(Vector2(to_b.x, to_b.z))) > deg_to_rad(CUT_MAX_DEG):
+			return false
+	if world != null and is_instance_valid(world) and _clear_of_trees(ball, _plan_cam, 1.0) != _plan_cam:
+		_plan_kind = 0          # leaves between the camera and the ball
+		return false
+	return true
+
+
+const CUT_MAX_DEG := 150.0
+
+
+## Round 115: the landing or green-side camera: it stands still and turns
+## to keep the ball in the middle, zooming in while it is far off and
+## easing out as it comes in, the way a camera crew follows it.
+func _shot_view_targets(_dt: float) -> void:
+	target_pos = _plan_cam
+	target_look = ball + Vector3.UP * (0.05 if _fl_view == View.GREENSIDE else 0.0)
+	follow_speed = 7.0
+	var d := _plan_cam.distance_to(ball)
+	var half := _plan_half
+	_lens_target = clampf(rad_to_deg(2.0 * atan(half / maxf(d, 1.0))), 16.0, BASE_FOV)
+
+
+## Round 115: the putt's camera: low behind the ball, a little to the side
+## away from the golfer, looking on toward the cup; it stops short of the
+## cup as the ball gets near, so the ball runs away from it into the hole.
+func _putt_targets() -> void:
+	var r3 := Vector3(-chase_dir.z, 0.0, chase_dir.x)
+	target_pos = ball - chase_dir * 2.4 + r3 * 0.45 + Vector3.UP * 0.55
+	target_look = ball + chase_dir * 2.0 + Vector3.UP * 0.05
+	if _plan_pin == Vector3.INF:
+		return
+	var to_cup := Vector3(_plan_pin.x - ball.x, 0.0, _plan_pin.z - ball.z)
+	var dc := to_cup.length()
+	var long := Vector2(shot_start.x - _plan_pin.x, shot_start.z - _plan_pin.z).length() > 4.0
+	if not long:
+		return
+	var w := smoothstep(3.5, 1.0, dc) * 0.6
+	target_look = target_look.lerp(_plan_pin + Vector3.UP * 0.05, w)
+	var coming := Vector3(ball_vel.x, 0.0, ball_vel.z).dot(to_cup) > 0.0
+	if _putt_hold == Vector3.INF and dc < 2.6 and coming:
+		_putt_hold = target_pos
+	elif _putt_hold != Vector3.INF and dc > 4.0 and not coming:
+		_putt_hold = Vector3.INF      # well past: carry on after it
+	if _putt_hold != Vector3.INF:
+		target_pos = _putt_hold
+		target_look = ball.lerp(_plan_pin, 0.35) + Vector3.UP * 0.05
+
+
+## Round 115: the view of the ball in the cup, chosen once as it drops.
+## From the landing or green-side camera it pushes in along the way the
+## camera already looks (or, from far off, cuts in after a beat); after a
+## short putt, where the golfer stands just behind, it cuts to beside the
+## cup on the side away from him, a quarter turn rather than the half-circle
+## swing it used to make round to beyond the cup. Otherwise the usual view
+## from behind the ball.
+const HOLED_CUT_AFTER := 0.4
+
+
+func _holed_begin() -> void:
+	_holed_t = 0.0
+	_holed_at = Vector3.INF
+	_holed_cut = false
+	var off := Vector3(global_position.x - ball.x, 0.0, global_position.z - ball.z)
+	var near := Vector2(shot_start.x - ball.x, shot_start.z - ball.z).length()
+	if _fl_view != View.CHASE and off.length() > 0.5:
+		var dir := off.normalized()
+		_holed_at = ball + dir * 2.6 + Vector3.UP * 0.95
+		_holed_cut = off.length() > 12.0
+	elif near < 6.0:
+		var r3 := Vector3(-chase_dir.z, 0.0, chase_dir.x)
+		_holed_at = ball + r3 * 2.4 + chase_dir * 0.3 + Vector3.UP * 1.05
+		_holed_cut = true
+	else:
+		return
+	_holed_look = ball + Vector3.UP * 0.12
+	if world != null and is_instance_valid(world) and not _spot_ok(ball + Vector3.UP * 0.6, _holed_at):
+		# Leaves, a wall or water there: come in closer on the same line.
+		var q := _clear_of_trees(ball + Vector3.UP * 0.6, _holed_at, 1.2)
+		_holed_at = q if world.tree_hit(q).is_empty() else Vector3.INF
 
 ## The first spot on the way from `from` to `to` that is inside a tree
 ## (trunk or crown), backed off a little; `to` itself if the way is clear.
@@ -977,6 +1387,9 @@ func _sample_i(pts: Array[Vector3], f: float, lo: int = 0) -> Vector3:
 
 ## Round 66: follow the golf cart (Free roam).
 func start_drive(xf: Transform3D, speed: float) -> void:
+	ride_view = false
+	_ride_lift = 0.0
+	_ride_fresh = true
 	cart_xf = xf
 	cart_speed = speed
 	_drive_dir = Vector3.ZERO

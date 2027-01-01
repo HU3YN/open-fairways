@@ -118,6 +118,10 @@ func build() -> void:
 	_build_stakes()
 	_build_cart_path()
 	_build_club_lot()
+	# Round 117: since round 111 the player's cart drives a championship's
+	# path too; the gallery (placed before the path existed) steps off it.
+	if _gallery and is_instance_valid(_gallery) and _gallery.has_method("keep_off_path"):
+		_gallery.call("keep_off_path", [path_line] + extra_paths)
 	_build_practice_green()
 	_purge_stakes_on_paths()
 	_build_rakes()
@@ -326,6 +330,14 @@ func _place(n: Node3D, xf: Transform3D, view_end: float) -> Node3D:
 				gi.visibility_range_end = view_end
 				gi.visibility_range_end_margin = 6.0
 				gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	if quality <= 0:
+		# Round 114 (Balanced, Low): a bench, bin or ball washer of three or
+		# more coloured parts is drawn as one part from 35 to 70 m on (by
+		# size), where its parts are a few pixels each.
+		for c in n.find_children("*", "MeshInstance3D", true, false):
+			var mi := c as MeshInstance3D
+			if mi.mesh:
+				Perf.add_far_proxy(mi, clampf(mi.mesh.get_aabb().size.length() * 30.0, 35.0, 70.0))
 	return n
 
 

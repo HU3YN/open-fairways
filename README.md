@@ -9,6 +9,15 @@ the trees, the sounds and the menus. Nothing is copied from another game.
 
 ![Open Fairways](screenshots/round6/golden_hour_sun_shafts.png)
 
+> **Beta (January 1, 2027).** This is the first beta. It's fully playable, but
+> expect rough edges and please report anything odd. New in this beta: a
+> Driving range and a Short game mode, cart rides to your ball (also in
+> championships), a calmer HUD with at most three prompts (hold H for every
+> control), crowd reactions and celebrations, landing and putt cameras, a
+> birdie card, a Low graphics setting for slow laptops, and a Mac version for
+> Apple-chip Macs. Not yet tested on a real Windows PC, a real Mac or a real
+> controller.
+
 ## Download and play
 
 The ready-to-play builds are in the [`builds/`](builds) folder:
@@ -24,7 +33,7 @@ right of the file view). More pictures are in [`screenshots/`](screenshots).
 
 1. Unzip `OpenFairways-windows.zip` anywhere.
 2. Double-click `OpenFairways.exe`.
-3. Choose Free play or Championship, pick a course or an event, then press Play.
+3. Choose a mode on the top row, pick a course or an event, then press Play.
 
 Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
@@ -87,6 +96,7 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 | Landing view | C (press again: how the ball sits) | Y |
 | Replay | R | B |
 | Gimme | G (free play, inside 2 feet) | Left stick click |
+| Next target | N (driving range) | Left stick click |
 | Mulligan | M (free play) | Pause menu |
 | Unplayable | U | Pause menu |
 | Pick up | K (Stableford) | |
@@ -94,7 +104,7 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 | Scorecard | Tab | Back / View |
 | Speed up the ball | Hold Space while it flies | Hold A |
 | Pause | Esc or P | Start / Menu |
-| Controls | H or F1 | X |
+| Controls card | H or F1 (tap to open or close, or hold to look and let go) | X |
 | Fullscreen | F11 (also in Settings) | |
 
 Free roam, in the cart: W / S (RT / LT) drive, A / D (left stick) steer,
@@ -102,6 +112,15 @@ hold G (RB) to drive to your ball, M (left stick click) the course map,
 B (LB) the horn, N (Y) the next hole, Space (A) to play the shot or skip a
 cart ride. In every menu, A picks and B backs out; the start menu's
 Controls button shows all of these on one card, with tips for a first round.
+
+On screen, a slim bar at the foot of the screen shows only the two or three
+keys the moment needs (aiming: swing, aim and club; putting: putt, aim and
+length; in the cart: drive, steer and drive to your ball), with a small
+"H Controls" tag for the rest. After you use a controller the bar shows its
+buttons instead, and the keys again once you touch the keyboard or mouse.
+Your very first round shows one short tip on how to swing, which fades by
+itself; the caddie's line fades after ten seconds. In photo mode, H steps
+from the short key line to every key and then hides it.
 
 ### The swing
 
@@ -170,6 +189,22 @@ course or hole is copied.
 
 Each hole opens with a hole card (number, par, yardage, a map and a tip). After every tee shot a stat line shows carry, total, ball speed and height, and the end of a round shows your stats.
 
+## Modes
+
+The MODE row at the top of the start menu steps through these; a line under
+it says what each one is.
+
+| Mode | What it is |
+| --- | --- |
+| Free play: play a round | 18 holes, the front 9 or the back 9 on any course, for 1 to 4 players, stroke play or Stableford. Counts for your records; a round can be carried on later. |
+| Championship | The Four Crowns (below). |
+| Driving range | The long game. Each course has its own range: a grass tee line with mats in the bays beside you, a pyramid of balls, side nets, and target greens with coloured flags and distance boards at 50, 100, 150, 200, 250 and 300 yards. Hit as many balls as you like with any club (Q / E); after each ball a small read-out shows carry, total, ball speed, launch angle, peak height, curve and how far off line it finished, with the shot tracer in the air. N (left stick click, or Next target in the pause menu) moves to the next target and picks the club for it. Nothing is scored; your longest carry goes on the Records page. |
+| Short game | Chips, pitches and putts around any green: keys 1 to 4 pick 100 yards, 50 yards, a chip from just off the green or a 20-foot putt, N the next hole. Every ball comes back to the same spot. |
+| Match play | One against one, hole by hole, with a computer rival. |
+| Challenges | Five balls at one target: closest to the pin on a par 3, or the longest drive on a par 5. Your best on each course is kept. |
+| Free roam | Drive a cart round the course and play any hole you like. Nothing is scored. |
+| Records | Your bests on every course, your career, the championships, the range and your achievements. |
+
 ## Championship mode
 
 Pick **Championship** on the start screen (the top row) to play for the
@@ -198,6 +233,15 @@ screen shows which you have won and your best finishes.
   holes and a caddy at your side. Fans drink beer and water, eat hot dogs,
   shuffle about and walk between holes, and marshals raise QUIET signs while
   you set up.
+- **The big moments:** the gallery goes quiet and leans in while a putt
+  tracks at the hole, an "ooooh" building as it closes in; a long putt or
+  chip that drops brings a roar sized to the moment (polite applause for a
+  tap-in par, a big two-wave roar for an eagle), a lip-out an "oh... awww".
+  Your golfer thrusts a fist in the air, points to the gallery or waves; a
+  bogey drops his head. The caddy throws both arms up for an eagle, offers
+  a high five, points out the line before long putts and has a word for you
+  on the next tee. Galleries on other holes roar now and then; in free play
+  other groups' spectators clap far off.
 - **A clean screen:** the panels fade out during the hole flyover, during
   your swing only the club card and power bar stay, and in ball flight the
   screen is clear so you can watch the ball.
@@ -239,6 +283,7 @@ it. Every script has comments. The main pieces:
 | `shaders/` | How the ground, grass, trees, water and sky are drawn. |
 | `tools/make_sounds.py` | Makes every sound effect with maths (Python + numpy). |
 | `tools/make_bird_sounds.py` | Makes the bird calls the same way. |
+| `tools/make_moment_sounds.py` | Makes the gallery's "ooh", roars, lip-out and gasp, the cup rattle and the flushed-strike crack the same way. |
 | `tools/build_golfer.py` | Builds `assets/golfer.glb` (body, skeleton, clothes) from MakeHuman's free base mesh. |
 | `tools/blender_clubs.py` | Blender script that models the smooth club heads in `assets/clubs.glb`. |
 | `tools/autotest.gd` | A computer player that plays every hole to check they work. |
