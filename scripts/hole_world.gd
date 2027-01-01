@@ -640,6 +640,10 @@ func _grass_clump() -> ArrayMesh:
 	return st.commit()
 
 
+## Round 116: Ultra's rough on a gaming card (see _build_grass).
+const ULTRA_GRASS := {"spacing": 0.62, "max_count": 320000, "fade_start": 135.0, "fade_end": 230.0, "view_end": 250.0}
+
+
 func _build_grass() -> void:
 	grass_mat = ShaderMaterial.new()
 	grass_mat.shader = load("res://shaders/grass.gdshader")
@@ -649,11 +653,18 @@ func _build_grass() -> void:
 	grass_mat.set_shader_parameter("tip_col", gt)
 	_cloud_params(grass_mat)
 	# Blades shrink away between these distances (further on better settings).
-	grass_mat.set_shader_parameter("fade_start", [45.0, 70.0, 110.0][clampi(quality, 0, 2)])
-	grass_mat.set_shader_parameter("fade_end", [85.0, 130.0, 190.0][clampi(quality, 0, 2)])
-	var density: float = theme["grass"]
 	var q := clampi(quality, 0, 2)
+	# Round 116: Ultra on a gaming card (the full renderer, not laptop mode)
+	# fills the rough more densely and keeps the blades standing further
+	# out; every other level keeps its grass exactly as before.
+	var lush := WorldEnv.photo_level(quality) >= 2
+	var fade0: float = [45.0, 70.0, 110.0][q] if not lush else ULTRA_GRASS["fade_start"]
+	grass_mat.set_shader_parameter("fade_start", fade0)
+	grass_mat.set_shader_parameter("fade_end", [85.0, 130.0, 190.0][q] if not lush else ULTRA_GRASS["fade_end"])
+	var density: float = theme["grass"]
 	var spacing: float = [1.6, 1.05, 0.8][q] if Perf.laptop else [1.43, 0.93, 0.72][q]
+	if lush:
+		spacing = ULTRA_GRASS["spacing"]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = layout.rng.seed + 77
 	# Grass is split into square chunks so the GPU only draws the chunks in
@@ -663,7 +674,7 @@ func _build_grass() -> void:
 	var chunks := {}
 	var count := 0
 	var b := layout.bbox
-	var max_count: int = [50000, 140000, 220000][q]
+	var max_count: int = [50000, 140000, 220000][q] if not lush else ULTRA_GRASS["max_count"]
 	_accent_mesh = Botany.plant("BentFescue")
 	var arng := RandomNumberGenerator.new()
 	arng.seed = layout.rng.seed + 78
@@ -702,12 +713,12 @@ func _build_grass() -> void:
 	if chunks.is_empty():
 		return
 	var clump := _grass_clump()
-	var view_end: float = [90.0, 150.0, 210.0][q]
+	var view_end: float = [90.0, 150.0, 210.0][q] if not lush else ULTRA_GRASS["view_end"]
 	# Laptop mode: past the distance where blades start to shrink away, a
 	# chunk is drawn with every third clump only. Those blades are already
 	# small and fading there, so it barely shows, and it removes most of
 	# the grass triangles the graphics chip has to handle.
-	var lod_at: float = [45.0, 70.0, 110.0][q] + 15.0
+	var lod_at: float = fade0 + 15.0
 	_grass_clump_mesh = clump
 	_grass_view = Vector2(lod_at, view_end)
 	if Perf.laptop:

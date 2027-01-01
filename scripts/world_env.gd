@@ -366,6 +366,8 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 			env.ambient_light_sky_contribution = 0.62
 		if photo > 0:
 			_photo_weather(t)
+	if photo >= 2:
+		_ultra_extras()
 
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
@@ -641,6 +643,24 @@ func _photo_weather(t: Dictionary) -> void:
 		env.volumetric_fog_albedo = fc.lerp(Color(1, 1, 1), 0.15)
 	else:
 		env.fog_density *= 1.08 if not rain else 1.15
+
+
+## Round 116: Ultra on a gaming card only (High and the rest keep theirs).
+## Morning and golden hour in fair weather: the sunbeams in the haze a
+## little stronger, more forward-scattered (they show most looking toward
+## the low sun, through the trees) and reaching further, with the plain
+## distance fog thinned by about as much so the far hills keep the same
+## depth. game.gd gives the haze a finer grid on Ultra, so the beams keep
+## clean edges.
+func _ultra_extras() -> void:
+	if light > 0 and weather < 2 and env.volumetric_fog_enabled:
+		env.volumetric_fog_density *= ULTRA_SHAFTS["density"]
+		env.volumetric_fog_anisotropy = ULTRA_SHAFTS["anisotropy"]
+		env.volumetric_fog_length = ULTRA_SHAFTS["length"]
+		env.fog_density *= ULTRA_SHAFTS["fog"]
+
+
+const ULTRA_SHAFTS := {"density": 1.5, "anisotropy": 0.8, "length": 200.0, "fog": 0.9}
 
 
 static func _vec(c: Color) -> Vector3:
