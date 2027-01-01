@@ -657,6 +657,47 @@ func set_frozen(on: bool) -> void:
 	frozen = on
 
 
+## Round 116: a film camera's depth of field on High (1) and Ultra (2) on a
+## gaming card (set by the game; 0 elsewhere: never used). Only in the shot
+## replays, where the long lens keeps the ball sharp while the ground in
+## front and the land far behind soften, and in the hole flyover, where the
+## far hills and sky behind the hole soften a touch. It eases in and out
+## (no pop when the view cuts back to the player).
+var cine_dof := 0
+var _dof: CameraAttributesPractical
+var _dof_k := 0.0
+
+
+func _update_dof(dt: float) -> void:
+	var want := 1.0 if mode == Mode.REPLAY or mode == Mode.FLYOVER else 0.0
+	_dof_k = move_toward(_dof_k, want, dt * 1.6)
+	if _dof_k <= 0.0:
+		if attributes != null:
+			attributes = null
+		return
+	if _dof == null:
+		_dof = CameraAttributesPractical.new()
+		_dof.dof_blur_far_enabled = true
+	var amount := (0.05 if cine_dof >= 2 else 0.04) * smoothstep(0.0, 1.0, _dof_k)
+	if mode == Mode.REPLAY:
+		var d := maxf(global_position.distance_to(ball), 1.0)
+		_dof.dof_blur_far_distance = d + maxf(8.0, d * 0.6)
+		_dof.dof_blur_far_transition = maxf(25.0, d * 1.5)
+		# The ground between the lens and a ball well away from it.
+		_dof.dof_blur_near_enabled = d > 8.0
+		_dof.dof_blur_near_distance = d * 0.4
+		_dof.dof_blur_near_transition = d * 0.3
+	elif mode == Mode.FLYOVER:
+		var f := global_position.distance_to(look)
+		_dof.dof_blur_far_distance = f + 160.0
+		_dof.dof_blur_far_transition = 450.0
+		_dof.dof_blur_near_enabled = false
+		amount *= 0.7
+	_dof.dof_blur_amount = amount
+	if attributes != _dof:
+		attributes = _dof
+
+
 func _process(dt: float) -> void:
 	if frozen:
 		return
@@ -790,6 +831,8 @@ func _process(dt: float) -> void:
 		_kick = 0.0
 		fov = base
 	_look()
+	if cine_dof > 0:
+		_update_dof(dt)
 
 
 ## The same spring for one number. Returns (new value, new velocity).

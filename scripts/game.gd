@@ -282,6 +282,7 @@ func _ready() -> void:
 		RenderingServer.directional_shadow_atlas_set_size(2048, true)
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 		Perf.shadow_atlas = 2048
+	_fancy_view(env.photo)
 	Perf.start_resolution(get_viewport())
 	print(Perf.settings_line(get_viewport(), env.env))
 	sfx.set_daypart(light)   # round 96: dawn chorus, midday insects, evening crickets
@@ -593,6 +594,33 @@ func load_hole() -> void:
 			_spawn_cart()
 			_park_cart_by_ball()
 		_start_flyover()
+
+
+## Round 116: the extra picture quality of High (1) and Ultra (2) on a
+## gaming card (the full renderer, not laptop mode; 0 everywhere else,
+## which only puts back the engine's own settings, so Low and Balanced draw
+## exactly as before even after a game on Ultra).
+## * Edge smoothing: SMAA in place of FXAA (Ultra) or nothing (High). It
+##   finds edges in the finished picture, so it also smooths the cut-out
+##   edges of grass blades, leaves and fescue that 4x MSAA misses, and it
+##   keeps texture detail sharp where FXAA softened the whole picture.
+## * Ultra: the detailed versions of models stay on further away (trees,
+##   people, carts), full-resolution ambient occlusion at the high setting
+##   (crisper contact shade under feet, trees and bunker lips), finer
+##   bounce light, and a finer grid for the volumetric haze so the light
+##   shafts in the morning and at golden hour have clean edges.
+## * Depth of field on replays and the hole flyover (camera_rig.gd).
+func _fancy_view(level: int) -> void:
+	var vp := get_viewport()
+	cam.cine_dof = level
+	var ultra := level >= 2
+	if level > 0:
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA
+	vp.mesh_lod_threshold = 0.5 if ultra else float(ProjectSettings.get_setting("rendering/mesh_lod/lod_change/threshold_pixels", 1.0))
+	# Otherwise the engine's own (medium, half resolution) settings.
+	RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_HIGH if ultra else RenderingServer.ENV_SSAO_QUALITY_MEDIUM, not ultra, 0.5, 2, 50.0, 300.0)
+	RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_HIGH if ultra else RenderingServer.ENV_SSIL_QUALITY_MEDIUM, true, 0.5, 4, 50.0, 300.0)
+	RenderingServer.environment_set_volumetric_fog_volume_size(128 if ultra else 64, 96 if ultra else 64)
 
 
 ## Round 75: soft contact shade where people, carts, props and trunks meet
