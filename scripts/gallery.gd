@@ -988,6 +988,10 @@ func _prop(name: String) -> Node3D:
 	mi.mesh = _meshes.get(name)
 	if quality == 0:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if name != "Stake" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Round 114 (Balanced, Low): stands, camera towers and boards of
+		# several parts are drawn as one part from a distance (by size).
+		if mi.mesh:
+			Perf.add_far_proxy(mi, clampf(mi.mesh.get_aabb().size.length() * 20.0, 60.0, 160.0))
 	return mi
 
 

@@ -314,6 +314,11 @@ func _mesh_node(mesh_name: String) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _meshes.get(mesh_name)
 	mi.name = mesh_name
+	if quality <= 0 and mi.mesh:
+		# Round 114 (Balanced, Low): carts, the mower, houses and the like
+		# switch to a one-draw copy of themselves from a distance that
+		# grows with their size (a cart at about 65 m, a house at 160 m).
+		Perf.add_far_proxy(mi, clampf(mi.mesh.get_aabb().size.length() * 20.0, 60.0, 160.0))
 	return mi
 
 

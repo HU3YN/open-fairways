@@ -243,6 +243,8 @@ func _ready() -> void:
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if quality >= 2 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Sharper sun shadows on Ultra (bigger shadow map).
 	RenderingServer.directional_shadow_atlas_set_size(8192 if quality >= 2 else 4096, true)
+	Perf.shadow_atlas = 8192 if quality >= 2 else 4096
+	RenderingServer.environment_glow_set_use_bicubic_upscale(true)
 	# Round 29: Ultra filters the sun's shadow edges more finely (softer,
 	# cleaner penumbras); the other levels keep the project's setting.
 	RenderingServer.directional_soft_shadow_filter_set_quality(
@@ -259,6 +261,16 @@ func _ready() -> void:
 		# people pays for those samples, leaves several times over where
 		# they overlap; the edges stay soft at laptop shadow detail.
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+		Perf.shadow_atlas = 4096
+		if RenderingServer.get_current_rendering_method() != "gl_compatibility" and quality <= 0:
+			# Round 114: Balanced (and Low) in laptop mode on the full renderer
+			# (Apple chips on macOS, which stay on Metal). MSAA there multiplies the memory
+			# traffic of every pass at the Mac's sharp screen resolution;
+			# the cheap edge filter (one pass, no extra memory) smooths the
+			# edges instead. The glow's softer scaling is cheaper too.
+			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+			get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			RenderingServer.environment_glow_set_use_bicubic_upscale(false)
 	# Round 108: the Low setting draws the 3D picture at a lower resolution
 	# (scaled up; menus and text stay sharp), with no edge smoothing (the
 	# upscale softens edges anyway) and a smaller sun shadow map. Every
@@ -269,7 +281,9 @@ func _ready() -> void:
 		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		RenderingServer.directional_shadow_atlas_set_size(2048, true)
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+		Perf.shadow_atlas = 2048
 	Perf.start_resolution(get_viewport())
+	print(Perf.settings_line(get_viewport(), env.env))
 	sfx.set_daypart(light)   # round 96: dawn chorus, midday insects, evening crickets
 	sfx.set_rain(1.0 if weather == 3 else 0.0)
 	sfx.set_ambience(theme["ambience"])
