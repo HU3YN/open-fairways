@@ -9,6 +9,15 @@ the trees, the sounds and the menus. Nothing is copied from another game.
 
 ![Open Fairways](screenshots/round6/golden_hour_sun_shafts.png)
 
+> **Beta (January 1, 2027).** This is the first beta. It's fully playable, but
+> expect rough edges and please report anything odd. New in this beta: a
+> Driving range and a Short game mode, cart rides to your ball (also in
+> championships), a calmer HUD with at most three prompts (hold H for every
+> control), crowd reactions and celebrations, landing and putt cameras, a
+> birdie card, a Low graphics setting for slow laptops, and a Mac version for
+> Apple-chip Macs. Not yet tested on a real Windows PC, a real Mac or a real
+> controller.
+
 ## Download and play
 
 The ready-to-play builds are in the [`builds/`](builds) folder:
