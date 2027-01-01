@@ -94,7 +94,7 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 | Scorecard | Tab | Back / View |
 | Speed up the ball | Hold Space while it flies | Hold A |
 | Pause | Esc or P | Start / Menu |
-| Controls | H or F1 | X |
+| Controls card | H or F1 (tap to open or close, or hold to look and let go) | X |
 | Fullscreen | F11 (also in Settings) | |
 
 Free roam, in the cart: W / S (RT / LT) drive, A / D (left stick) steer,
@@ -102,6 +102,15 @@ hold G (RB) to drive to your ball, M (left stick click) the course map,
 B (LB) the horn, N (Y) the next hole, Space (A) to play the shot or skip a
 cart ride. In every menu, A picks and B backs out; the start menu's
 Controls button shows all of these on one card, with tips for a first round.
+
+On screen, a slim bar at the foot of the screen shows only the two or three
+keys the moment needs (aiming: swing, aim and club; putting: putt, aim and
+length; in the cart: drive, steer and drive to your ball), with a small
+"H Controls" tag for the rest. After you use a controller the bar shows its
+buttons instead, and the keys again once you touch the keyboard or mouse.
+Your very first round shows one short tip on how to swing, which fades by
+itself; the caddie's line fades after ten seconds. In photo mode, H steps
+from the short key line to every key and then hides it.
 
 ### The swing
 

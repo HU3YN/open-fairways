@@ -107,6 +107,54 @@ func _run(main: Node) -> void:
 		_check(game.state == Game.S.AIM, "click with help open doesn't swing")
 		if game.help_open:
 			game._toggle_help(false)
+		# 3b. Round 110: the prompt bar shows at most three prompts and the
+		# tiny Controls tag; a pad swaps in its buttons and a key swaps the
+		# keys back; tapping H opens and closes the controls card, holding
+		# it closes the card when it is let go.
+		await _wait(0.4)
+		var hud: Hud = game.hud
+		var shown := 0
+		for c in hud._chips:
+			if c.visible:
+				shown += 1
+		var k0: String = (hud._chips[0].get_child(0) as Label).text
+		_check(shown >= 1 and shown <= Hud.MAX_PROMPTS and hud.controls_tag.visible and hud.controls_tag.text.begins_with("H") and k0 == "SPACE",
+			"aiming shows %d prompts (first %s) and the controls tag" % [shown, k0])
+		var pe := InputEventJoypadButton.new()
+		pe.button_index = JOY_BUTTON_LEFT_STICK
+		pe.pressed = false
+		Input.parse_input_event(pe)
+		Input.flush_buffered_events()
+		await process_frame
+		var k1: String = (hud._chips[0].get_child(0) as Label).text
+		var tag1: String = hud.controls_tag.text
+		await _key(KEY_SHIFT)
+		var k2: String = (hud._chips[0].get_child(0) as Label).text
+		_check(k1 == "A" and tag1.begins_with("X") and k2 == "SPACE", "pad button A after a pad, SPACE again after a key (%s, %s, %s)" % [k1, tag1, k2])
+		await _key(KEY_H)
+		await _wait(0.3)
+		var tap_open: bool = game.help_open
+		await _key(KEY_H)
+		await _wait(0.3)
+		var tap_closed: bool = not game.help_open
+		var hd := InputEventKey.new()
+		hd.physical_keycode = KEY_H
+		hd.pressed = true
+		Input.parse_input_event(hd)
+		Input.flush_buffered_events()
+		await _wait(0.6)
+		var held_open: bool = game.help_open
+		var hu := InputEventKey.new()
+		hu.physical_keycode = KEY_H
+		hu.pressed = false
+		Input.parse_input_event(hu)
+		Input.flush_buffered_events()
+		await _wait(0.3)
+		_check(tap_open and tap_closed and held_open and not game.help_open,
+			"H: tap opens (%s) and closes (%s) the controls card, hold shows it (%s) until let go (%s)" % [tap_open, tap_closed, held_open, not game.help_open])
+		if game.help_open:
+			game._toggle_help(false)
+		await _wait(0.3)
 		# 4. Round 21: the caddie's card shows in free play, and T hides and
 		# shows it again (twice, so the saved choice ends where it started).
 		var was: bool = game.caddie_tips
