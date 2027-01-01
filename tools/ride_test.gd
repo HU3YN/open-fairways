@@ -109,7 +109,9 @@ func _run(main: Node) -> void:
 				bad_park += 1
 			var d := game._cart_to_ball()
 			print("  parked %.1f m from the ball on %s" % [d, HoleLayout.SURF_NAMES[sf]])
-			if d > 45.0:
+			# Round 117: in a championship the cart stops short of the gallery
+			# ropes, so it may park further out when the ball is in the rough.
+			if d > (65.0 if champ else 45.0):
 				far_park += 1
 		riding_was = game._riding
 		if game.state != was:
