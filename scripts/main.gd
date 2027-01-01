@@ -258,6 +258,8 @@ func start_range(c: int, q: int, l: int = 0) -> void:
 func start_roam(c: int, q: int, l: int = 0) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.ROAM_PAGE})     # round 117: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -278,6 +280,8 @@ func start_roam(c: int, q: int, l: int = 0) -> void:
 func start_challenge(c: int, q: int, l: int, kind: int) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.CHALLENGE_PAGE})     # round 117: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null
@@ -301,6 +305,8 @@ func start_match(c: int, m: int, q: int, l: int, rival: int) -> void:
 	c = clampi(c, 0, CourseCatalog.course_count() - 1)
 	m = clampi(m, 0, StartMenu.MODES.size() - 1)
 	q = clampi(q, StartMenu.Q_MIN, StartMenu.Q_MAX)
+	if not opts.has("autoplay"):
+		_save_values("play", {"menu_mode": StartMenu.MATCH_PAGE})     # round 117: back on this page afterwards
 	if menu:
 		menu.queue_free()
 		menu = null

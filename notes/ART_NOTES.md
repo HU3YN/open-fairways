@@ -417,3 +417,9 @@ The range is built in code from simple shapes for now (`scripts/driving_range.gd
 - **Target green edge**: a 512 tiling texture of close-mown green turf with a soft circular mowing pattern, so the target discs match the course greens' look.
 - **Net**: a 256 tileable net texture with alpha (knotted strands), used as alpha cut-out.
 - **Performance**: all of it is drawn on Balanced on the player's laptop; keep each mesh small and use at most one 512 texture set per item.
+
+## Round 117 (Claude)
+
+The player still called the caddie's belt "blinding" after round 109's tangent fix. Measured on Balanced at golden hour, the clipped pixels round his waist were not the belt (it is black) but the pale things framing it: the white bib (it ends right at the belt line), the khaki trousers, the bag's cream top cuff, its chrome iron heads (metallic 1.0, roughness 0.48) and the crown of the tan head cover. Toned in code only, on the caddie alone (`scripts/caddy.gd`: `BAG_TONE`, and the bib and trouser colours in `_recolour`); the gallery's bags and every file in `assets/` are unchanged. Cart riders still use the white bib palette entry.
+
+If you rework the caddie or his bag: keep the bag's chrome satin (roughness about 0.6 or more, albedo about 0.6 linear) and the cuff an off-white (about 0.35 linear) so they stay under white in low sun; the code overrides by material name (`Chrome`, `Shaft`, `BagTrim`, `Cover2`), so tell Claude if those names change.

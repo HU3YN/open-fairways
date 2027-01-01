@@ -3312,7 +3312,7 @@ func _hole_finished(picked_up: bool) -> void:
 			sub = "%d point%s  ·  %d in total" % [pts, "" if pts == 1 else "s", _points_total()]
 		if (diff <= -1 or strokes == 1) and match_line == "":
 			# Round 115: a birdie or better gets its own card as it drops.
-			hud.stinger.show_card(title, sub, col)
+			hud.show_stinger(title, sub, col)
 		else:
 			hud.toast(title, match_line if match_line != "" else sub, col, 3.6)
 		var cele := holed_celebration(diff, club == Clubs.PUTTER, shot_dist0, strokes)
@@ -3353,10 +3353,13 @@ func _hole_finished(picked_up: bool) -> void:
 			# roar for any holed ball with the score's reaction over it).
 			_say(_booth_holed(diff))
 			_react(holed_moment(diff, club == Clubs.PUTTER, shot_dist0, strokes))
-		if diff < 0:
+		elif diff < 0:
 			sfx.play("clap", -6)
 		else:
 			sfx.play("clap_small", -12)
+		# (Round 117: not under a championship gallery, whose roar and
+		# applause are sized to the moment since round 113; the extra clap
+		# at -6 dB stacked on top of them.)
 	if picked_up and match_line != "":
 		hud.toast("Picked up", match_line, Hud.DIM, 3.6)
 	_update_score_label()
@@ -3986,7 +3989,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_range_next_target()
 			get_viewport().set_input_as_handled()
 			return
-	elif practice and challenge < 0 and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
+	elif practice and challenge < 0 and not driving_range and not paused and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = (event as InputEventKey).physical_keycode
 		if kc >= KEY_1 and kc < KEY_1 + SHORT_SPOTS.size():
 			_practice_go(SHORT_SPOTS[kc - KEY_1])
@@ -4309,6 +4312,7 @@ func _spawn_crowd() -> void:
 			gallery.call("setup", world, quality, sfx, 1.0)
 		# Round 115: the landing cameras stand inside the ropes.
 		cam.crowd_ok = Callable(gallery, "cam_spot_ok") if gallery.has_method("cam_spot_ok") else Callable()
+		cam.crowd_at = Callable(gallery, "crowd_at") if gallery.has_method("crowd_at") else Callable()     # round 117: the ride camera
 	caddy3d = _load_node3d(CADDY_PATH)
 	if caddy3d:
 		caddy3d.name = "Caddy"
@@ -4335,6 +4339,7 @@ func _free_crowd() -> void:
 	caddy3d = null
 	if cam:
 		cam.crowd_ok = Callable()
+		cam.crowd_at = Callable()
 
 
 ## Round 13: people only walk while the ball is in the air or settling, never
@@ -6011,6 +6016,9 @@ func _ride_plan() -> PackedVector2Array:
 				var h := world.terrain.height(q.x, q.y)
 				var sf := layout.surface_at(q, h)
 				if sf in [HoleLayout.Surf.GREEN, HoleLayout.Surf.SAND, HoleLayout.Surf.WATER, HoleLayout.Surf.FRINGE] or not world.tree_hit(Vector3(q.x, h + 0.7, q.y)).is_empty():
+					break
+				# Round 117: nor through a championship's gallery.
+				if cam.crowd_at.is_valid() and cam.crowd_at.call(Vector3(q.x, h, q.y), 1.6):
 					break
 				pts.append(q)
 				d += 3.0
