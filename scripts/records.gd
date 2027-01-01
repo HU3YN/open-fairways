@@ -43,6 +43,21 @@ static func set_challenge_best(kind: int, course_i: int, v: int) -> void:
 	cfg.save(SETTINGS)
 
 
+## Round 112: the longest carry hit on the driving range (yards), any
+## course, any club; 0 before the first.
+static func range_best() -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	return _int(cfg.get_value("records", "range_carry", 0), 0)
+
+
+static func set_range_best(v: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("records", "range_carry", v)
+	cfg.save(SETTINGS)
+
+
 static func challenge_text(kind: int, v: int) -> String:
 	if kind == 0:
 		return "in the hole" if v == 0 else "%d ft %d in" % [v / 12, v % 12]

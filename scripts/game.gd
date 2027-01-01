@@ -287,10 +287,21 @@ func _ready() -> void:
 	else:
 		# Round 21: the caddie reads each shot in free play too (T hides it).
 		hud.build_caddie_note()
-		caddie_tips = _load_tips()
+		caddie_tips = _load_tips() and not driving_range
 	if practice:
 		save_progress = false
 		hud.set_practice(true)
+		if challenge < 0 and not driving_range:
+			_prac_k = SHORT_SPOTS[2]     # round 112: the short game starts with a chip
+	if driving_range:
+		# Round 112: one range "hole"; the pause menu steps the target.
+		holes.clear()
+		holes.append(0)
+		round_title = "Driving range  ·  %s" % course["name"]
+		hud.prac_spot_btn.text = "NEXT TARGET"
+		hud.prac_hole_btn.visible = false
+		(hud.pause_box.get_child(3) as Button).visible = false     # nothing to restart
+		(hud.minimap.get_parent() as Control).visible = false     # the range needs no hole map
 	if challenge >= 0:
 		practice = true
 		holes.clear()
@@ -455,6 +466,8 @@ func load_hole() -> void:
 			hud.show_loading(top, t, "Hole %d  ·  %s  ·  Par %d  ·  %d yards  ·  %s" % [h + 1, spec["n"], spec["p"], spec["y"], CourseCatalog.conditions_text(theme, weather)])
 		else:
 			hud.show_loading(top, "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], course["name"]])
+	elif driving_range:
+		hud.show_loading(course["name"].to_upper(), "Driving range", "Targets from 50 to 300 yards  ·  %s" % CourseCatalog.conditions_text(theme, weather))
 	else:
 		hud.show_loading(course["name"].to_upper(), "Hole %d  ·  %s" % [h + 1, spec["n"]], "Par %d  ·  %d yards  ·  %s" % [spec["p"], spec["y"], CourseCatalog.conditions_text(theme, weather)])
 	vis.hide_aim()
@@ -475,7 +488,7 @@ func load_hole() -> void:
 	if world:
 		world.queue_free()
 		world = null
-	layout = HoleLayout.new(course_i, h)
+	layout = HoleLayout.new(course_i, h, driving_range)
 	if champ:
 		# A new tough pin every round (and every playoff hole).
 		var pin_round := champ.round_no + (10 + champ.playoff_holes if champ.in_playoff else 0)
@@ -503,6 +516,13 @@ func load_hole() -> void:
 	world.set_wind(wdir, wind_mph)
 	_wind_base_dir = wdir
 	_wind_base_mph = wind_mph
+	range_node = null
+	if driving_range:
+		# Round 112: target greens, flags, boards, mats and nets.
+		range_node = DrivingRange.new()
+		world.add_child(range_node)
+		range_node.setup(world)
+		layout.pin = range_node.targets[_range_t]["pos"]
 	# Other golfers, carts, greenkeepers, the clubhouse, houses, a far town,
 	# butterflies and the layered ambience around this hole.
 	var life := CourseLife.new()
@@ -528,6 +548,8 @@ func load_hole() -> void:
 		_prac_club = -1
 	shot_from = ball_pos
 	hud.set_hole(h + 1, layout.par, _hole_yards)
+	if driving_range:
+		_range_hole_card()
 	hud.minimap.setup(layout, world.terrain)
 	hud.minimap.flight = PackedVector2Array()
 	_update_score_label()
@@ -543,6 +565,11 @@ func load_hole() -> void:
 	hud.show_play(true)
 	if roam:
 		_roam_start_hole()
+	elif driving_range:
+		# Round 112: no flyover on the range; straight to the first ball.
+		golfer.visible = true
+		_enter_aim()
+		cam.snap()
 	else:
 		if rides:
 			_spawn_cart()
@@ -651,6 +678,8 @@ func _shift_wind() -> void:
 	wind_mph = _wind_base_mph * hole_rng.randf_range(1.0 - WIND_GUST, 1.0 + WIND_GUST)
 	wind = Vector3(dir.x, 0.0, dir.y) * wind_mph * 0.447
 	world.set_wind(dir, wind_mph, false)
+	if range_node:
+		range_node.follow_wind(world)
 	_update_wind_widget()
 	var change := roundi(wind_mph) - roundi(was)
 	if absi(change) >= 2 and not practice and ball.surface_at(ball_pos) != HoleLayout.Surf.GREEN:
@@ -719,7 +748,7 @@ func _dist_to_pin() -> float:
 func _default_aim() -> void:
 	var from := Vector2(ball_pos.x, ball_pos.z)
 	var target := layout.pin
-	if club != Clubs.PUTTER:
+	if club != Clubs.PUTTER and not driving_range:     # round 112: on the range, straight at the target
 		var carry_m := ShotMaker.carry_yards(club, lie, lie_mod) / ShotMaker.YD
 		target = layout.aim_point(from, carry_m)
 	aim_dir = (target - from).normalized()
@@ -959,14 +988,16 @@ func _update_hint() -> void:
 		hud.hint("No points left on this hole: K to pick up   ·   or play it out")
 	elif _can_gimme():
 		hud.hint("Inside 2 feet: G to tap it in (one stroke)   ·   or putt it: click to start, click to set power, click on the line")
+	elif driving_range:
+		hud.hint("Driving range   ·   Q/E club   ·   A/D aim   ·   N next target")
 	elif challenge >= 0:
 		hud.hint("%s   ·   ball %d of %d   ·   click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   H controls" % [CHALLENGES[challenge], mini(_ch_results.size() + 1, CH_BALLS), CH_BALLS])
 	elif club == Clubs.PUTTER and practice:
-		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E putt length   ·   H controls")
+		hud.hint("Short game   ·   1 to 4 spot   ·   N next hole   ·   Q/E putt length")
 	elif club == Clubs.PUTTER:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E putt length   ·   C ball view   ·   H controls")
 	elif practice:
-		hud.hint("Practice   ·   1 tee  2 150  3 100  4 50  5 chip  6 putt   ·   N next hole   ·   Q/E club   ·   F punch or flop   ·   H controls")
+		hud.hint("Short game   ·   1 to 4 spot   ·   N next hole   ·   Q/E club")
 	else:
 		hud.hint("Click to start, click to set power, click on the line   ·   A/D aim   ·   Q/E club   ·   W/S spin   ·   Z/X draw or fade   ·   F punch or flop   ·   C landing view, ball view")
 
@@ -1142,6 +1173,8 @@ func _change_club(step: int) -> void:
 	pin_power = -1.0
 	_update_club_hud()
 	_update_hint()
+	if driving_range:
+		_range_score()     # round 112: the best carry with this club
 	world.set_grid(club == Clubs.PUTTER, Vector2(ball_pos.x, ball_pos.z), maxf(_dist_to_pin() + 4.0, 8.0))
 	# Round 90: the caddie sees to the bag when the club changes.
 	if club != was_club and caddy3d and is_instance_valid(caddy3d) and caddy3d.has_method("react"):
@@ -1417,6 +1450,8 @@ func _on_impact() -> void:
 	strokes += 1
 	shot_speed = float(sp["speed"])
 	shot_apex = 0.0
+	_shot_launch = float(sp["launch"])     # round 112: the range's read-out
+	_shot_dir = dir
 	round_stats.shot_start(hole_k, layout.par, strokes, shot_dist0, lie, lie == HoleLayout.Surf.TEE)
 	hud.intro_card.dismiss()
 	hud.hide_shot_stats()
@@ -1800,13 +1835,18 @@ func _on_ball_stopped() -> void:
 				head = "Off the pin"
 			if club != Clubs.PUTTER:
 				sub = "Carry %d  ·  Total %d yds  ·  %s" % [roundi(carry * ShotMaker.YD), roundi(total * ShotMaker.YD), dist_txt]
-			hud.toast(head, sub, Hud.TEXT, 2.4)
+			if driving_range:
+				_range_result(carry, total, d)
+			else:
+				hud.toast(head, sub, Hud.TEXT, 2.4)
 			round_stats.shot_end(d, s, total, 0, false)
 			# Round 89: a shot worth seeing again plays back once it settles.
 			if highlights >= 2 and not autoplay and not practice and not roam:
 				_hl_pending = big_shot_caption(club == Clubs.PUTTER, lie == HoleLayout.Surf.TEE, shot_dist0, d, total,
 					s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE, ball.pin_hit, _lipped)
-			if (lie == HoleLayout.Surf.TEE or practice) and club != Clubs.PUTTER:
+			if driving_range:
+				pass     # round 112: the range has its own read-out (_range_result)
+			elif (lie == HoleLayout.Surf.TEE or practice) and club != Clubs.PUTTER:
 				_show_shot_stats(carry, total)
 			if lie == HoleLayout.Surf.TEE and club != Clubs.PUTTER:
 				var dy := roundi(total * ShotMaker.YD)
@@ -2784,6 +2824,10 @@ func _take_mulligan() -> void:
 ## last used; nothing is counted or saved. Keys 1 to 6 pick the spot and N
 ## the next hole (both also in the pause menu).
 const PRAC_SPOTS := ["Tee", "150 yards", "100 yards", "50 yards", "Chip", "Putt"]
+## Round 112: the short game practice offers the spots from 100 yards in
+## (keys 1 to 4); the long game moved to the driving range. The tee spot
+## is still what the challenges play from.
+const SHORT_SPOTS := [2, 3, 4, 5]
 
 ## Round 53: Challenges (start menu). Five balls from one tee: Closest to
 ## the pin on the course's par 3 nearest 160 yards (a ball has to finish on
@@ -2982,6 +3026,87 @@ func _practice_go(k: int) -> void:
 	_enter_aim()
 	cam.snap()
 	hud.toast("Practice: " + PRAC_SPOTS[k], "%d yds to the pin" % roundi(_dist_to_pin() * ShotMaker.YD) if k < 5 else "%d ft to the pin" % roundi(_dist_to_pin() * 3.281), Hud.TEXT, 1.8)
+
+
+# ---------------------------------------------------------------------------
+# Round 112: the driving range
+# ---------------------------------------------------------------------------
+## The range plays like practice from one spot on the tee line (practice is
+## on too): every ball comes back with the club you used, nothing is
+## scored. N (the left stick click, or Next target in the pause menu)
+## steps through the targets, aims at the new one and picks the club for
+## it. After each ball a small read-out gives carry, total, ball speed,
+## launch, peak height, curve and where it finished off the line.
+var driving_range := false
+var range_node: DrivingRange = null
+var _range_t := 2                # target index (150 yards to start)
+var _range_balls := 0
+var _range_best := {}            # club -> longest carry this session (yards)
+var _shot_launch := 0.0          # launch angle of the last shot (degrees)
+var _shot_dir := Vector2.ZERO    # its start direction
+
+
+func _range_hole_card() -> void:
+	if range_node == null:
+		return
+	var t: Dictionary = range_node.targets[_range_t]
+	hud.hole_tag.text = "TARGET"
+	hud.hole_title.text = str(t["yards"])
+	hud.hole_sub.text = "DRIVING RANGE  ·  %s" % String(course["name"]).to_upper()
+
+
+func _range_score() -> void:
+	hud.shot_label.text = "BALL %d" % (_range_balls + 1)
+	var best := int(_range_best.get(club, 0))
+	hud.score_label.text = "BEST %s %d YDS" % [Clubs.get_club(club)["short"], best] if best > 0 else ""
+
+
+func _range_next_target() -> void:
+	if range_node == null or state != S.AIM:
+		return
+	_range_t = (_range_t + 1) % range_node.targets.size()
+	layout.pin = range_node.targets[_range_t]["pos"]
+	_prac_club = -1
+	_new_shot()           # aims at the new target with the club for it
+	_enter_aim()
+	cam.snap()
+	_range_hole_card()
+	_update_score_label()
+	hud.toast("Target: %d yards" % int(range_node.targets[_range_t]["yards"]), Clubs.get_club(club)["name"], Hud.TEXT, 1.6)
+
+
+## The ball has stopped on the range: the read-out, and a word when it
+## finished on or near the target green.
+func _range_result(carry: float, total: float, to_flag: float) -> void:
+	_range_balls += 1
+	var carry_y := roundi(carry * ShotMaker.YD)
+	var was := int(_range_best.get(club, 0))
+	if club != Clubs.PUTTER and carry_y > was:
+		_range_best[club] = carry_y
+	var right := HoleLayout.right_of(aim_dir)
+	var land := Vector2(ball.carry_point.x - shot_from.x, ball.carry_point.z - shot_from.z)
+	var end := Vector2(ball_pos.x - shot_from.x, ball_pos.z - shot_from.z)
+	# Curve: how far the ball bent away from the line it started on (at the
+	# landing spot); side: where it finished against the aim line.
+	var curve := land.dot(HoleLayout.right_of(_shot_dir)) * ShotMaker.YD if _shot_dir != Vector2.ZERO else 0.0
+	var off := end.dot(right) * ShotMaker.YD
+	var items: Array = [["CARRY", "%d" % carry_y], ["TOTAL", "%d" % roundi(total * ShotMaker.YD)],
+		["SPEED", "%d MPH" % roundi(shot_speed * 2.237)], ["LAUNCH", "%.1f°" % _shot_launch],
+		["PEAK", "%d FT" % roundi(shot_apex * 3.281)],
+		["CURVE", "STRAIGHT" if absf(curve) < 1.5 else "%d %s" % [roundi(absf(curve)), "R" if curve > 0.0 else "L"], Hud.DIM],
+		["SIDE", "ON LINE" if absf(off) < 1.5 else "%d %s" % [roundi(absf(off)), "R" if off > 0.0 else "L"], Hud.DIM]]
+	hud.show_shot_stats(Clubs.get_club(club)["short"], items, 7.0)
+	var t: Dictionary = range_node.targets[_range_t] if range_node else {}
+	var r: float = float(t.get("r", 0.0))
+	if r <= 0.0:
+		r = maxf(layout.green_e[0].z, layout.green_e[0].w) * 0.8
+	if to_flag < r:
+		hud.toast("On the %d green" % int(t.get("yards", 0)), "%d ft from the flag" % roundi(to_flag * 3.281), Hud.GOOD, 2.2)
+		sfx.play("clap_small", -16)
+	elif carry_y > was and was > 0:
+		hud.toast("Longest %s today" % String(Clubs.get_club(club)["name"]).to_lower(), "%d yards carry" % carry_y, Hud.TEXT, 2.0)
+	if not autoplay and swing_level != 0 and club != Clubs.PUTTER and carry_y > Records.range_best():
+		Records.set_range_best(carry_y)
 
 
 func _after_result() -> void:
@@ -3566,6 +3691,9 @@ func _show_shot_stats(carry: float, total: float) -> void:
 
 
 func _update_score_label() -> void:
+	if driving_range:
+		_range_score()
+		return
 	var played := 0
 	for s in scores:
 		if s != null:
@@ -3691,10 +3819,17 @@ func _block_input(sec: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if practice and challenge < 0 and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
+	if driving_range and state == S.AIM and not paused:
+		# Round 112: N (or a click of the left stick) moves to the next target.
+		var key_n: bool = event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_N
+		if key_n or (event is InputEventJoypadButton and event.is_action_pressed("gimme")):
+			_range_next_target()
+			get_viewport().set_input_as_handled()
+			return
+	elif practice and challenge < 0 and state == S.AIM and event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = (event as InputEventKey).physical_keycode
-		if kc >= KEY_1 and kc <= KEY_6:
-			_practice_go(kc - KEY_1)
+		if kc >= KEY_1 and kc < KEY_1 + SHORT_SPOTS.size():
+			_practice_go(SHORT_SPOTS[kc - KEY_1])
 			return
 		if kc == KEY_N:
 			hole_k = (hole_k + 1) % holes.size()
@@ -3821,7 +3956,10 @@ func _on_menu(id: String) -> void:
 			_set_paused(false)
 		"prac_spot":
 			_set_paused(false)
-			_practice_go((_prac_k + 1) % PRAC_SPOTS.size())
+			if driving_range:
+				_range_next_target()
+			else:
+				_practice_go(SHORT_SPOTS[(SHORT_SPOTS.find(_prac_k) + 1) % SHORT_SPOTS.size()])
 		"prac_hole":
 			_set_paused(false)
 			if state == S.AIM:

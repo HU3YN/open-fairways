@@ -1,8 +1,10 @@
 extends SceneTree
 ## Round 43: practice mode. Starts practice on a course with the computer
 ## swinging, and checks that each ball comes back to the spot with the
-## club kept, nothing is counted, keys 1 to 6 move the spot, N goes to the
+## club kept, nothing is counted, keys 1 to 4 move the spot, N goes to the
 ## next hole, and the round in progress (if any) isn't touched.
+## Round 112: practice is the short game now (100 yards, 50 yards, chip,
+## putt; the long game has the driving range), and starts with a chip.
 ## Run: godot --headless --path . --script tools/practice_test.gd -- --practice --autoplay --quality 0
 
 var fails := 0
@@ -58,8 +60,9 @@ func _run(main: Node, saved_before: Dictionary) -> void:
 	if game.help_open:
 		game._toggle_help(false)
 	var spot := game.ball_pos
-	_check(Vector2(spot.x, spot.z).distance_to(game.layout.tee_pos) < 0.5, "first spot is the tee")
-	# The computer hits three from the tee: each comes back, nothing counted.
+	var d0 := game._dist_to_pin() * ShotMaker.YD
+	_check(game._prac_k == 4 and game.lie != HoleLayout.Surf.GREEN and d0 < 60.0, "first spot is a chip, %d yds out" % roundi(d0))
+	# The computer hits three from the spot: each comes back, nothing counted.
 	for n in 3:
 		var t0 := Time.get_ticks_msec()
 		while game.state == Game.S.AIM and Time.get_ticks_msec() - t0 < 30000:
@@ -67,22 +70,23 @@ func _run(main: Node, saved_before: Dictionary) -> void:
 		var club_hit := game.club
 		var ok: bool = await _until_aim(game, 90.0)
 		_check(ok and game.ball_pos.distance_to(spot) < 0.05 and game.strokes == 0 and game.club == club_hit,
-			"ball %d back on the tee with the %s, strokes %d" % [n + 1, Clubs.get_club(game.club)["name"], game.strokes])
+			"ball %d back on the spot with the %s, strokes %d" % [n + 1, Clubs.get_club(game.club)["name"], game.strokes])
 	_check(game.scores.all(func(s): return s == null), "no hole scored")
 	game.autoplay = false
-	for k in [KEY_2, KEY_4, KEY_5, KEY_6]:
+	for k in [KEY_1, KEY_2, KEY_3, KEY_4]:
 		await _until_aim(game, 30.0)
 		await _key(k)
 		await _wait(0.3)
-		var name: String = Game.PRAC_SPOTS[k - KEY_1]
+		var kind: int = Game.SHORT_SPOTS[k - KEY_1]
+		var name: String = Game.PRAC_SPOTS[kind]
 		var d := game._dist_to_pin() * ShotMaker.YD
 		var ok2 := false
 		match k:
-			KEY_2: ok2 = d > 120.0 and d < 175.0 or d > game.layout.yards * 0.9
-			KEY_4: ok2 = d > 35.0 and d < 65.0
-			KEY_5: ok2 = game.lie != HoleLayout.Surf.GREEN and game.lie != HoleLayout.Surf.SAND and d < 60.0
-			KEY_6: ok2 = game.lie == HoleLayout.Surf.GREEN and d > 4.0 and d < 8.0 and game.club == Clubs.PUTTER
-		_check(game._prac_k == k - KEY_1 and ok2, "key %d: %s, %d yds out on %s" % [k - KEY_1 + 1, name, roundi(d), HoleLayout.SURF_NAMES[game.lie]])
+			KEY_1: ok2 = d > 80.0 and d < 120.0 or d > game.layout.yards * 0.9
+			KEY_2: ok2 = d > 35.0 and d < 65.0
+			KEY_3: ok2 = game.lie != HoleLayout.Surf.GREEN and game.lie != HoleLayout.Surf.SAND and d < 60.0
+			KEY_4: ok2 = game.lie == HoleLayout.Surf.GREEN and d > 4.0 and d < 8.0 and game.club == Clubs.PUTTER
+		_check(game._prac_k == kind and ok2, "key %d: %s, %d yds out on %s" % [k - KEY_1 + 1, name, roundi(d), HoleLayout.SURF_NAMES[game.lie]])
 	var h0 := game.hole_k
 	await _key(KEY_N)
 	await _until_aim(game, 60.0)

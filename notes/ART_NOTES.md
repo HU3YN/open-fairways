@@ -389,3 +389,16 @@ The code side can only light the faces well; how real they look now depends most
 - **High**: per character about 30k triangles in all, up to 4 maps of 2048 for skin and 512 for the eyes, lashes and brows as alpha cut-out cards (no blended transparency), shape keys fine. Skin scattering is one screen-space pass that was already running for the golfer's skin.
 - **Ultra**: the same assets as High; there is no separate Ultra face. If a 4096 skin map is ever wanted, it is Ultra only and Claude would load it there only.
 - **Gallery**: hundreds of people are one mesh each drawn many times, so every triangle counts hundreds of times: keep `*_hi` under about 3k triangles, no per-person textures, one shared face map at most.
+
+## Round 112 (Claude)
+
+### Driving range (new mode): optional art that would lift it
+
+The range is built in code from simple shapes for now (`scripts/driving_range.gd`): coloured box mats, plain white ball spheres, box distance boards with a text label, a flat vertex-coloured disc for each target green and a generated net texture. All of it works without art; any of these would make it look better, and the code will swap them in if you push them (tell Claude the file and surface names):
+
+- **Hitting mat**: a 1.5 m square artificial-turf mat with a rubber tee and a thin raised rubber edge (about 500 triangles), with a tiling turf texture (base colour, normal, roughness at 512). One mesh, drawn many times.
+- **Range ball and basket**: a range ball (white with a coloured stripe, about 80 triangles) and a wire basket or a plastic bucket (under 1k triangles) that the pyramid can sit beside.
+- **Distance board**: a painted wooden or metal board on two posts, about 3.4 m wide and 1.7 m tall, with a blank front face (the yardage is drawn on top as text), under 500 triangles.
+- **Target green edge**: a 512 tiling texture of close-mown green turf with a soft circular mowing pattern, so the target discs match the course greens' look.
+- **Net**: a 256 tileable net texture with alpha (knotted strands), used as alpha cut-out.
+- **Performance**: all of it is drawn on Balanced on the player's laptop; keep each mesh small and use at most one 512 texture set per item.

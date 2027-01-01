@@ -24,7 +24,7 @@ right of the file view). More pictures are in [`screenshots/`](screenshots).
 
 1. Unzip `OpenFairways-windows.zip` anywhere.
 2. Double-click `OpenFairways.exe`.
-3. Choose Free play or Championship, pick a course or an event, then press Play.
+3. Choose a mode on the top row, pick a course or an event, then press Play.
 
 Windows may show a "Windows protected your PC" box the first time, because the
 exe isn't signed. Click "More info", then "Run anyway".
@@ -87,6 +87,7 @@ Open `project.godot` in Godot 4.7 and press Play (F5).
 | Landing view | C (press again: how the ball sits) | Y |
 | Replay | R | B |
 | Gimme | G (free play, inside 2 feet) | Left stick click |
+| Next target | N (driving range) | Left stick click |
 | Mulligan | M (free play) | Pause menu |
 | Unplayable | U | Pause menu |
 | Pick up | K (Stableford) | |
@@ -169,6 +170,22 @@ risk and reward), written up in `notes/round7-design-principles.md`. No real
 course or hole is copied.
 
 Each hole opens with a hole card (number, par, yardage, a map and a tip). After every tee shot a stat line shows carry, total, ball speed and height, and the end of a round shows your stats.
+
+## Modes
+
+The MODE row at the top of the start menu steps through these; a line under
+it says what each one is.
+
+| Mode | What it is |
+| --- | --- |
+| Free play: play a round | 18 holes, the front 9 or the back 9 on any course, for 1 to 4 players, stroke play or Stableford. Counts for your records; a round can be carried on later. |
+| Championship | The Four Crowns (below). |
+| Driving range | The long game. Each course has its own range: a grass tee line with mats in the bays beside you, a pyramid of balls, side nets, and target greens with coloured flags and distance boards at 50, 100, 150, 200, 250 and 300 yards. Hit as many balls as you like with any club (Q / E); after each ball a small read-out shows carry, total, ball speed, launch angle, peak height, curve and how far off line it finished, with the shot tracer in the air. N (left stick click, or Next target in the pause menu) moves to the next target and picks the club for it. Nothing is scored; your longest carry goes on the Records page. |
+| Short game | Chips, pitches and putts around any green: keys 1 to 4 pick 100 yards, 50 yards, a chip from just off the green or a 20-foot putt, N the next hole. Every ball comes back to the same spot. |
+| Match play | One against one, hole by hole, with a computer rival. |
+| Challenges | Five balls at one target: closest to the pin on a par 3, or the longest drive on a par 5. Your best on each course is kept. |
+| Free roam | Drive a cart round the course and play any hole you like. Nothing is scored. |
+| Records | Your bests on every course, your career, the championships, the range and your achievements. |
 
 ## Championship mode
 
