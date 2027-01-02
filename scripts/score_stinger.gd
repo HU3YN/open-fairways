@@ -25,7 +25,7 @@ var _col := Color.WHITE
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)   # round 120: full size, so the card is centred (it was 0 wide, drawn at the left edge)
 	visible = false
 	set_process(false)
 
