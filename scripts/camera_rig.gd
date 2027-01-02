@@ -71,7 +71,7 @@ var flight_t := 0.0
 var shot_start := Vector3.ZERO
 
 # Round 115: the shot director (set by plan_shot when the ball is struck).
-enum View { CHASE, LANDING, GREENSIDE }
+enum View { CHASE, LANDING, GREENSIDE, BEHIND }
 var ball_t := 0.0             # seconds since the strike in game time (set by the game each frame)
 var drama := 0.0              # 0..1 how far into the putt slow motion the game is
 var cut_count := 0            # one more at every deliberate cut (snap), for the tests
@@ -91,6 +91,14 @@ var _holed_at := Vector3.INF  # the cup view chosen as the ball dropped (INF: th
 var _holed_look := Vector3.ZERO
 var _holed_cut := false       # that view is cut to, after a beat
 var _in_snap := false
+# Round 119: how long the landing camera has watched, and the line the
+# camera behind the ball looks along once the ball has slowed (see _want_behind).
+var _view_t := 0.0
+var _behind_dir := Vector3.FORWARD
+const BEHIND_MIN_T := 1.3      # the landing camera holds at least this long (the bounce)
+const BEHIND_SPEED := 4.0      # m/s: rolling slower than this, back behind the ball
+const BEHIND_BACK := 6.5
+const BEHIND_UP := 2.4
 
 # Round 90: the reaction shot after a long holed ball (game.gd cuts to it
 # with snap()): framed from in front of the golfer and toward the hole, so
@@ -308,6 +316,7 @@ func start_flight(p_ball: Vector3, dir: Vector2) -> void:
 	ball_t = 0.0
 	drama = 0.0
 	_fl_view = View.CHASE
+	_view_t = 0.0
 	_plan_kind = 0
 	_plan_pin = Vector3.INF
 	_putt_hold = Vector3.INF
@@ -444,8 +453,9 @@ func place_behind(p_ball: Vector3, dir: Vector3) -> void:
 
 ## Round 115: the flight is being watched from the landing or green-side
 ## camera (it looks back up the line, so the move to the next shot is a cut).
+## Round 119: not once it is back behind the ball (that glides into the stance).
 func in_shot_view() -> bool:
-	return mode == Mode.FLIGHT and _fl_view != View.CHASE
+	return mode == Mode.FLIGHT and _fl_view != View.CHASE and _fl_view != View.BEHIND
 
 
 ## Round 26: a replay is shown from fixed cameras, the way a broadcast
@@ -1034,7 +1044,24 @@ func _update_targets_mode(dt: float) -> void:
 				chase_dir = chase_dir.lerp(hv.normalized(), 1.0 - exp(-dt * 1.5)).normalized()
 			if _fl_view == View.CHASE and _plan_kind != 0 and _want_cut():
 				_fl_view = View.LANDING if _plan_kind == 1 else View.GREENSIDE
+				_view_t = 0.0
 				_cut_now = true
+			if _fl_view == View.LANDING:
+				_view_t += dt
+				if _want_behind():
+					# Round 119: the ball has landed, bounced and slowed: a
+					# clean cut back to just behind it, looking on down the
+					# line it travelled, the way the chase used to finish,
+					# so you see where it ends up.
+					_fl_view = View.BEHIND
+					_behind_dir = Vector3(chase_dir.x, 0.0, chase_dir.z)
+					_behind_dir = _behind_dir.normalized() if _behind_dir.length() > 0.01 else Vector3(aim_dir.x, 0.0, aim_dir.y)
+					_behind_targets()
+					_cut_now = true
+					return
+			if _fl_view == View.BEHIND:
+				_behind_targets()
+				return
 			if _fl_view != View.CHASE:
 				_shot_view_targets(dt)
 				return
@@ -1240,6 +1267,31 @@ func _want_cut() -> bool:
 
 
 const CUT_MAX_DEG := 150.0
+
+
+## Round 119: time to leave the landing camera? Once it has shown the ball
+## come down and bounce, and the ball is on the ground rolling slower than
+## BEHIND_SPEED (or has stopped).
+func _want_behind() -> bool:
+	if _view_t < BEHIND_MIN_T or terrain == null:
+		return false
+	var hv := Vector2(ball_vel.x, ball_vel.z).length()
+	var up := ball.y - terrain.height(ball.x, ball.z)
+	return hv < BEHIND_SPEED and absf(ball_vel.y) < 1.5 and up < 0.3
+
+
+## Round 119: the camera behind the ball as it rolls out: a fixed line (the
+## one it travelled when the cut came), following it gently, clear of trees.
+func _behind_targets() -> void:
+	var d := _behind_dir
+	_anchor = ball + Vector3.UP * 1.2
+	var p := _clear_of_trees(_anchor, ball - d * BEHIND_BACK + Vector3.UP * BEHIND_UP, 2.0)
+	if world != null and is_instance_valid(world) and not world.tree_hit(p).is_empty():
+		p = world.tree_push_out(p, 0.3, 1.2)
+	target_pos = p
+	target_look = ball + d * 10.0 + Vector3.UP * 1.0
+	follow_speed = 4.0
+	_lens_target = BASE_FOV
 
 
 ## Round 115: the landing or green-side camera: it stands still and turns

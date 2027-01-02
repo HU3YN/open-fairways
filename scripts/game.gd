@@ -957,7 +957,14 @@ func _process(dt: float) -> void:
 	# Round 85: no contact shadow once the ball is in the water or the cup.
 	var ball_down := state == S.FLIGHT and (ball.state == BallPhysics.State.WATER or ball.state == BallPhysics.State.HOLED)
 	_update_tee_peg()
-	vis.set_ball(_rp_pos if state == S.REPLAY else (ball_pos if state != S.FLIGHT else ball.pos), not ball_down)
+	var drawn := ball_pos if state != S.FLIGHT else ball.pos
+	if state == S.REPLAY:
+		drawn = _rp_pos
+	elif state == S.RESULT and _range_rest != Vector3.INF:
+		drawn = _range_rest
+	if range_node != null and state != S.AIM and state != S.BACKSWING and state != S.RETURN and state != S.SWING:
+		drawn.y += range_node.ground_lift(Vector2(drawn.x, drawn.z))     # round 119: on top of a target green
+	vis.set_ball(drawn, not ball_down)
 
 
 ## Round 103: a tap after this long skips the rest of the shot's result.
@@ -3066,9 +3073,17 @@ func _practice_next() -> void:
 	ball.plugged = false
 	_mull = {}
 	_hole_shots.clear()
+	# Round 119: on the range the ball stays where it finished (with a ring
+	# round it) through the result beat, so you watch it land, roll out and
+	# stop; the next ball appears at the tee after that (a tap skips).
+	if driving_range and pending_result == "stopped":
+		_range_rest = ball_pos
+		vis.ring.global_position = ball_pos + Vector3.UP * (0.005 + range_node.ground_lift(Vector2(ball_pos.x, ball_pos.z)) if range_node else 0.005)
+		vis.ring.scale = Vector3.ONE * 2.2
+		vis.ring.visible = true
 	ball_pos = _prac_spot
 	_set_state(S.RESULT)
-	result_wait = 1.8 if not autoplay else 0.4
+	result_wait = (3.0 if driving_range else 1.8) if not autoplay else 0.4
 
 
 func _practice_restore() -> void:
@@ -3114,6 +3129,7 @@ var _range_balls := 0
 var _range_best := {}            # club -> longest carry this session (yards)
 var _shot_launch := 0.0          # launch angle of the last shot (degrees)
 var _shot_dir := Vector2.ZERO    # its start direction
+var _range_rest := Vector3.INF   # round 119: where the last ball stopped (drawn there until the next ball)
 
 
 func _range_hole_card() -> void:
@@ -3181,6 +3197,9 @@ func _range_result(carry: float, total: float, to_flag: float) -> void:
 
 
 func _after_result() -> void:
+	if _range_rest != Vector3.INF:
+		_range_rest = Vector3.INF
+		vis.ring.visible = false
 	var from_shot_view := cam.in_shot_view()
 	var far := cam.global_position.distance_to(ball_pos) > 60.0
 	var came := cam.chase_dir

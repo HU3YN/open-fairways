@@ -54,6 +54,24 @@ func setup(world: HoleWorld) -> void:
 	_build_nets(fwd, side)
 
 
+## Round 119: the target greens are laid GREEN_Y over the field, but the
+## ball rolls on the field itself, so a ball that finished on one was drawn
+## under the green (you saw the flag but never the ball). How far to lift
+## the drawn ball (and its ring) at `p` so it sits on top: GREEN_LIFT on a
+## green and its collar, easing to 0 over the last 30 cm past the edge.
+const GREEN_Y := 0.06
+const GREEN_LIFT := 0.066
+
+
+func ground_lift(p: Vector2) -> float:
+	for i in TARGETS.size():
+		var edge: float = float(targets[i]["r"]) + 1.3 + 0.3
+		var d := p.distance_to(targets[i]["pos"])
+		if d < edge:
+			return GREEN_LIFT * clampf((edge - d) / 0.3, 0.0, 1.0)
+	return 0.0
+
+
 ## Nearest target to `yards`.
 func target_near(yards: float) -> int:
 	var best := 0
@@ -90,7 +108,7 @@ func _build_greens() -> void:
 			for j in seg:
 				var a := TAU * j / seg
 				var p := c + Vector2(cos(a), sin(a)) * float(radii[k])
-				ring.append([Vector3(p.x, _h(p) + 0.06, p.y), col])
+				ring.append([Vector3(p.x, _h(p) + GREEN_Y, p.y), col])
 				if k == 0:
 					break
 			rings.append(ring)

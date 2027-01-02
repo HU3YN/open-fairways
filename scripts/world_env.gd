@@ -75,6 +75,13 @@ static func theme_for_light(theme: Dictionary, p_light: int) -> Dictionary:
 	# evening (the land is exposed, not the sky).
 	t["exposure"] = 1.0
 	match p_light:
+		0:
+			# Round 119: a richer midday: the sun a shade warmer (late-morning
+			# gold rather than white), and a soft warm band low in the sky
+			# under a slightly deeper blue overhead. Values only.
+			t["sun_col"] = sun_col.lerp(Color(1.0, 0.88, 0.72), LUX["sun_warm"])
+			t["horizon"] = hz.lerp(Color(0.98, 0.92, 0.84), LUX["horizon_warm"])
+			t["zenith"] = zn.lerp(Color(0.12, 0.32, 0.72), LUX["zenith_deep"])
 		1:
 			# Morning: lower, fresher sun from the other side, pale sky and
 			# a little mist lying in the low ground.
@@ -284,7 +291,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	# A diffuse fill keeps faces and shaded façades readable under the eaves.
-	env.ambient_light_color = Color(0.72, 0.76, 0.81).lerp(t["sun_col"], 0.16)
+	env.ambient_light_color = Color(0.72, 0.76, 0.81).lerp(t["sun_col"], LUX["fill_warm"])
 	env.ambient_light_sky_contribution = 0.76
 	env.ambient_light_energy = float(t["ambient"])
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
@@ -313,7 +320,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		# bouncing off the grass round it: less of the sky's colour, a
 		# green-warm fill in its place, a touch more of it to keep the shade
 		# as open as before.
-		env.ambient_light_color = Color(0.70, 0.76, 0.62).lerp(t["sun_col"], 0.16)
+		env.ambient_light_color = Color(0.70, 0.76, 0.62).lerp(t["sun_col"], LUX["fill_warm"])
 		env.ambient_light_sky_contribution = 0.5
 		env.ambient_light_energy *= 1.12
 
@@ -352,6 +359,7 @@ func _build(theme: Dictionary, p_quality: int) -> void:
 		_ultra_grade()
 	if photo > 0:
 		_photo_grade()
+	_lux_grade()
 	if weather >= 2:
 		# Round 98: a grey day reads flatter and less colourful.
 		var g := float(t["grey"])
@@ -479,6 +487,23 @@ func _balanced_grade(t: Dictionary) -> void:
 	if light == 2:
 		env.adjustment_saturation = 0.95
 		env.ambient_light_color = Color(0.64, 0.70, 0.70).lerp(t["sun_col"], 0.12)
+
+
+## Round 119: the premium grade, on every setting (the tone mapping pass's
+## own saturation and contrast, and the glow that already runs; no new pass
+## or light). A little more colour and snap, highlights that bloom a touch
+## more softly (the threshold is unchanged, so matte cloth such as the
+## caddie's bib and belt doesn't start to glow), the exposure a hair down so
+## the richer colour doesn't push the bright turf toward white.
+const LUX := {"sun_warm": 0.22, "horizon_warm": 0.14, "zenith_deep": 0.12, "fill_warm": 0.24,
+	"saturation": 1.06, "contrast": 1.02, "glow": 1.15, "exposure": 0.98}
+
+
+func _lux_grade() -> void:
+	env.adjustment_saturation *= LUX["saturation"]
+	env.adjustment_contrast *= LUX["contrast"]
+	env.glow_intensity *= LUX["glow"]
+	env.tonemap_exposure *= LUX["exposure"]
 
 
 ## Round 93: Balanced's sky term (gain with the angle to the sun, darkening).

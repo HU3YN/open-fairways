@@ -32,7 +32,7 @@ const ASPECT := 16.0 / 9.0
 
 var rng := RandomNumberGenerator.new()
 var tot := {"shots": 0, "low": 0, "tree": 0, "jumps": 0, "pops": 0, "flips": 0, "worst": 0, "cuts": 0,
-	"fl_frames": 0, "fl_seen": 0, "max_speed": 0.0, "max_cut": 0.0, "holes": 0, "land_views": 0}
+	"fl_frames": 0, "fl_seen": 0, "max_speed": 0.0, "max_cut": 0.0, "holes": 0, "land_views": 0, "behind_views": 0}
 var _ran := false
 var render_dir := ""
 var every := 0.2
@@ -82,8 +82,8 @@ func _process(_d: float) -> bool:
 				continue
 			_hole(c, h)
 	var seen: float = 100.0 * tot["fl_seen"] / maxf(tot["fl_frames"], 1)
-	print("SHOTCAM_DONE holes=%d shots=%d low=%d tree=%d jumps=%d pops=%d flips=%d worst=%d cuts=%d landing_views=%d seen=%.1f%% max_speed=%.1f max_cut_turn=%.0f" % [
-		tot["holes"], tot["shots"], tot["low"], tot["tree"], tot["jumps"], tot["pops"], tot["flips"], tot["worst"], tot["cuts"], tot["land_views"], seen, tot["max_speed"], tot["max_cut"]])
+	print("SHOTCAM_DONE holes=%d shots=%d low=%d tree=%d jumps=%d pops=%d flips=%d worst=%d cuts=%d landing_views=%d behind_views=%d seen=%.1f%% max_speed=%.1f max_cut_turn=%.0f" % [
+		tot["holes"], tot["shots"], tot["low"], tot["tree"], tot["jumps"], tot["pops"], tot["flips"], tot["worst"], tot["cuts"], tot["land_views"], tot["behind_views"], seen, tot["max_speed"], tot["max_cut"]])
 	var ok: bool = tot["low"] == 0 and tot["tree"] == 0 and tot["jumps"] == 0 and tot["pops"] == 0 and tot["worst"] <= 1
 	print("SHOTCAM_RESULT " + ("PASS" if ok else "FAIL"))
 	quit()
@@ -194,6 +194,18 @@ func _play(world: HoleWorld, lay: HoleLayout, cam: CameraRig, jitter: bool, reco
 					_frames.append([cam.global_transform, cam.fov, ball.pos, _trail.duplicate(), "shot%d_%05.2f" % [n + 1, st]])
 		if landed_view:
 			tot["land_views"] += 1
+		if ball.state != BallPhysics.State.HOLED and ball.state != BallPhysics.State.WATER and ball.state != BallPhysics.State.OOB:
+			# Round 119: the ball has stopped; the camera carries on as in
+			# the game's result beat (it may cut back behind the ball).
+			cam.ball_vel = Vector3.ZERO
+			var rt := 0.0
+			while rt < 1.6:
+				var dt := _dt(jitter)
+				rt += dt
+				cam._process(dt)
+				_check(cam, world, lay, sh, st + rt, dt, ball.pos, false)
+		if int(cam.get("_fl_view") if cam.get("_fl_view") != null else 0) == 3:
+			tot["behind_views"] += 1
 		if ball.state == BallPhysics.State.HOLED:
 			cam.mode = CameraRig.Mode.HOLED
 			cam.ball = ball.pos
@@ -252,6 +264,11 @@ func _check(cam: CameraRig, world: HoleWorld, lay: HoleLayout, sh: Dictionary, t
 	if cut and sh.has("yaw"):
 		tot["max_cut"] = maxf(tot["max_cut"], absf(rad_to_deg(wrapf(yaw - float(sh["yaw"]), -PI, PI))))
 	sh["yaw"] = yaw
+	if cut and int(cam.get("_fl_view") if cam.get("_fl_view") != null else 0) == 3:
+		# Round 119: the cut from the landing camera back behind the ball is
+		# a deliberate reverse angle (the player asked for it): it starts a
+		# new heading rather than counting as a flip.
+		sh["yaws"] = []
 	if cut:
 		sh["d0"] = -1.0
 		sh["d1"] = -1.0

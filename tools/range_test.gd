@@ -124,7 +124,21 @@ func _run(main: Node) -> void:
 		while game.state in [Game.S.AIM, Game.S.BACKSWING, Game.S.RETURN] and Time.get_ticks_msec() - tw < 40000:
 			await process_frame
 		game.autoplay = false
+		# Round 119: while the result shows, the ball is drawn where it
+		# stopped (far down the range, with the ring round it), not back on
+		# the tee; the next ball comes after that.
+		var seen_rest := false
+		var tr := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - tr < 60000 and game.state != Game.S.RESULT:
+			await process_frame
+		for k in 5:
+			await process_frame
+		if game.state == Game.S.RESULT:
+			var drawn: Vector3 = game.vis.ball_mesh.global_position
+			seen_rest = drawn.distance_to(spot) > 40.0 and game.vis.ring.visible and game.vis.ring.global_position.distance_to(drawn) < 0.5
+		_check(seen_rest, "%s: the ball stays where it stopped (ring round it) until the next ball" % Clubs.get_club(c)["name"])
 		var back: bool = await _until_aim(game, 90.0)
+		_check(not game.vis.ring.visible or game.vis.show_arc, "the ring leaves with the next ball")
 		var items: Array = game.hud.shot_strip.items
 		var carry := int(String(items[0][1])) if items.size() > 0 else -1
 		carries[c] = carry
