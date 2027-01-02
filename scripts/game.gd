@@ -5988,6 +5988,11 @@ func _cart_riders(on: bool) -> void:
 ## Worth a ride: the ball went far enough from the cart that you'd drive.
 ## (Round 111: nearer than this you walk, about 50 yards.)
 func _ride_wanted() -> bool:
+	# Round 121: rides only until the ball reaches the green; from the green,
+	# its collar or the collection area round it you walk.
+	var s := ball.surface
+	if s == HoleLayout.Surf.GREEN or s == HoleLayout.Surf.FRINGE or s == HoleLayout.Surf.COLLECTION:
+		return false
 	return pending_result != "holed" and _cart_to_ball() > 45.0
 
 
